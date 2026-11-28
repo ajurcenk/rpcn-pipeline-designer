@@ -3,7 +3,7 @@ title: 'The Design stage, complete'
 type: 'feature'
 ticket: '6'
 created: '2026-11-27'
-status: 'built'
+status: done
 baseline_revision: '492b95dd97ee6c2b52e2dc32e25bea0d4f5878e3'
 route: 'full'
 route_source: 'auto'
