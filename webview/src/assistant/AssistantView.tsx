@@ -6,7 +6,9 @@
 // first and chosen until another is, an Other text answer); story 8.5: its approvals are cards too
 // (`ApprovalCard.tsx`, rendered by the turn). Story 8.3: the access states key refused (Set up assistant
 // access…), model not allowed (Choose a model) and unreachable (Test connection; in the failed turn, with
-// the composer still there); the composer's model chip. Every state comes from the host; the view keeps only what is being typed and chosen,
+// the composer still there); the composer's model chip. Story 6: the stage strip's ticks come from the
+// state's `stage` (the files on disk); the existing-note question is two buttons, Update it and Leave it;
+// the note card's Answer… fills the composer. Every state comes from the host; the view keeps only what is being typed and chosen,
 // and which folded steps are open. Theme colours only.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -14,6 +16,7 @@ import {
 	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, unavailableText,
 	INSTALL_RUNTIME_LABEL, RETRY_LABEL, RUNTIME_INSTALLING_TEXT, RUNTIME_MISSING_TEXT, runtimeFailedText, runtimeOutdatedText, UPDATE_RUNTIME_LABEL, NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_UV_TEXT, NO_WORKSPACE_TEXT, OPEN_SETTINGS_LABEL,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
+	existingNoteChoice, LEAVE_IT_LABEL, UPDATE_IT_LABEL, type AssistantStageView,
 	MAX_COPY_CHARS, NEW_CONVERSATION_LABEL, OTHER_LABEL, OTHER_PLACEHOLDER, parseAssistantHostMessage, SET_UP_ACCESS_LABEL, STAGES,
 	type AssistantAccess, type AssistantRuntimeView, type SkillsPathProblem, type AssistantQuestionsView, type AssistantQuestionView, type AssistantStateMessage, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
@@ -119,7 +122,36 @@ export function answerOf(q: AssistantQuestionView, choice: Choice | undefined): 
 	return parts.length ? parts.join(', ') : undefined;
 }
 
+/**
+ * Story 6: rpcn-design's existing-note question as two buttons (no Other, no "(My pick)"): each answers
+ * with its option's own label.
+ */
+function ExistingNoteQuestion({ questions, choice, post }: {
+	readonly questions: AssistantQuestionsView; readonly choice: { readonly update: string; readonly leave: string }; readonly post: (m: AssistantWebviewMessage) => void;
+}) {
+	const q = questions.questions[0];
+	return (
+		<div className="rpcn-assistant-questions rpcn-assistant-existing-note" role="group" aria-label={q.header || q.question}>
+			<p className="rpcn-assistant-question">{q.question}</p>
+			<div className="rpcn-assistant-actions">
+				<button type="button" onClick={() => post({ type: 'answered', id: questions.id, answers: [choice.update] })}>{UPDATE_IT_LABEL}</button>
+				<button type="button" className="rpcn-assistant-secondary" onClick={() => post({ type: 'answered', id: questions.id, answers: [choice.leave] })}>{LEAVE_IT_LABEL}</button>
+			</div>
+		</div>
+	);
+}
+
+/** Story 6: which stages are ticked (Design, Author, Test, in `STAGES` order). */
+export function stageTicks(stage: AssistantStageView): readonly boolean[] {
+	return [stage.design, stage.author, stage.test];
+}
+
 function QuestionCards({ questions, post }: { readonly questions: AssistantQuestionsView; readonly post: (m: AssistantWebviewMessage) => void }) {
+	const existing = existingNoteChoice(questions);
+	return existing ? <ExistingNoteQuestion questions={questions} choice={existing} post={post} /> : <ChoiceCards questions={questions} post={post} />;
+}
+
+function ChoiceCards({ questions, post }: { readonly questions: AssistantQuestionsView; readonly post: (m: AssistantWebviewMessage) => void }) {
 	const [choices, setChoices] = useState<Choice[]>(() => initialChoices(questions));
 	useEffect(() => setChoices(initialChoices(questions)), [questions.id]);
 	const answers = questions.questions.map((q, i) => answerOf(q, choices[i]));
@@ -263,12 +295,15 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 			{state ? (
 				<nav className="rpcn-assistant-stages" aria-label="Stages">
 					<ol>
-						{STAGES.map((stage, i) => (
-							<li key={stage} className={`rpcn-assistant-stage${i === 0 && state.designReady ? ' rpcn-assistant-stage-done' : ''}`}>
-								{i === 0 && state.designReady ? <span className="rpcn-assistant-stage-check" aria-label="done">✓ </span> : null}
-								{stage}
-							</li>
-						))}
+						{STAGES.map((stage, i) => {
+							const done = stageTicks(state.stage)[i] === true;
+							return (
+								<li key={stage} className={`rpcn-assistant-stage${done ? ' rpcn-assistant-stage-done' : ''}`}>
+									{done ? <span className="rpcn-assistant-stage-check" aria-label="done">✓ </span> : null}
+									{stage}
+								</li>
+							);
+						})}
 					</ol>
 					{state.folder ? <span className="rpcn-assistant-folder" title="Target folder">{state.folder}</span> : null}
 				</nav>
@@ -281,11 +316,12 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 					turnPanel={state && inTurn ? accessPanelOf(state) : null}
 					post={post}
 					insert={(command) => setText(`/${command} `)}
+					fill={setText}
 				/>
 			) : null}
 			{/* Review 4: the composer (and Stop) whenever a run is going, whatever the access says now. */}
 			{state && (state.access === 'ready' || state.access === 'unreachable' || busy)
-				? <Composer text={text} setText={setText} busy={busy} model={state.model} post={post} /> : null}
+				? <Composer text={text} setText={setText} busy={busy} model={state.model} buildHint={state.buildHint} post={post} /> : null}
 		</div>
 		</CopyContext.Provider>
 	);

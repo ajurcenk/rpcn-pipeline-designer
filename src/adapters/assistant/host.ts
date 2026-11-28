@@ -7,7 +7,8 @@
 // `result` or `error` as its last event, and the promise settles. While a `question` or an `approval`
 // is open the run waits for `answer` or `approve` with its id (several may be open at once, each by its
 // id; `withdrawn` closes one the agent gave up on); `cancel` ends it (the open ones are refused, and the
-// run's last event is a `result` with `stopped`). Story 8.5: a call whose session key the view's session
+// run's last event is a `result` with `stopped`). Story 6: a run reports its session (`session`), and a
+// request with `sessionId` resumes that session (a follow-up in the same conversation). Story 8.5: a call whose session key the view's session
 // memory holds (`isRemembered`) does not ask: a `remembered` event instead.
 
 import type { RuntimeFiles } from './runtime';
@@ -36,11 +37,17 @@ export interface AssistantQuestion {
 export type AssistantAnswers = Readonly<Record<string, string>>;
 
 export type AssistantEvent =
+	/**
+	 * Story 6: the agent's session id (the SDK's init message): the view passes it back as `sessionId` on the
+	 * conversation's next request, which resumes it.
+	 */
+	| { readonly type: 'session'; readonly id: string }
 	/** A line of the run that is no tool call, already short and plain (such as "Started (model)", a retry). */
 	| { readonly type: 'progress'; readonly text: string }
 	/** Story 8.12: a top-level tool call began: its step row (`label` from `toolProgress`). */
 	/** `detail`: a shell step's command on one line, clipped; `fullDetail`: all of it (new lines kept, unmasked), when longer or multi-line. */
-	| { readonly type: 'step'; readonly id: string; readonly label: string; readonly detail?: string; readonly fullDetail?: string }
+	/** Story 6: `readPath`, a Read's file (absolute, unmasked; the view keeps it to itself, never posts it). */
+	| { readonly type: 'step'; readonly id: string; readonly label: string; readonly detail?: string; readonly fullDetail?: string; readonly readPath?: string }
 	/** Story 8.12: that tool call's result: ok or failed, and a short result (at most `STEP_RESULT_CHARS`; may be empty). */
 	| { readonly type: 'stepDone'; readonly id: string; readonly ok: boolean; readonly result: string }
 	/** Story 8.12: top-level text of the model's reply, in order (the view joins the pieces). */
@@ -91,6 +98,11 @@ export interface AssistantRequest {
 	readonly prompt: string;
 	/** The skill the request runs (story 8.1: always `rpcn-design`). */
 	readonly skill: RpcnSkill;
+	/**
+	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the
+	 * conversation's first request, a new session.
+	 */
+	readonly sessionId?: string;
 }
 
 /** Everything an adapter needs, as plain values (read by the vscode glue). */

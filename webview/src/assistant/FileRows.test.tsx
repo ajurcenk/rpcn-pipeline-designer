@@ -12,9 +12,9 @@ let host: HTMLDivElement;
 let root: Root;
 let opened: string[];
 const FILES: AssistantFileView[] = [
-	{ path: 'orders.design.md', added: 42, removed: 0, created: true, tooLarge: false },
-	{ path: 'sub/a.yaml', added: 3, removed: 1, created: false, tooLarge: false },
-	{ path: 'big.json', added: 0, removed: 0, created: false, tooLarge: true },
+	{ path: 'orders.design.md', added: 42, removed: 0, created: true, tooLarge: false, viewable: true },
+	{ path: 'sub/a.yaml', added: 3, removed: 1, created: false, tooLarge: false, viewable: true },
+	{ path: 'big.json', added: 0, removed: 0, created: false, tooLarge: true, viewable: false },
 ];
 const render = async (clickable: boolean) => {
 	await act(async () => {
@@ -58,7 +58,17 @@ describe('FileRows', () => {
 		expect(rows[1].querySelector('.rpcn-assistant-note-status')).toBeNull();
 	});
 
-	it('not clickable (kept or undone): the rows stay, as text', async () => {
+	it('story 6 (manual check): a row is clickable while it is viewable (its copy kept, after Keep too); not once its copy went', async () => {
+		await act(async () => {
+			root.render(<FileRows files={FILES.map((f, i) => ({ ...f, viewable: i === 0 }))} clickable open={(p) => opened.push(p)} />);
+		});
+		const rows = [...host.querySelectorAll('.rpcn-assistant-file')];
+		expect(rows.map((r) => r.querySelector('button') !== null)).toEqual([true, false, false]);
+		await act(async () => (rows[0].querySelector('button') as HTMLButtonElement).click());
+		expect(opened).toEqual(['orders.design.md']);
+	});
+
+	it('not clickable (an undone turn): the rows stay, as text', async () => {
 		await render(false);
 		expect(host.querySelectorAll('.rpcn-assistant-file')).toHaveLength(3);
 		expect(host.querySelector('button')).toBeNull();

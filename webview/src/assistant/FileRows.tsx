@@ -1,6 +1,7 @@
 // The files a turn changed (story 8.12): each with its +N/−N; a click opens its diff against the copy
 // from before the turn while that copy is kept (until Keep or Undo); a file over 1 MB says "too large to
-// undo", with no diff. Manual check 1: the design note's row also shows its status badge.
+// undo", with no diff. Story 6 (manual check): a row is clickable while its copy is kept (`viewable`:
+// after Keep and later Sends too, until New conversation; never for an undone turn). Manual check 1: the design note's row also shows its status badge.
 
 import { TOO_LARGE_TEXT, type AssistantFileView, type AssistantNoteView } from '../../../src/shared/assistantProtocol';
 
@@ -34,7 +35,7 @@ export function FileRows({ files, clickable, open, note = null }: {
 		<ul className="rpcn-assistant-files" aria-label="Files changed">
 			{files.map((f) => (
 				<li key={f.path} className="rpcn-assistant-file">
-					{clickable && !f.tooLarge ? (
+					{clickable && f.viewable && !f.tooLarge ? (
 						<button type="button" className="rpcn-assistant-file-open" title={`Open the diff of ${f.path}`} onClick={() => open(f.path)}>
 							<span className="rpcn-assistant-file-path">{f.path}</span>
 							<span className="rpcn-assistant-file-end">

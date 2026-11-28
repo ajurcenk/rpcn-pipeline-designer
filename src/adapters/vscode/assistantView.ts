@@ -44,6 +44,15 @@
 // posts the model setting (the composer's chip) and the refused model; `chooseModelRequested` runs the
 // chip's pick, `testConnectionRequested` Test connection.
 //
+// Story 6 (the Design stage, complete): a conversation keeps one agent session: its first Send starts it
+// (the host's `session` event names it), each later Send resumes it (`sessionId`), Stop cancels only that
+// Send. New conversation deletes the session's files (its transcript under the agent's `CLAUDE_CONFIG_DIR`,
+// in the extension's storage), and so does a window that starts, for every session of a window that has
+// gone. The note a turn wrote (or read) is its preview card: its status and open decisions
+// (`openDecisions`, the one parser), and `/build` says why it is off while the latest note has a blocking
+// decision or is not `ready`. The stage strip comes from this conversation's latest note, else from the
+// workspace's files (`assistantStage.ts`), looked up on the view's first state and after each turn ends.
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -53,14 +62,16 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	askedText, capDetail, capQa, droppedStepsText, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
+	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText,
 	type AssistantAccess as AccessState, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantChipView, type AssistantCommand, type AssistantFileView, type AssistantOutcome, type AssistantReview, type AssistantStepView, type AssistantStepApproval,
-	type AssistantTurnView, type SkillsPathProblem, type AssistantHostMessage, type AssistantNoteView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantStatus,
+	type AssistantTurnView, type SkillsPathProblem, type AssistantHostMessage, type AssistantNoteView, type AssistantNotePreviewView, type AssistantStageView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantStatus,
 } from '../../shared/assistantProtocol';
 import { lineDiff } from '../../shared/lineDiff';
 import { errorText } from '../../shared/errorText';
-import { designNoteStatus, isDesignNote } from '../../core/designNote';
+import { designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions, type OpenDecision } from '../../core/designNote';
+import { deleteSession, recordSession, staleSessions } from '../assistant/env';
+import { findStageNote, NO_STAGE, stageOfNote } from './assistantStage';
 import { RPCN_SKILLS, SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion } from '../assistant/host';
 import type { RuntimeView } from './assistantRuntime';
 import { INSTALL_RUNTIME_COMMAND, UPDATE_RUNTIME_COMMAND, type AssistantRuntime } from './assistantRuntime';
@@ -80,6 +91,14 @@ export type AssistantRunOutcome = 'done' | 'stopped' | 'error' | 'busy' | 'empty
 
 /** Story 8.12: how an Undo ended. */
 export type AssistantUndoOutcome = 'undone' | 'cancelled' | 'none';
+
+/**
+ * Story 6 (manual check): the most bytes of before-the-turn copies a conversation keeps for viewing (after
+ * Keep); past it the oldest settled turns' copies go, and their rows are text again.
+ */
+export const MAX_KEPT_COPY_BYTES = 20 * 1024 * 1024;
+/** Story 6 (manual check): the `rpcn-assistant-before:` path segment of a kept turn's copy from after it. */
+const AFTER_SEGMENT = 'after';
 
 /** Story 8.12: the scheme of a file's copy from before a turn (the left side of its diff, read-only). */
 export const BEFORE_SCHEME = 'rpcn-assistant-before';
@@ -131,7 +150,7 @@ export interface TurnSnapshot {
 }
 
 /** Story 8.12: a file a turn changed, as its row shows it, with what Undo needs. */
-export interface TurnFile extends AssistantFileView {
+export interface TurnFile extends Omit<AssistantFileView, 'viewable'> {
 	readonly abs: string;
 	readonly before: string | null;
 	/** Its content when the turn ended (`null`: gone). */
@@ -265,6 +284,8 @@ interface Turn {
 	readonly written: Set<string>;
 	/** The folders the turn's writes created (the topmost new one of each), for Undo to remove when empty. */
 	readonly createdFolders: Set<string>;
+	/** Story 6 (manual check): the files' copies from before the turn are kept, for viewing their diffs (not after Undo or the cap). */
+	copiesKept: boolean;
 	/** Manual check 2: the approvals decided, by the step (tool call) they were for (story 8.5: or allowed by the session memory). */
 	readonly decisions: Map<string, StepDecision>;
 	/** Manual check (8.3): how many step rows the cap dropped. */
@@ -280,6 +301,10 @@ interface Turn {
 	review: AssistantReview;
 	noteFile: string | undefined;
 	note: AssistantNoteView | null;
+	/** Story 6: the note's open decisions, read with it (unmasked). */
+	noteDecisions: readonly OpenDecision[];
+	/** Story 6: whether the note holds a blocking decision (`hasBlockingDecision`). */
+	noteBlocking: boolean;
 	outcome: AssistantOutcome;
 	notice: string | null;
 	/** The masked view (without its times), until the turn changes. */
@@ -438,9 +463,23 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	 */
 	private readonly sessionApprovals = new Set<string>();
 	private error: string | null = null;
+	/** Story 6: the conversation's agent session (the host's `session` event), resumed by each later Send. */
+	private sessionId: string | undefined;
+	/** Story 6: earlier sessions of this conversation a resume replaced (deleted once the run ends). */
+	private readonly retiredSessions = new Set<string>();
+	/** Story 6: the note the workspace's files give the stage (`findStageNote`), as last looked up. */
+	private diskNote: string | undefined;
+	private stageLookedUp = false;
+	/** Story 6: the stage as last computed (`computeStage`). */
+	private stageCache: { readonly stage: AssistantStageView; readonly buildHint: string | null; readonly folder: string | undefined } = {
+		stage: NO_STAGE, buildHint: COMMAND_HINTS.build, folder: undefined,
+	};
+	private stageSeq = 0;
 
 	constructor(private readonly options: AssistantViewOptions) {
 		this.factory = options.hostFactory;
+		// Story 6: a window that starts deletes the sessions of the windows that have gone (never resumed).
+		this.deleteStaleSessions();
 		this.subscriptions.push(
 			this.changed,
 			this.beforeChanged,
@@ -477,6 +516,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 
 	dispose(): void {
 		this.host?.cancel();
+		// Story 6: the window goes: its conversation's session goes with it. The record stays: the cancelled
+		// agent may still write the transcript, and the next window start deletes what it wrote.
+		this.forgetSession(true);
 		this.viewSubscriptions.forEach((s) => s.dispose());
 		this.subscriptions.forEach((s) => s.dispose());
 	}
@@ -670,9 +712,20 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 		const ended = t.outcome !== 'running';
 		const note = t.note && t.review !== 'undone' ? t.note : null;
+		// Story 6: `/build` says why it is off while this turn's note has a blocking decision or is not ready.
+		const hints = { ...COMMAND_HINTS, build: note ? AssistantView.buildHintOf(note.status, t.noteBlocking) : COMMAND_HINTS.build };
 		const chips: AssistantChipView[] = ended && t.command === 'design' && note
-			? (['build', 'test'] as const).map((command) => ({ label: `/${command}`, command, enabled: COMMAND_HINTS[command] === null, hint: COMMAND_HINTS[command] }))
+			? (['build', 'test'] as const).map((command) => ({ label: `/${command}`, command, enabled: hints[command] === null, hint: hints[command] }))
 			: [];
+		const notePreview: AssistantNotePreviewView | null = note ? {
+			file: this.mask(note.file),
+			status: note.status === null ? null : this.mask(note.status),
+			// The blocking ones first, then the others, each in the note's order.
+			decisions: [...t.noteDecisions.filter((d) => d.blocking), ...t.noteDecisions.filter((d) => !d.blocking)].slice(0, MAX_DECISIONS).map((d) => ({
+				blocking: d.blocking, text: capQa(this.mask(d.text)), pick: d.pick === null ? null : capQa(this.mask(d.pick)),
+			})),
+			canComparePrevious: t.noteFile !== undefined && this.previousCopy(t.noteFile) !== undefined,
+		} : null;
 		const view = {
 			id: t.id,
 			command: t.command,
@@ -691,9 +744,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				...(s.durationMs !== undefined ? { durationMs: s.durationMs } : {}),
 			})),
 			reply: this.mask(t.reply),
-			files: t.files.map((f) => ({ path: this.mask(f.path), added: f.added, removed: f.removed, created: f.created, tooLarge: f.tooLarge })),
+			files: t.files.map((f) => ({
+				path: this.mask(f.path), added: f.added, removed: f.removed, created: f.created, tooLarge: f.tooLarge, viewable: !f.tooLarge && t.copiesKept && t.review !== 'undone',
+			})),
 			review: t.review,
 			note: note ? { file: this.mask(note.file), status: note.status === null ? null : this.mask(note.status) } : null,
+			notePreview,
 			actions: ended && note ? [{ id: OPEN_NOTE_ACTION, label: OPEN_NOTE_LABEL, enabled: true, hint: null }] : [],
 			chips,
 			outcome: t.outcome,
@@ -703,15 +759,62 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		return view;
 	}
 
-	/** Story 8.12: this conversation's latest note (not undone) is `ready`. */
-	private designReady(): boolean {
+	/** Story 6: `/build`'s hint for a note: the blocking hint while it has a blocking decision or is not `ready`, else the command's own. */
+	private static buildHintOf(status: string | null, blocking: boolean): string | null {
+		return status !== 'ready' || blocking ? BUILD_BLOCKED_HINT : COMMAND_HINTS.build;
+	}
+
+	/**
+	 * Story 6: the stage strip's note, ticks, folder and `/build` hint, read from disk (the note, its
+	 * pipeline's files) only when it is looked up again (`refreshStage`), never on each post.
+	 */
+	private computeStage(): void {
+		const note = this.stageNote();
+		const text = note ? readText(note) : null;
+		this.stageCache = note && text !== null ? {
+			stage: stageOfNote(note, () => text),
+			buildHint: AssistantView.buildHintOf(designNoteStatus(text), hasBlockingDecision(text)),
+			folder: path.dirname(note),
+		} : { stage: NO_STAGE, buildHint: COMMAND_HINTS.build, folder: undefined };
+	}
+
+	/** Story 6: the note that sets the stage: this conversation's latest (not undone, still on disk), else the workspace's. */
+	private stageNote(): string | undefined {
 		for (let i = this.turns.length - 1; i >= 0; i--) {
 			const t = this.turns[i];
-			if (t.note && t.review !== 'undone') {
-				return t.note.status === 'ready';
+			if (t.note && t.review !== 'undone' && t.noteFile && fs.existsSync(t.noteFile)) {
+				return t.noteFile;
 			}
 		}
-		return false;
+		return this.diskNote && fs.existsSync(this.diskNote) ? this.diskNote : undefined;
+	}
+
+	/**
+	 * Story 6: looks the workspace's note up again (its files, the active editor), then posts. Called on the
+	 * view's first state, after each turn ends, after Undo and New conversation (a test's seam too: the
+	 * view reopening). A lookup overtaken by a newer one changes nothing. Until the view is resolved it does
+	 * nothing (no `findFiles`, no reads); there is no tracking of editors, files or documents.
+	 */
+	async refreshStage(): Promise<void> {
+		// Nothing before the view is resolved: an assistant never opened costs no file search (the first post after it is, looks up).
+		if (!this.view) {
+			this.stageLookedUp = false;
+			return;
+		}
+		this.stageLookedUp = true;
+		const seq = ++this.stageSeq;
+		const active = vscode.window.activeTextEditor?.document.uri;
+		let note: string | undefined;
+		try {
+			note = await findStageNote(this.workspaceFolders(), active?.scheme === 'file' ? active.fsPath : undefined);
+		} catch (err) {
+			this.options.log(`Assistant: the stage could not be read from the files: ${this.mask(errorText(err))}`);
+		}
+		if (seq === this.stageSeq) {
+			this.diskNote = note;
+			this.computeStage();
+			this.post();
+		}
 	}
 
 	/** The state as posted (masked). */
@@ -729,6 +832,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		} : null;
 		const access = this.access();
 		const folder = this.workspaceFolder();
+		// Story 6: the stage from the latest note (this conversation's, else the workspace's), its folder the strip's (as last looked up).
+		const { stage, buildHint } = this.stageCache;
+		const strip = this.stageCache.folder ?? folder;
 		const settings = this.options.access.settings();
 		const failure = this.options.access.failure;
 		let host: string | null = null;
@@ -750,8 +856,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			skillsProblem: access.skills.kind === 'bad' ? access.skills.problem : null,
 			status: this.status,
 			turns: this.turns.map((t) => this.turnView(t)),
-			folder: folder ? this.mask(path.basename(folder)) : null,
-			designReady: this.designReady(),
+			folder: strip ? this.mask(path.basename(strip)) : null,
+			stage,
+			buildHint: buildHint === null ? null : this.mask(buildHint),
 			questions,
 			error: this.error === null ? null : this.mask(this.error),
 			model: this.mask(settings.model),
@@ -835,6 +942,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				break;
 			case 'openFileDiff':
 				await this.openFileDiff(m.turn, m.path);
+				break;
+			case 'compareNotePrevious':
+				await this.compareNotePrevious(m.turn);
 				break;
 			case 'keepTurn':
 				this.keep(m.turn);
@@ -956,7 +1066,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		let accepted = false;
 		const started = `Assistant: a design run started (${settings.model}${skills.kind === 'local' ? ', the local skills copy' : ''}).`;
 		try {
-			await host.start({ prompt, skill: 'rpcn-design' }, (event) => {
+			// Story 6: a follow-up resumes the conversation's session.
+			await host.start({ prompt, skill: 'rpcn-design', ...(this.sessionId ? { sessionId: this.sessionId } : {}) }, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
 						accepted = true;
@@ -980,7 +1091,13 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (this.turns.includes(turn)) {
 			this.endTurn(turn, ended() === 'done' ? 'done' : ended() === 'stopped' ? 'stopped' : 'error');
 		}
+		// Story 6: the sessions a resume replaced go; the stage is looked up again from the files.
+		for (const id of this.retiredSessions) {
+			this.deleteSessionFiles(id);
+		}
+		this.retiredSessions.clear();
 		this.post();
+		await this.refreshStage();
 		const status = ended();
 		if (this.hostRuntimeGone) {
 			return 'runtimeMissing';
@@ -992,7 +1109,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const turn: Turn = {
 			id: `t${++this.turnSeq}`, command, text, skill: COMMAND_SKILLS[command], model, workspace, steps: [], reply: '', snapshots: new Map(), written: new Set(), createdFolders: new Set(), decisions: new Map(),
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
-			files: [], review: 'none', noteFile: undefined, note: null, outcome: 'running', notice: null, view: undefined,
+			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
 		};
 		this.turns.push(turn);
 		if (this.turns.length > MAX_TURNS) {
@@ -1016,20 +1133,70 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		} : s));
 		turn.files = turnFiles(turn.snapshots, turn.written, turn.workspace, readText);
 		turn.review = turn.files.some((f) => !f.tooLarge) ? 'pending' : 'none';
+		turn.copiesKept = turn.review === 'pending';
 		if (turn.review === 'none') {
 			turn.snapshots.clear();
 			turn.createdFolders.clear();
 		}
 		this.readNote(turn);
-		turn.view = undefined;
+		this.capCopies();
+		// Story 6 (manual check): an earlier turn's card may now have a copy to compare with.
+		this.turns.forEach((t) => (t.view = undefined));
+	}
+
+	/** Story 6 (manual check), test seam: the cap of the copies kept for viewing. */
+	keptCopyBytes = MAX_KEPT_COPY_BYTES;
+
+	/**
+	 * Story 6 (manual check): past `keptCopyBytes` of kept copies, the oldest settled turns' go (a turn
+	 * waiting for Keep or Undo keeps its own, Undo needs them).
+	 */
+	private capCopies(): void {
+		const size = (t: Turn) => (t.copiesKept ? t.files.reduce((n, f) => n + (f.before === null ? 0 : Buffer.byteLength(f.before)) + (f.after === null ? 0 : Buffer.byteLength(f.after)), 0) : 0);
+		let total = this.turns.reduce((n, t) => n + size(t), 0);
+		let dropped = false;
+		for (const t of this.turns) {
+			if (total <= this.keptCopyBytes) {
+				break;
+			}
+			if (t.copiesKept && t.review !== 'pending') {
+				total -= size(t);
+				t.copiesKept = false;
+				t.files = t.files.map((f) => ({ ...f, before: null, after: null }));
+				dropped = true;
+			}
+		}
+		if (dropped) {
+			this.turns.forEach((t) => (t.view = undefined));
+		}
+	}
+
+	/** Story 6 (manual check): the latest turn that changed `abs` and keeps its copy from before (the previous version), or none. */
+	private previousCopy(abs: string): Turn | undefined {
+		return [...this.turns].reverse().find((t) => t.copiesKept && t.review !== 'undone' && t.files.some((f) => f.abs === abs && !f.tooLarge));
 	}
 
 	private event(host: AssistantHost, turn: Turn, event: AssistantEvent): void {
 		switch (event.type) {
+			case 'session':
+				// Story 6: the conversation's session; a new one (a resume that could not be) replaces the old.
+				if (event.id !== this.sessionId) {
+					if (this.sessionId) {
+						this.retiredSessions.add(this.sessionId);
+					}
+					this.sessionId = event.id;
+					try {
+						recordSession(this.options.storageDir, event.id, process.pid);
+					} catch (err) {
+						this.options.log(`Assistant: could not record the session: ${this.mask(errorText(err))}`);
+					}
+				}
+				return;
 			case 'progress':
 				this.addStep(turn, { id: `p${++this.stepSeq}`, label: event.text, mark: 'info', result: '' });
 				break;
 			case 'step':
+				this.foundNote(turn, event.readPath);
 				turn.stepStarts.set(event.id, this.now());
 				this.addStep(turn, {
 					id: event.id, label: event.label, mark: 'running', result: '', ...(event.detail ? { detail: event.detail } : {}), ...(event.fullDetail ? { fullDetail: event.fullDetail } : {}),
@@ -1285,20 +1452,87 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 		const text = readText(file);
 		turn.note = text === null ? null : { file: path.relative(turn.workspace, file).split(path.sep).join('/'), status: designNoteStatus(text) };
+		// Story 6: its open decisions, for the preview card and the Build rule.
+		turn.noteDecisions = text === null ? [] : openDecisions(text);
+		turn.noteBlocking = text !== null && hasBlockingDecision(text);
 		turn.view = undefined;
+	}
+
+	/**
+	 * Story 6: a Read of a design note in the workspace (the tool's own `file_path`, never the step's label)
+	 * is the note the turn found, unless it wrote one (the existing-note question's run): its card shows it.
+	 */
+	private foundNote(turn: Turn, file: string | undefined): void {
+		if (!file || !isDesignNote(path.basename(file)) || (turn.noteFile !== undefined && turn.written.has(turn.noteFile))) {
+			return;
+		}
+		if (isInside(turn.workspace, file) && fs.existsSync(file)) {
+			turn.noteFile = file;
+		}
+	}
+
+	/** Story 6: deletes a session's files (logged when some could not be); `keepRecord`: its record stays. */
+	private deleteSessionFiles(id: string, keepRecord = false): void {
+		try {
+			const failed = deleteSession(this.options.storageDir, id, keepRecord);
+			if (failed.length > 0) {
+				this.options.log(`Assistant: could not delete ${failed.length} file${failed.length === 1 ? '' : 's'} of a session.`);
+			}
+		} catch (err) {
+			this.options.log(`Assistant: could not delete a session: ${this.mask(errorText(err))}`);
+		}
+	}
+
+	/**
+	 * Story 6: the conversation's session (and any it replaced) deleted; the next Send starts a new one.
+	 * `keepRecords`: their records stay (dispose).
+	 */
+	private forgetSession(keepRecords = false): void {
+		for (const id of [...this.retiredSessions, ...(this.sessionId ? [this.sessionId] : [])]) {
+			this.deleteSessionFiles(id, keepRecords);
+		}
+		this.retiredSessions.clear();
+		this.sessionId = undefined;
+	}
+
+	/** Story 6: the sessions of the windows that have gone, deleted (as the window starts; a test's seam too). */
+	deleteStaleSessions(): number {
+		let ids: string[] = [];
+		try {
+			ids = staleSessions(this.options.storageDir).filter((id) => id !== this.sessionId);
+		} catch (err) {
+			this.options.log(`Assistant: could not look for old sessions: ${this.mask(errorText(err))}`);
+		}
+		// Housekeeping, silent: only a deletion that fails is logged (by `deleteSessionFiles`).
+		for (const id of ids) {
+			this.deleteSessionFiles(id);
+		}
+		return ids.length;
+	}
+
+	/** Story 6, test seam: the conversation's session id (`undefined`: none yet). */
+	get conversationSession(): string | undefined {
+		return this.sessionId;
 	}
 
 	private turn(id: string): Turn | undefined {
 		return this.turns.find((t) => t.id === id);
 	}
 
-	/** Story 8.12: the turn's changes are settled (kept or undone): its snapshots go. */
+	/**
+	 * Story 8.12: the turn's changes are settled (kept or undone): its snapshots go, and Undo with them.
+	 * Story 6 (manual check): a kept turn keeps its files' copies from before it, for viewing their diffs.
+	 */
 	private settleReview(turn: Turn, review: 'kept' | 'undone'): void {
 		turn.review = review;
 		turn.snapshots.clear();
 		turn.createdFolders.clear();
-		turn.files = turn.files.map((f) => ({ ...f, before: null, after: null }));
-		turn.view = undefined;
+		// Story 6 (manual check): a kept turn keeps both copies: its rows show its own change (before ↔ after it).
+		turn.files = turn.files.map((f) => (review === 'kept' && turn.copiesKept ? f : { ...f, before: null, after: null }));
+		if (review === 'undone') {
+			turn.copiesKept = false;
+		}
+		this.turns.forEach((t) => (t.view = undefined));
 	}
 
 	/** Story 8.12: Keep: the turn's snapshots dropped, its buttons gone (the rows stay, as text). */
@@ -1360,31 +1594,74 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.readNote(turn);
 		this.options.log(failed.length > 0 ? `Assistant: the turn was undone, except: ${this.mask(failed.join('; '))}` : 'Assistant: the turn was undone.');
 		this.post();
+		await this.refreshStage();
 		return 'undone';
 	}
 
-	/** Story 8.12: the left side of a file row's diff: `/<turn>/<path>` → its copy from before the turn. */
+	/**
+	 * Story 8.12: the left side of a file row's diff: `/<turn>/<path>` → its copy from before the turn. Story
+	 * 6 (manual check): `/after/<turn>/<path>` → the file as a kept turn left it (read-only, like the other).
+	 */
 	private beforeContent(uri: vscode.Uri): string {
-		const [, turnId, ...rest] = uri.path.split('/');
-		const rel = rest.join('/');
-		return this.turn(turnId ?? '')?.files.find((f) => f.path === rel)?.before ?? '';
+		const parts = uri.path.split('/').slice(1);
+		const after = parts[0] === AFTER_SEGMENT;
+		const [turnId, ...rest] = after ? parts.slice(1) : parts;
+		const file = this.turn(turnId ?? '')?.files.find((f) => f.path === rest.join('/'));
+		return (after ? file?.after : file?.before) ?? '';
 	}
 
 	/** Story 8.12: a file row's diff: its copy from before the turn (empty for a new file) ↔ the file now. */
 	async openFileDiff(turnId: string, shown: string): Promise<boolean> {
 		const turn = this.turn(turnId);
-		const file = turn?.review === 'pending' ? turn.files.find((f) => !f.tooLarge && this.mask(f.path) === shown) : undefined;
+		// Story 6 (manual check): every turn whose copies are kept (pending or kept), not an undone one.
+		const file = turn && turn.copiesKept && turn.review !== 'undone' ? turn.files.find((f) => !f.tooLarge && this.mask(f.path) === shown) : undefined;
 		if (!turn || !file) {
-			return false;
-		}
-		if (!fs.existsSync(file.abs)) {
-			await this.ui.info(this.mask(`${file.path} no longer exists, so there is no diff to show.`));
 			return false;
 		}
 		const left = vscode.Uri.from({ scheme: BEFORE_SCHEME, path: `/${turn.id}/${file.path}` });
 		this.beforeChanged.fire(left);
+		// Story 6 (manual check): a kept turn shows its own change (before it ↔ as it left the file); the turn
+		// waiting for Keep or Undo, before it ↔ now (what Undo would put back).
+		let right = vscode.Uri.file(file.abs);
+		let title = `${path.basename(file.abs)} (before the turn) ↔ now`;
+		if (turn.review === 'kept') {
+			right = vscode.Uri.from({ scheme: BEFORE_SCHEME, path: `/${AFTER_SEGMENT}/${turn.id}/${file.path}` });
+			this.beforeChanged.fire(right);
+			const n = this.turns.indexOf(turn) + 1;
+			title = `${path.basename(file.abs)} (before turn ${n}) ↔ (after turn ${n})`;
+		} else if (!fs.existsSync(file.abs)) {
+			await this.ui.info(this.mask(`${file.path} no longer exists, so there is no diff to show.`));
+			return false;
+		}
 		try {
-			await vscode.commands.executeCommand('vscode.diff', left, vscode.Uri.file(file.abs), `${path.basename(file.abs)} (before the turn) ↔ now`, { preview: true });
+			await vscode.commands.executeCommand('vscode.diff', left, right, title, { preview: true });
+			return true;
+		} catch (err) {
+			this.options.log(`Assistant: could not open the diff of ${this.mask(file.path)}: ${this.mask(errorText(err))}`);
+			return false;
+		}
+	}
+
+	/**
+	 * Story 6 (manual check): the turn's note from its previous version (the copy before the latest turn that
+	 * changed it; empty when that turn created it) ↔ the note now.
+	 */
+	async compareNotePrevious(turnId: string): Promise<boolean> {
+		const turn = this.turn(turnId);
+		const abs = turn && turn.review !== 'undone' ? turn.noteFile : undefined;
+		const start = abs ? this.previousCopy(abs) : undefined;
+		const file = start?.files.find((f) => f.abs === abs);
+		if (!abs || !start || !file) {
+			return false;
+		}
+		if (!fs.existsSync(abs)) {
+			await this.ui.info(this.mask(`${file.path} no longer exists, so there is no diff to show.`));
+			return false;
+		}
+		const left = vscode.Uri.from({ scheme: BEFORE_SCHEME, path: `/${start.id}/${file.path}` });
+		this.beforeChanged.fire(left);
+		try {
+			await vscode.commands.executeCommand('vscode.diff', left, vscode.Uri.file(abs), `${path.basename(abs)} (previous version) ↔ now`, { preview: true });
 			return true;
 		} catch (err) {
 			this.options.log(`Assistant: could not open the diff of ${this.mask(file.path)}: ${this.mask(errorText(err))}`);
@@ -1426,8 +1703,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.closeOpen();
 		this.error = null;
 		this.status = 'idle';
+		// Story 6: never resumed across a new conversation: its session's files go.
+		this.forgetSession();
 		this.options.log('Assistant: a new conversation.');
 		this.post();
+		await this.refreshStage();
 	}
 
 	/** Manual check 4: a step's duration from its start to `now` (none when its start is unknown). */
@@ -1438,6 +1718,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	}
 
 	private post(): void {
+		// Story 6: the stage from the files, on the view's first state after activation (once the view is resolved).
+		if (!this.stageLookedUp && this.view) {
+			void this.refreshStage();
+		}
 		this.trackWaiting();
 		const message = this.state();
 		this.posted.push(message);

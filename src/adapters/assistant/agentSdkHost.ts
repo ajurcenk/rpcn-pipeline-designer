@@ -2,7 +2,10 @@
 // host, ported from spike 65 (`scripts/spike/assistant-host/src/extension.ts`). One `query()` per run:
 //   - `model`, and `env` built whole (`env.ts`: the base URL and the key only there);
 //   - the bundled `rpcn-skills` copy as a local plugin, `skills` limited to the RPCN skills;
-//   - `settingSources: []` (the user's own Claude configuration is not loaded), no session kept;
+//   - `settingSources: []` (the user's own Claude configuration is not loaded);
+//   - story 6: the session kept (`persistSession`, its transcript under the agent's `CLAUDE_CONFIG_DIR`),
+//     reported as a `session` event from the init message; a request with `sessionId` resumes it, and a
+//     resume whose session is gone starts a new one once, with a "Started a new session" line;
 //   - `cwd` the workspace folder;
 //   - an in-process tool server, `rpcn`, with `alwaysLoad` (no tools yet: story 8.4 adds them);
 //   - a PreToolUse hook and `canUseTool` over the same rules (`rules.ts`, `decide`); each
@@ -30,7 +33,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type { CanUseTool, HookCallback, Options, PermissionResult } from '@anthropic-ai/claude-agent-sdk' with { 'resolution-mode': 'import' };
 import { agentFolders, buildAgentEnv } from './env';
-import { resultEventOf, retryOf, StreamMapper } from './events';
+import { isNoConversation, NEW_SESSION_TEXT, resultEventOf, retryOf, StreamMapper } from './events';
 import {
 	RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
 } from './host';
@@ -160,30 +163,12 @@ export class AgentSdkHost implements AssistantHost {
 				emit({ type: 'result', stopped: true });
 				return;
 			}
-			const options = { ...this.options(sdk, ctx, abort, emit), pathToClaudeCodeExecutable: runtime.binary };
-			const mapper = new StreamMapper(ctx);
-			for await (const message of sdk.query({ prompt: promptFor(request), options })) {
-				if (abort.signal.aborted) {
-					break;
-				}
-				this.arm(idleMs);
-				for (const event of mapper.map(message)) {
-					emit(event);
-				}
-				const retry = retryOf(message);
-				if (retry?.refused) {
-					// Claude Code would retry a refusal for minutes: the run ends now, with its error.
-					emit({ type: 'error', message: retry.text });
-					abort.abort();
-					break;
-				}
-				if (retry) {
-					emit({ type: 'progress', text: retry.text });
-				}
-				const last = resultEventOf(message);
-				if (last) {
-					emit(last);
-				}
+			// Story 6: a follow-up resumes the conversation's session; one that is gone starts a new session, once.
+			const first = await this.attempt(sdk, ctx, abort, emit, request, request.sessionId, idleMs);
+			if (first === 'resumeFailed' && !abort.signal.aborted) {
+				this.config.log('Assistant: the session could not be resumed; a new session started.');
+				emit({ type: 'progress', text: NEW_SESSION_TEXT });
+				await this.attempt(sdk, ctx, abort, emit, request, undefined, idleMs);
 			}
 			if (abort.signal.aborted) {
 				emit({ type: 'result', stopped: true });
@@ -202,6 +187,71 @@ export class AgentSdkHost implements AssistantHost {
 				this.abort = undefined;
 			}
 		}
+	}
+
+	/**
+	 * Story 6: one `query()` of a run, resuming `resume` when set. `resumeFailed`: the session to resume is
+	 * gone (Claude Code's "No conversation found", in the error or on stderr), before any step, reply or last
+	 * event was sent; the caller starts a new session. Any other error ends the run as it is. Otherwise `done` once the stream ends (its
+	 * last event sent, or not: the caller ends the run).
+	 */
+	private async attempt(
+		sdk: Sdk, ctx: BoundaryContext, abort: AbortController, emit: (event: AssistantEvent) => void, request: AssistantRequest, resume: string | undefined, idleMs: number,
+	): Promise<'done' | 'resumeFailed'> {
+		const stderr: string[] = [];
+		const options: Options = {
+			...this.options(sdk, ctx, abort, emit, (line) => stderr.push(line)), pathToClaudeCodeExecutable: this.config.runtime.binary, ...(resume ? { resume } : {}),
+		};
+		const mapper = new StreamMapper(ctx);
+		// Whether the run got further than its init message (a step, a reply, a question…): then no new session.
+		let progressed = false;
+		// Whether this attempt sent the run's last event (a result or an error): the run is over, never tried again.
+		let finished = false;
+		// Only a resume whose session is gone ("No conversation found") starts a new session; any other error is the run's.
+		const gone = (text: string) => resume !== undefined && !progressed && !finished && !abort.signal.aborted && (isNoConversation(text) || stderr.some(isNoConversation));
+		try {
+			for await (const message of sdk.query({ prompt: promptFor(request), options })) {
+				if (abort.signal.aborted) {
+					break;
+				}
+				this.arm(idleMs);
+				const last = resultEventOf(message);
+				if (last?.type === 'error' && gone(last.message)) {
+					return 'resumeFailed';
+				}
+				for (const event of mapper.map(message)) {
+					if (event.type !== 'session' && event.type !== 'progress') {
+						progressed = true;
+					}
+					emit(event);
+				}
+				const retry = retryOf(message);
+				if (retry?.refused) {
+					// Claude Code would retry a refusal for minutes: the run ends now, with its error.
+					finished = true;
+					emit({ type: 'error', message: retry.text });
+					abort.abort();
+					break;
+				}
+				if (retry) {
+					emit({ type: 'progress', text: retry.text });
+				}
+				if (last) {
+					finished = true;
+					emit(last);
+				}
+			}
+		} catch (err) {
+			const message = errorMessage(err);
+			if (gone(message)) {
+				return 'resumeFailed';
+			}
+			throw err;
+		}
+		if (gone('')) {
+			return 'resumeFailed';
+		}
+		return 'done';
 	}
 
 	answer(id: string, answers: AssistantAnswers | undefined): void {
@@ -299,7 +349,7 @@ export class AgentSdkHost implements AssistantHost {
 		return decided === 'once' || decided === 'session';
 	}
 
-	private options(sdk: Sdk, ctx: BoundaryContext, abort: AbortController, emit: (event: AssistantEvent) => void): Options {
+	private options(sdk: Sdk, ctx: BoundaryContext, abort: AbortController, emit: (event: AssistantEvent) => void, onStderr: (line: string) => void = () => undefined): Options {
 		// Story 8.12: the paths this run has snapshotted (the first write to each only).
 		const snapshotted = new Set<string>();
 		const preToolUse: HookCallback = async (input) => {
@@ -364,7 +414,8 @@ export class AgentSdkHost implements AssistantHost {
 			plugins: [{ type: 'local', path: this.config.skillsDir }],
 			skills: [...RPCN_SKILLS],
 			settingSources: [],
-			persistSession: false,
+			// Story 6: the session is kept (under `CLAUDE_CONFIG_DIR`, the extension's storage), so a follow-up resumes it.
+			persistSession: true,
 			canUseTool,
 			hooks: {
 				PreToolUse: [{ hooks: [preToolUse] }],
@@ -377,6 +428,7 @@ export class AgentSdkHost implements AssistantHost {
 			stderr: (data) => {
 				const line = data.trim();
 				if (line) {
+					onStderr(line);
 					this.config.log(`Assistant (agent): ${line.length > STDERR_CHARS ? `${line.slice(0, STDERR_CHARS)}…` : line}`);
 				}
 			},

@@ -12,6 +12,9 @@
 //   - `failure`: every Messages call answered with that status and body instead (ADP's 401 by default).
 // Every request is recorded (method, path, headers, body), and each tool result the conversation sends
 // back, by the `tool_use` id the script gave it (`toolu_fake_<turn>`), for the tests' checks.
+// Story 6: the script's index is the number of assistant turns in the request's messages, so a resumed
+// session (a follow-up) goes on where the earlier Send left off; `carries` checks that a request holds the
+// earlier turns' text; `askTurn` scripts an `AskUserQuestion` round (two in a row: round 1 and round 2).
 
 import * as http from 'http';
 import type { AddressInfo } from 'net';
@@ -57,6 +60,43 @@ export interface FakeModel {
 export const FINAL_TEXT = 'Fake answer: done.';
 
 export const toolUseId = (turn: number) => `toolu_fake_${String(turn).padStart(2, '0')}`;
+
+/** Story 6: an `AskUserQuestion` turn with these questions (copied, so the script's stay as they are). */
+export function askTurn(questions: readonly { readonly question: string; readonly header: string; readonly multiSelect: boolean; readonly options: readonly { readonly label: string; readonly description: string }[] }[]): FakeTurn {
+	return { tool: 'AskUserQuestion', input: { questions: questions.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o })) })) } };
+}
+
+/** Story 6: the text of a request's messages (every text and tool result block, in order). */
+export function messagesText(request: FakeMessagesRequest): string {
+	let body: { messages?: unknown } = {};
+	try {
+		body = JSON.parse(request.body) as { messages?: unknown };
+	} catch {
+		return '';
+	}
+	const out: string[] = [];
+	for (const m of Array.isArray(body.messages) ? body.messages as { content?: unknown }[] : []) {
+		if (typeof m.content === 'string') {
+			out.push(m.content);
+		} else if (Array.isArray(m.content)) {
+			for (const b of m.content as Record<string, unknown>[]) {
+				if (typeof b.text === 'string') {
+					out.push(b.text);
+				} else if (b.type === 'tool_result') {
+					out.push(typeof b.content === 'string' ? b.content : JSON.stringify(b.content));
+				} else if (b.type === 'tool_use') {
+					out.push(JSON.stringify(b.input));
+				}
+			}
+		}
+	}
+	return out.join('\n');
+}
+
+/** Story 6: whether a request's messages hold `text` (a resumed request carries the earlier turns). */
+export function carries(request: FakeMessagesRequest | undefined, text: string): boolean {
+	return request !== undefined && messagesText(request).includes(text);
+}
 
 export class FakeMessagesApi {
 	readonly requests: FakeMessagesRequest[] = [];

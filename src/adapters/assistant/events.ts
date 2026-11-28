@@ -130,7 +130,7 @@ export function stepResult(tool: string, input: Record<string, unknown>, output:
 
 /**
  * Story 8.12: the SDK's stream as the port's events, one message at a time. `init` is a progress line
- * naming the model; each top-level `tool_use` a `step` (subagent turns, with `parent_tool_use_id`, give
+ * naming the model (story 6: after its `session`); each top-level `tool_use` a `step` (subagent turns, with `parent_tool_use_id`, give
  * none), and the `tool_result` that answers it (matched by `tool_use_id`) its `stepDone`; each top-level
  * text block a `reply`. It keeps the open steps' tools, so it is one per run.
  */
@@ -145,7 +145,9 @@ export class StreamMapper {
 			return [];
 		}
 		if (m.type === 'system' && m.subtype === 'init') {
-			return [{ type: 'progress', text: `Started (${typeof m.model === 'string' ? m.model : 'model'})` }];
+			// Story 6: the session it runs in, so the conversation's next request resumes it.
+			const session: AssistantEvent[] = typeof m.session_id === 'string' && m.session_id !== '' ? [{ type: 'session', id: m.session_id }] : [];
+			return [...session, { type: 'progress', text: `Started (${typeof m.model === 'string' ? m.model : 'model'})` }];
 		}
 		if ((m.type !== 'assistant' && m.type !== 'user') || m.parent_tool_use_id) {
 			return [];
@@ -168,7 +170,11 @@ export class StreamMapper {
 				const detail = clip(command);
 				// Manual check (8.3): the whole command too, when the one-line detail is not all of it.
 				const full = command.trim();
-				events.push({ type: 'step', id: b.id, label, ...(detail ? { detail } : {}), ...(detail && full !== detail ? { fullDetail: full } : {}) });
+				// Story 6: a Read's file, for the view to find the design note the turn read.
+				const readPath = b.name === 'Read' && typeof input.file_path === 'string' && input.file_path !== '' ? path.resolve(this.ctx.workspace, input.file_path) : undefined;
+				events.push({
+					type: 'step', id: b.id, label, ...(detail ? { detail } : {}), ...(detail && full !== detail ? { fullDetail: full } : {}), ...(readPath ? { readPath } : {}),
+				});
 			} else if (m.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
 				const call = this.open.get(b.tool_use_id);
 				if (call) {
@@ -219,3 +225,11 @@ export function resultEventOf(message: unknown): AssistantEvent | undefined {
 	}
 	return { type: 'result', stopped: false, ...(text ? { text } : {}) };
 }
+
+/** Story 6: the error of a resume whose session is gone (Claude Code's "No conversation found with session ID"). */
+export function isNoConversation(text: string): boolean {
+	return /no conversation found|session (?:id )?[^\n]*not found|no session found/i.test(text);
+}
+
+/** Story 6: the progress line of a follow-up whose session could not be resumed (a new one started). */
+export const NEW_SESSION_TEXT = 'Started a new session';

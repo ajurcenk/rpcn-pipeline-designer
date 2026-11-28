@@ -1,6 +1,10 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
-import { agentFolders, buildAgentEnv, keyVariable, PASS_THROUGH } from '../../../adapters/assistant/env';
+import {
+	agentFolders, buildAgentEnv, deleteSession, isSessionId, keyVariable, PASS_THROUGH, recordSession, SESSION_RECORD_MAX_AGE_MS, sessionFiles, sessionRecords, staleSessions,
+} from '../../../adapters/assistant/env';
 
 // Story 8.1 (AD-26): the agent's whole environment, and nothing else of the extension host's.
 suite('assistant environment (story 8.1)', () => {
@@ -22,6 +26,7 @@ suite('assistant environment (story 8.1)', () => {
 			ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5',
 			ANTHROPIC_SMALL_FAST_MODEL: 'claude-opus-5-5',
 			CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+			CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
 			DISABLE_AUTOUPDATER: '1',
 			RPCN_BINARY: '/opt/rpk',
 			CLAUDE_CONFIG_DIR: path.join(root, 'claude-config'),
@@ -68,5 +73,81 @@ suite('assistant environment (story 8.1)', () => {
 			assert.ok(dir.startsWith(path.join('/gs', 'assistant') + path.sep), dir);
 		}
 		assert.strictEqual(buildAgentEnv({ ...input, baseEnv: { HOME: '/h', PATH: '/p' } }).LANG, 'C.UTF-8');
+	});
+});
+
+// Story 6 (the Design stage, complete): a conversation's session files, found for deletion; the sessions of gone windows.
+suite('assistant session files (story 6)', () => {
+	const ID = '0b6c2a4e-1f3d-4c8a-9e7b-5d2f1a3c4b6e';
+	const OTHER = '9f8e7d6c-5b4a-4321-8fed-cba987654321';
+	let storage: string;
+
+	setup(() => {
+		storage = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-sessions-'));
+		const config = agentFolders(storage).CLAUDE_CONFIG_DIR;
+		for (const f of [`projects/-ws-a/${ID}.jsonl`, `projects/-ws-a/${ID}/tool-results/x.txt`, `projects/-ws-b/${ID}.jsonl`, `projects/-ws-a/${OTHER}.jsonl`, `todos/${ID}-agent-${ID}.json`, 'settings.json']) {
+			fs.mkdirSync(path.dirname(path.join(config, f)), { recursive: true });
+			fs.writeFileSync(path.join(config, f), 'x');
+		}
+	});
+	teardown(() => fs.rmSync(storage, { recursive: true, force: true }));
+
+	test('BUNDLED: every run\'s environment turns Claude Code\'s bundled skills off', () => {
+		const env = buildAgentEnv({ baseEnv: {}, baseUrl: 'https://x', auth: 'bearer', apiKey: 'k', model: 'm', rpcnBinary: '/b', storageDir: '/gs' });
+		assert.strictEqual(env.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS, '1');
+	});
+
+	test('the session\'s transcript and folder in every project, and its entries in the other folders; not another session\'s', () => {
+		const config = agentFolders(storage).CLAUDE_CONFIG_DIR;
+		assert.deepStrictEqual(sessionFiles(storage, ID), [
+			path.join(config, 'projects', '-ws-a', ID), path.join(config, 'projects', '-ws-a', `${ID}.jsonl`), path.join(config, 'projects', '-ws-b', `${ID}.jsonl`),
+			path.join(config, 'todos', `${ID}-agent-${ID}.json`),
+		].sort());
+		assert.deepStrictEqual(sessionFiles(storage, '../..'), [], 'no session id: no files');
+		assert.deepStrictEqual(sessionFiles(storage, ''), []);
+		assert.ok(!isSessionId('a/b') && !isSessionId('..') && isSessionId(ID));
+	});
+
+	test('deleteSession: its files and its record go; the other session\'s and the config stay', () => {
+		recordSession(storage, ID, 1);
+		assert.deepStrictEqual(deleteSession(storage, ID), []);
+		assert.deepStrictEqual(sessionFiles(storage, ID), []);
+		assert.strictEqual(sessionFiles(storage, OTHER).length, 1);
+		assert.ok(fs.existsSync(path.join(agentFolders(storage).CLAUDE_CONFIG_DIR, 'settings.json')));
+		assert.ok(!fs.existsSync(path.join(sessionRecords(storage), `${ID}.pid`)));
+	});
+
+	test('dispose: the files go, the record stays; what the agent writes later is removed at the next window start', () => {
+		recordSession(storage, ID, 4194399);
+		assert.deepStrictEqual(deleteSession(storage, ID, true), []);
+		assert.deepStrictEqual(sessionFiles(storage, ID), []);
+		assert.ok(fs.existsSync(path.join(sessionRecords(storage), `${ID}.pid`)), 'the record stays');
+		// The cancelled agent writes its transcript once more.
+		const late = path.join(agentFolders(storage).CLAUDE_CONFIG_DIR, 'projects', '-ws-a', `${ID}.jsonl`);
+		fs.writeFileSync(late, 'x');
+		assert.deepStrictEqual(staleSessions(storage, () => false), [ID]);
+		deleteSession(storage, ID);
+		assert.ok(!fs.existsSync(late) && !fs.existsSync(path.join(sessionRecords(storage), `${ID}.pid`)));
+	});
+
+	test('staleSessions: a record older than 24 h is stale even when its process id runs (a reused id)', () => {
+		recordSession(storage, ID, process.pid);
+		const record = path.join(sessionRecords(storage), `${ID}.pid`);
+		assert.deepStrictEqual(staleSessions(storage, () => true), []);
+		assert.deepStrictEqual(staleSessions(storage, () => true, Date.now() + SESSION_RECORD_MAX_AGE_MS + 60_000), [ID]);
+		const old = new Date(Date.now() - SESSION_RECORD_MAX_AGE_MS - 60_000);
+		fs.utimesSync(record, old, old);
+		assert.deepStrictEqual(staleSessions(storage, () => true), [ID]);
+	});
+
+	test('staleSessions: a record whose process has gone, or unreadable, is stale; a running one is not', () => {
+		recordSession(storage, ID, 111);
+		recordSession(storage, OTHER, 222);
+		fs.writeFileSync(path.join(sessionRecords(storage), 'not-a-session.txt'), '1');
+		assert.deepStrictEqual(staleSessions(storage, (pid) => pid === 222), [ID]);
+		assert.deepStrictEqual(staleSessions(storage, () => false), [ID, OTHER].sort());
+		recordSession(storage, OTHER, process.pid);
+		assert.ok(!staleSessions(storage).includes(OTHER), 'this process runs');
+		assert.deepStrictEqual(staleSessions(storage, (pid) => pid === process.pid), [ID]);
 	});
 });

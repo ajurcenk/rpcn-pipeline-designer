@@ -28,13 +28,13 @@ let posted: AssistantWebviewMessage[];
 
 const IDLE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, status: 'idle',
-	turns: [], folder: 'ws', designReady: false, questions: null, error: null,
+	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Arrives with the Author stage', questions: null, error: null,
 	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
 };
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders to an API', skill: 'rpcn-design', model: 'claude-sonnet-4-6',
 	steps: [{ id: 's1', label: 'Running the rpcn-design skill', mark: 'ok', result: '' }, { id: 's2', label: 'Checking with rpcn_check binary', mark: 'running', result: '' }],
-	reply: '', files: [], review: 'none', note: null, actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [],
+	reply: '', files: [], review: 'none', note: null, notePreview: null, actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [],
 };
 const QUESTIONS: AssistantStateMessage = {
 	...IDLE, status: 'question', turns: [TURN],
@@ -94,7 +94,7 @@ describe('AssistantView', () => {
 		expect([...host.querySelectorAll('.rpcn-assistant-stage')].map((l) => l.textContent)).toEqual(['Design', 'Author', 'Test']);
 		expect(host.querySelector('.rpcn-assistant-folder')?.textContent).toBe('ws');
 		expect(button(NEW_CONVERSATION_LABEL)).toBeUndefined();
-		await send({ ...IDLE, status: 'done', designReady: true, turns: [{ ...TURN, outcome: 'done' }] });
+		await send({ ...IDLE, status: 'done', stage: { design: true, author: false, test: false }, turns: [{ ...TURN, outcome: 'done' }] });
 		expect(host.querySelector('.rpcn-assistant-stage-done')?.textContent).toBe('✓ Design');
 		// An icon button (option A's "+"), named by its label and title.
 		expect(button(NEW_CONVERSATION_LABEL)?.title).toBe(NEW_CONVERSATION_LABEL);
@@ -526,7 +526,10 @@ describe('assistantProtocol', () => {
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, note: { file: 'a' } }] })).toBeUndefined();
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, files: [{ path: 'a', added: -1, removed: 0, created: true, tooLarge: false }] }] })).toBeUndefined();
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, chips: [{ label: '/x', command: 'x', enabled: false, hint: null }] }] })).toBeUndefined();
-		expect(parseAssistantHostMessage({ ...IDLE, designReady: 'yes' })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, stage: { design: 'yes', author: false, test: false } })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, stage: undefined })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, buildHint: 3 })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, notePreview: { file: 'a', status: null, decisions: [{ blocking: 'no', text: 'x', pick: null }] } }] })).toBeUndefined();
 		const card = { id: 'a', summary: 'run `ls`', detail: null, sessionKey: 'ls', stepId: 's1', write: false };
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, approvals: [{ ...card, extra: 1 }] }] })).toEqual({ ...IDLE, turns: [{ ...TURN, approvals: [card] }] });
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, approvals: [{ ...card, sessionKey: 1 }] }] })).toBeUndefined();

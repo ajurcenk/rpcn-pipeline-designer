@@ -14,7 +14,7 @@ import { Turn } from './Turn';
 let host: HTMLDivElement;
 let root: Root;
 const TURN: AssistantTurnView = {
-	id: 't1', command: 'design', text: 'orders', skill: 'rpcn-design', model: 'claude-opus-5-5', steps: [], reply: '', files: [], review: 'none', note: null,
+	id: 't1', command: 'design', text: 'orders', skill: 'rpcn-design', model: 'claude-opus-5-5', steps: [], reply: '', files: [], review: 'none', note: null, notePreview: null,
 	actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [],
 };
 const started = { id: 'p1', label: 'Started (claude-opus-5-5)', mark: 'info' as const, result: '' };

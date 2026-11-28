@@ -166,16 +166,20 @@ function Mark({ mark }: { readonly mark: RowMark }) {
 	return <span className="rpcn-assistant-step-mark" aria-label={MARKS[mark].name || undefined} aria-hidden={MARKS[mark].name ? undefined : true}>{MARKS[mark].sign}</span>;
 }
 
-/** Manual check 4: a step's result and, when 1s or more, its duration (muted), at the row's end. */
-function StepEnd({ result, durationMs }: { readonly result: string; readonly durationMs: number }) {
+/**
+ * Manual check 4: a step's result and, when 1s or more, its duration (muted), at the row's end. Story 6
+ * (manual check): then the "asked you" pill, inline beside them (never a line of its own under the label).
+ */
+function StepEnd({ result, durationMs, asked = null }: { readonly result: string; readonly durationMs: number; readonly asked?: string | null }) {
 	const time = durationMs >= 1000 ? formatDuration(durationMs) : '';
-	if (!result && !time) {
+	if (!result && !time && asked === null) {
 		return null;
 	}
 	return (
 		<span className="rpcn-assistant-step-end">
 			{result ? <span className="rpcn-assistant-step-result">{result}</span> : null}
 			{time ? <span className="rpcn-assistant-step-time">{time}</span> : null}
+			{asked !== null ? <AskedBadge detail={asked} /> : null}
 		</span>
 	);
 }
@@ -244,10 +248,9 @@ function Row({ row, cards }: { readonly row: StepRow; readonly cards: Cards }) {
 						{row.label}
 					</span>
 				) : <span className="rpcn-assistant-step-label">{row.label}</span>}
-				{row.asked ? <AskedBadge detail={row.askedDetail} /> : null}
 				{detail && row.detail ? <Command text={row.detail} full={row.fullDetail} /> : null}
 			</span>
-			<StepEnd result={row.result} durationMs={row.durationMs} />
+			<StepEnd result={row.result} durationMs={row.durationMs} asked={row.asked ? row.askedDetail : null} />
 		</>
 	);
 	const ids = rowIds(row);
@@ -273,9 +276,8 @@ function Row({ row, cards }: { readonly row: StepRow; readonly cards: Cards }) {
 							<Mark mark={m.mark} />
 							<span className="rpcn-assistant-step-text">
 								{m.detail ? <Command text={m.detail} full={m.fullDetail} /> : <span className="rpcn-assistant-step-label">{m.label}</span>}
-								{m.asked ? <AskedBadge detail={m.askedDetail} /> : null}
 							</span>
-							<StepEnd result={m.result} durationMs={m.durationMs} />
+							<StepEnd result={m.result} durationMs={m.durationMs} asked={m.asked ? m.askedDetail : null} />
 						</li>
 					))}
 				</ol>

@@ -99,6 +99,10 @@ describe('StepRows', () => {
 		// Manual check (8.3): the group shows "asked you" when a member was asked; the member its own, with what it asked about.
 		expect(toggle.querySelector('.rpcn-assistant-step-asked')?.textContent).toBe('asked you');
 		expect(members.map((m) => (m.querySelector('.rpcn-assistant-step-asked') as HTMLElement | null)?.title ?? null)).toEqual([null, 'cmd 2 --all', null]);
+		// Story 6 (manual check): on the group's row and on its member, the pill sits in the row's end, not under the label.
+		expect(toggle.querySelector('.rpcn-assistant-step-asked')?.parentElement?.className).toBe('rpcn-assistant-step-end');
+		expect(members[1].querySelector('.rpcn-assistant-step-asked')?.parentElement?.className).toBe('rpcn-assistant-step-end');
+		expect(toggle.querySelector('.rpcn-assistant-step-text .rpcn-assistant-step-asked')).toBeNull();
 		expect(stepRows(shells, 'done')[0].mark).toBe('warning');
 		expect(stepRows([...shells, shells[0]].map((s, i) => ({ ...s, id: `x${i}` })), 'done')[0].members.map((m) => m.mark)).toEqual(['ok', 'warning', 'ok', 'ok']);
 	});
@@ -166,6 +170,14 @@ describe('StepRows', () => {
 			'you allowed once · written', 'you allowed for this session', 'you denied', 'allowed by this session\'s approval · 3 lines', '2 lines',
 		]);
 		expect(rows.map((r) => (r.querySelector('.rpcn-assistant-step-asked') as HTMLElement | null)?.title ?? null)).toEqual(['/w/a.yaml', 'rpk connect list', '/w/b.yaml', null, null]);
+		// Story 6 (manual check): the pill is inline in the row's end, after the result; never in the label or detail column.
+		for (const badge of rows.map((r) => r.querySelector('.rpcn-assistant-step-asked')).filter((b): b is Element => b !== null)) {
+			expect(badge.tagName).toBe('SPAN');
+			expect(badge.parentElement?.className).toBe('rpcn-assistant-step-end');
+			expect(badge.closest('.rpcn-assistant-step-text')).toBeNull();
+			expect(badge.closest('.rpcn-assistant-step-detail')).toBeNull();
+		}
+		expect(rows[0].querySelector('.rpcn-assistant-step-end')?.lastElementChild?.className).toBe('rpcn-assistant-step-asked');
 		expect(rows[0].querySelector('.rpcn-assistant-step-time')?.textContent).toBe('2s');
 		// A denied step keeps its failed mark (a warning when the run went on and did not end in error).
 		expect(rows[2].querySelector('.rpcn-assistant-step-mark')?.getAttribute('aria-label')).toBe('failed');

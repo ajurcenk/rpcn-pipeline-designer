@@ -22,7 +22,7 @@ import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMA
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
-	KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
+	answerText, BUILD_BLOCKED_HINT, existingNoteChoice, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
 import { agentSdkHost } from '../../../adapters/assistant/agentSdkHost';
 import { hostPlatform } from '../../../adapters/assistant/platform';
@@ -31,16 +31,20 @@ import {
 	type AssistantRuntimeUi, type RuntimeInstallOutcome,
 } from '../../../adapters/vscode/assistantRuntime';
 import { type ExtensionApi } from '../../../extension';
-import { FakeAssistantHosts, happyScript, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, type FakeAssistantStep } from '../../helpers/fakeAssistantHost';
+import { DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FakeAssistantHosts, happyScript, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, type FakeAssistantStep } from '../../helpers/fakeAssistantHost';
 import { makeTempDir, REPO_ROOT, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
 import { shellKey } from '../../../adapters/assistant/rules';
-import { ADP_401, adp403Model, ANTHROPIC_401, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
+import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
+import { sessionFiles } from '../../../adapters/assistant/env';
+import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
 import { FakeProxy, FakeRegistry, fakeRuntime, SDK, tarball, tarballPath } from '../../helpers/fakeRegistry';
 import { EXTENSION_ID, userFilesHolding, waitFor, waitForAsync } from '../helpers';
 
 // Not sk-, so only the key mask itself can catch it. Random-looking throughout: the leak scan looks for any
 // 12 of its characters, and none of them may be ordinary words of the suite's paths (`rpcn-assistant-…`).
 const KEY = 'Qz7wXkLp3mVt9rQs2NbHc8YdFg4JxWe6';
+/** Story 6: the extension's global storage in the test run (the agent's sessions are under it). */
+const STORAGE_DIR = path.join(REPO_ROOT, '.vscode-test', 'user-data', 'User', 'globalStorage', EXTENSION_ID);
 const REQUEST = 'Design a Redpanda Connect pipeline: read orders from a topic and post them to an API; failures to a dead-letter topic.';
 
 suite('RPCN AI assistant (integration, story 8.1)', function () {
@@ -349,7 +353,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		// Manual check 1: the question's own row says what came of it; no second "Answered" row.
 		assert.ok(labels().includes('Asked 2 questions · you kept 2 picks'), JSON.stringify(labels()));
 		assert.ok(!labels().some((l) => l.startsWith('Answered') || l.startsWith('Asking')), JSON.stringify(labels()));
-		assert.ok(end.designReady, 'Design ✓');
+		assert.ok(end.stage.design, 'Design ✓');
 	});
 
 	test('HAPPY_HOST: the note\'s status is the file\'s on disk (a draft note shows draft)', async () => {
@@ -360,7 +364,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		await answerPicks();
 		assert.strictEqual(await done, 'done');
 		assert.deepStrictEqual(turn().note, { file: 'clicks.design.md', status: 'draft' });
-		assert.strictEqual(state().designReady, false);
+		assert.strictEqual(state().stage.design, false);
 	});
 
 	test('AGENT_ERROR (fake host): the error line is masked; the run ends; a new request works', async () => {
@@ -833,7 +837,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(t.steps.filter((x) => x.mark !== 'info').every((x) => x.mark === 'ok'), JSON.stringify(t.steps));
 			assert.strictEqual(t.steps.find((x) => x.id === 's2')?.result, 'ok · 4.112.0');
 			assert.strictEqual(t.reply, `The design note **${NOTE}** is \`ready\`.`);
-			assert.deepStrictEqual(t.files, [{ path: NOTE, added: readyNote('orders_to_api').split('\n').length - 1, removed: 0, created: true, tooLarge: false }]);
+			assert.deepStrictEqual(t.files, [{ path: NOTE, added: readyNote('orders_to_api').split('\n').length - 1, removed: 0, created: true, tooLarge: false, viewable: true }]);
 			assert.strictEqual(t.review, 'pending');
 			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openNote', 'Open note', true]]);
 			assert.deepStrictEqual(t.chips, [
@@ -879,14 +883,14 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 
 		test('UNDO_NEW: the turn created a.yaml and the note; Undo deletes both; the turn shows Undone; Design ✓ goes', async () => {
 			await run([{ write: { file: 'a.yaml', content: 'input: {}\n' } }, { write: { file: NOTE, content: readyNote('orders_to_api') } }]);
-			assert.ok(state().designReady);
+			assert.ok(state().stage.design);
 			assert.strictEqual(await view().undo(turn().id), 'undone');
 			assert.deepStrictEqual(fs.readdirSync(ws), []);
 			assert.strictEqual(turn().review, 'undone');
 			assert.strictEqual(turn().notice, null);
 			assert.strictEqual(turn().note, null);
 			assert.deepStrictEqual(turn().actions, []);
-			assert.strictEqual(state().designReady, false);
+			assert.strictEqual(state().stage.design, false);
 			assert.strictEqual(await view().undo(turn().id), 'none', 'once');
 			assert.strictEqual(await view().openFileDiff(turn().id, 'a.yaml'), false, 'the rows are text now');
 		});
@@ -940,15 +944,110 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(!fs.existsSync(path.join(ws, 'b.yaml')));
 		});
 
-		test('KEEP: the buttons go, the snapshots drop; the rows stay, no longer clickable', async () => {
+		/** Story 6: the open diff tab's two sides (then closed) and its title. */
+		const diffSides = async (): Promise<{ readonly left: string; readonly right: string; readonly title: string | undefined }> => {
+			assert.ok(await waitFor(() => diffTab() !== undefined, 5_000), 'a diff tab');
+			const tab = diffTab()!;
+			const left = (await vscode.workspace.openTextDocument(tab.original)).getText();
+			// A file on the right is read from disk (an editor's copy of it may not have caught up with the test's writes yet).
+			const right = tab.modified.scheme === 'file' ? fs.readFileSync(tab.modified.fsPath, 'utf8') : (await vscode.workspace.openTextDocument(tab.modified)).getText();
+			const title = vscode.window.tabGroups.activeTabGroup.activeTab?.label;
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			return { left, right, title };
+		};
+
+		test('KEEP: the buttons go, Undo with them; story 6: the row still opens the turn\'s own change (before it ↔ after it)', async () => {
 			await happy();
 			const t = turn();
 			assert.ok(view().keep(t.id));
 			assert.strictEqual(turn().review, 'kept');
 			assert.strictEqual(turn().files.length, 1, 'the row stays');
-			assert.strictEqual(await view().openFileDiff(t.id, NOTE), false);
+			assert.strictEqual(turn().files[0].viewable, true);
+			assert.ok(await view().openFileDiff(t.id, NOTE));
+			assert.deepStrictEqual(await diffSides(), { left: '', right: readyNote('orders_to_api'), title: `${NOTE} (before turn 1) ↔ (after turn 1)` }, 'a created note: empty before');
 			assert.strictEqual(await view().undo(t.id), 'none');
 			assert.ok(fs.existsSync(path.join(ws, NOTE)));
+		});
+
+		test('story 6 VIEW_DIFFS: v0→v1→v2: a kept turn\'s row is its own change; the pending one is before ↔ now; Undo only on it; New conversation drops them', async () => {
+			fs.writeFileSync(path.join(ws, NOTE), 'v0\n');
+			await run([{ write: { file: NOTE, content: 'v1\n' } }]);
+			const first = turn().id;
+			await run([{ write: { file: NOTE, content: 'v2\n' } }], 'make the window 1 hour');
+			const second = turn().id;
+			const [t1, t2] = state().turns;
+			assert.deepStrictEqual([t1.review, t2.review], ['kept', 'pending'], 'kept by the next Send');
+			assert.deepStrictEqual([t1.files[0].viewable, t2.files[0].viewable], [true, true]);
+			assert.ok(await view().openFileDiff(first, NOTE));
+			assert.deepStrictEqual(await diffSides(), { left: 'v0\n', right: 'v1\n', title: `${NOTE} (before turn 1) ↔ (after turn 1)` }, 'turn 1: v0 ↔ v1, not v2');
+			assert.ok(await view().openFileDiff(second, NOTE));
+			assert.deepStrictEqual(await diffSides(), { left: 'v1\n', right: 'v2\n', title: `${NOTE} (before the turn) ↔ now` }, 'the pending turn: before ↔ now');
+			// The card: the previous version is the copy before the latest turn that changed the note.
+			assert.strictEqual(turn().notePreview?.canComparePrevious, true);
+			assert.ok(await view().compareNotePrevious(second));
+			assert.deepStrictEqual(await diffSides(), { left: 'v1\n', right: 'v2\n', title: `${NOTE} (previous version) ↔ now` });
+			assert.strictEqual(await view().undo(first), 'none', 'no Undo on a kept turn');
+			// A third Send: turn 2 is kept now, and its row is its own change, v1 ↔ v2, whatever the file is now.
+			await run([{ write: { file: NOTE, content: 'v3\n' } }], 'and again');
+			assert.ok(await view().openFileDiff(second, NOTE));
+			assert.deepStrictEqual(await diffSides(), { left: 'v1\n', right: 'v2\n', title: `${NOTE} (before turn 2) ↔ (after turn 2)` });
+			await view().newConversation();
+			assert.strictEqual(await view().openFileDiff(first, NOTE), false, 'gone with the conversation');
+		});
+
+		test('story 6 COMPARE_PREVIOUS: a created note compares empty ↔ now; a note only read has no copy: hidden', async () => {
+			await run([{ write: { file: NOTE, content: readyNote('orders_to_api', 'draft', DRAFT_DECISIONS) } }]);
+			assert.strictEqual(turn().notePreview?.canComparePrevious, true);
+			assert.ok(await view().compareNotePrevious(turn().id));
+			assert.deepStrictEqual(await diffSides(), { left: '', right: readyNote('orders_to_api', 'draft', DRAFT_DECISIONS), title: `${NOTE} (previous version) ↔ now` });
+			await view().newConversation();
+			const read = (): FakeAssistantStep => ({ emit: { type: 'step', id: 's1', label: `Reading ${NOTE}`, readPath: path.join(ws, NOTE) } });
+			await run([read(), stepDone('s1')], 'what is open?');
+			assert.strictEqual(turn().notePreview?.canComparePrevious, false, 'read only: no copy, no compare');
+			assert.strictEqual(await view().compareNotePrevious(turn().id), false);
+			await run([{ write: { file: NOTE, content: readyNote('orders_to_api', 'ready', []) } }], 'answer it');
+			assert.strictEqual(state().turns[0].notePreview?.canComparePrevious, true, 'the earlier card can compare now');
+			assert.ok(await view().compareNotePrevious(state().turns[0].id));
+			assert.strictEqual((await diffSides()).left, readyNote('orders_to_api', 'draft', DRAFT_DECISIONS), 'the copy before the latest change');
+		});
+
+		test('story 6 COPIES_CAP (both copies): a kept turn\'s copy from after it counts toward the cap too', async () => {
+			const cap = view().keptCopyBytes;
+			try {
+				view().keptCopyBytes = 120;
+				fs.writeFileSync(path.join(ws, 'a.yaml'), `${'a'.repeat(50)}\n`);
+				await run([{ write: { file: 'a.yaml', content: `${'A'.repeat(80)}\n` } }]);
+				const first = turn().id;
+				assert.strictEqual(turn().files[0].viewable, true, 'pending: kept whatever the cap');
+				await run([{ write: { file: 'c.yaml', content: 'c\n' } }], 'next');
+				// 51 bytes before + 81 after: over 120 once kept; the before copy alone would fit.
+				assert.strictEqual(state().turns[0].files[0].viewable, false);
+				assert.strictEqual(await view().openFileDiff(first, 'a.yaml'), false);
+			} finally {
+				view().keptCopyBytes = cap;
+			}
+		});
+
+		test('story 6 COPIES_CAP: past the cap the oldest settled turn\'s copies go (its rows text again); the pending turn keeps its own', async () => {
+			const cap = view().keptCopyBytes;
+			try {
+				view().keptCopyBytes = 150;
+				fs.writeFileSync(path.join(ws, 'a.yaml'), `${'a'.repeat(100)}\n`);
+				fs.writeFileSync(path.join(ws, 'b.yaml'), `${'b'.repeat(100)}\n`);
+				await run([{ write: { file: 'a.yaml', content: 'a2\n' } }]);
+				const first = turn().id;
+				await run([{ write: { file: 'b.yaml', content: 'b2\n' } }], 'next');
+				const [t1, t2] = state().turns;
+				assert.strictEqual(t1.files[0].viewable, false, 'the oldest dropped');
+				assert.strictEqual(await view().openFileDiff(first, 'a.yaml'), false);
+				assert.strictEqual(t2.files[0].viewable, true);
+				assert.strictEqual(t2.review, 'pending');
+				assert.strictEqual(await view().undo(t2.id), 'undone', 'Undo still works on the pending turn');
+				assert.strictEqual(fs.readFileSync(path.join(ws, 'b.yaml'), 'utf8'), `${'b'.repeat(100)}\n`);
+				assert.strictEqual(turn().files[0].viewable, false, 'an undone turn\'s rows are text');
+			} finally {
+				view().keptCopyBytes = cap;
+			}
 		});
 
 		test('NO_CHANGE: a write of the same bytes, or a write announced and never made: no row, no Keep or Undo', async () => {
@@ -1153,6 +1252,256 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 	// Story 8.2: the assistant runtime, installed by the user from VS Code, against a fake registry (never the
 	// real one). Each test starts with no runtime in a temporary folder, the development override off, no
 	// proxy, and no agreement remembered. Every row of the plan's matrix has a test.
+	// Story 6 (the Design stage, complete), with the scripted host: follow-ups resume the conversation's
+	// session, New conversation and a window start delete it, the note's preview card, Build's hint, the
+	// existing-note question, and the stage from the files.
+	suite('the Design stage (story 6)', () => {
+		const STORAGE = STORAGE_DIR;
+		const CONFIG = path.join(STORAGE, 'assistant', 'claude-config');
+		/** A session's files as Claude Code writes them (a transcript and its folder), for the deletion checks. */
+		const writeSessionFiles = (id: string): string[] => {
+			const files = [path.join(CONFIG, 'projects', '-rpcn-story-6', `${id}.jsonl`), path.join(CONFIG, 'projects', '-rpcn-story-6', id, 'tool-results', 'a.txt')];
+			for (const f of files) {
+				fs.mkdirSync(path.dirname(f), { recursive: true });
+				fs.writeFileSync(f, '{}\n');
+			}
+			return files;
+		};
+		const noteScript = (pipeline: string, status: string, decisions: readonly string[] | undefined): FakeAssistantStep[] => [
+			step('s1', `Writing ${pipeline}.design.md`),
+			{ write: { file: `${pipeline}.design.md`, content: readyNote(pipeline, status, decisions) } },
+			stepDone('s1', true, 'written'),
+			reply(`The design note is \`${status}\`.`),
+		];
+		const send = async (hosts: FakeAssistantHosts, script: FakeAssistantStep[], request: string): Promise<AssistantRunOutcome> => {
+			hosts.script = script;
+			return view().run(request);
+		};
+
+		teardown(async () => {
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			fs.rmSync(path.join(CONFIG, 'projects', '-rpcn-story-6'), { recursive: true, force: true });
+		});
+
+		test('FOLLOW_UP: the first Send starts a session; the follow-up resumes it, with the same skill', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			assert.strictEqual(await send(hosts, noteScript('orders_to_api', 'ready', []), REQUEST), 'done');
+			const first = view().conversationSession;
+			assert.ok(first, 'the session the host reported');
+			assert.strictEqual(hosts.made[0].requests[0].sessionId, undefined, 'the first Send: a new session');
+			assert.strictEqual(await send(hosts, [reply('The window is 1 hour now.')], 'make the window 1 hour'), 'done');
+			assert.strictEqual(hosts.made[1].requests[0].sessionId, first, 'the follow-up resumes it');
+			assert.strictEqual(hosts.made[1].requests[0].skill, 'rpcn-design');
+			assert.strictEqual(await send(hosts, [reply('Again.')], '/design and the DLQ too'), 'done');
+			assert.strictEqual(hosts.made[2].requests[0].sessionId, first);
+			assert.strictEqual(hosts.made[2].requests[0].prompt, 'and the DLQ too');
+			assert.strictEqual(state().turns.length, 3);
+		});
+
+		test('FOLLOW_STOP: Stop during Send 2 cancels that Send only; Send 3 resumes the same session', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await send(hosts, [reply('One.')], REQUEST), 'done');
+			const first = view().conversationSession;
+			hosts.script = happyScript();
+			const { done } = await startRun('make the window 1 hour');
+			assert.ok(await waitFor(() => state().status === 'question', 10_000));
+			view().stop();
+			assert.strictEqual(await done, 'stopped');
+			assert.strictEqual(view().conversationSession, first, 'Stop keeps the session');
+			assert.strictEqual(await send(hosts, [reply('Three.')], 'go on'), 'done');
+			assert.strictEqual(hosts.made[2].requests[0].sessionId, first);
+		});
+
+		test('NEW_CONV: New conversation after 2 turns deletes the session\'s files; the next Send starts a new session', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await send(hosts, [reply('One.')], REQUEST), 'done');
+			assert.strictEqual(await send(hosts, [reply('Two.')], 'make the window 1 hour'), 'done');
+			const id = view().conversationSession!;
+			const files = writeSessionFiles(id);
+			const other = writeSessionFiles('0b6c2a4e-1f3d-4c8a-9e7b-5d2f1a3c4b6e');
+			assert.ok(fs.existsSync(path.join(STORAGE, 'assistant', 'sessions', `${id}.pid`)), 'the session is recorded with this window\'s process');
+			await view().newConversation();
+			assert.ok(files.every((f) => !fs.existsSync(f)), 'its files are gone');
+			assert.ok(!fs.existsSync(path.join(CONFIG, 'projects', '-rpcn-story-6', id)));
+			assert.ok(!fs.existsSync(path.join(STORAGE, 'assistant', 'sessions', `${id}.pid`)));
+			assert.ok(other.every((f) => fs.existsSync(f)), 'another session\'s stay');
+			assert.strictEqual(view().conversationSession, undefined);
+			assert.strictEqual(await send(hosts, [reply('Fresh.')], REQUEST), 'done');
+			assert.strictEqual(hosts.last!.requests[0].sessionId, undefined, 'never resumed across New conversation');
+		});
+
+		test('window start: the sessions of a window that has gone are deleted; this window\'s stay', async () => {
+			const hosts = new FakeAssistantHosts([reply('One.')]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await view().run(REQUEST), 'done');
+			const mine = view().conversationSession!;
+			const gone = '7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f';
+			const goneFiles = writeSessionFiles(gone);
+			const mineFiles = writeSessionFiles(mine);
+			// A process id no process has (above the kernel's limit).
+			fs.writeFileSync(path.join(STORAGE, 'assistant', 'sessions', `${gone}.pid`), '4194399');
+			const logged = api().outputLines().length;
+			assert.strictEqual(view().deleteStaleSessions(), 1);
+			assert.ok(goneFiles.every((f) => !fs.existsSync(f)), 'the gone window\'s session is deleted');
+			assert.ok(mineFiles.every((f) => fs.existsSync(f)), 'this window\'s is kept');
+			assert.deepStrictEqual(api().outputLines().slice(logged), [], 'a start that deletes stale sessions writes nothing to the log');
+		});
+
+		test('PREVIEW_READY: a ready note with no open decisions: the card has the ready badge and none; /build\'s hint is the Author stage\'s', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await send(hosts, noteScript('orders_to_api', 'ready', []), REQUEST), 'done');
+			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true });
+			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
+			assert.strictEqual(turn().chips.find((c) => c.command === 'build')?.hint, 'Arrives with the Author stage');
+			// No section at all: no decisions either.
+			assert.strictEqual(await send(hosts, noteScript('clicks', 'ready', undefined), 'another'), 'done');
+			assert.deepStrictEqual(turn().notePreview?.decisions, []);
+		});
+
+		test('PREVIEW_BLOCK, ANSWER, RERUN_CLEARS: a draft with 1 blocking and 2 non-blocking: blocking first; Build off with the blocking hint; a follow-up\'s ready note clears it, in the same conversation', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await send(hosts, noteScript('orders_to_api', 'draft', DRAFT_DECISIONS), REQUEST), 'done');
+			const card = turn().notePreview!;
+			assert.strictEqual(card.status, 'draft');
+			assert.deepStrictEqual(card.decisions, [
+				{ blocking: true, text: 'Where should orders the API refuses go', pick: null },
+				{ blocking: false, text: 'Should the DLQ keep the HTTP error?', pick: 'yes, as metadata' },
+				{ blocking: false, text: 'Batch the posts?', pick: 'no batching' },
+			]);
+			assert.strictEqual(state().buildHint, BUILD_BLOCKED_HINT);
+			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: false, hint: BUILD_BLOCKED_HINT });
+			assert.strictEqual(await view().run('/build'), 'empty');
+			assert.strictEqual(await view().run('/build now'), 'disabled', 'Build stays off');
+			assert.strictEqual(state().stage.design, false);
+			// ANSWER: what Answer… puts in the composer (the webview fills it from the card).
+			const answer = answerText(card.decisions[0].text);
+			assert.strictEqual(answer, '/design Where should orders the API refuses go — ');
+			const first = view().conversationSession;
+			assert.strictEqual(await send(hosts, noteScript('orders_to_api', 'ready', ['[non-blocking] Batch the posts? Picked: no batching.']), `${answer}to orders.dlq`), 'done');
+			assert.strictEqual(hosts.last!.requests[0].sessionId, first, 'the answer resumes the session');
+			assert.strictEqual(hosts.last!.requests[0].prompt, 'Where should orders the API refuses go — to orders.dlq');
+			assert.strictEqual(turn().notePreview?.status, 'ready');
+			assert.deepStrictEqual(turn().notePreview?.decisions, [{ blocking: false, text: 'Batch the posts?', pick: 'no batching' }]);
+			assert.strictEqual(state().buildHint, 'Arrives with the Author stage', 'the hint is 8.12\'s again');
+			assert.ok(state().stage.design, 'Design ✓');
+			assert.strictEqual(state().turns.length, 2, 'the same conversation');
+			assert.strictEqual(await view().run('/build now'), 'disabled', 'Build stays off until 8.7');
+		});
+
+		test('PREVIEW: a note the turn only read (an existing one) is its card too', async () => {
+			fs.writeFileSync(path.join(ws, 'orders_to_api.design.md'), readyNote('orders_to_api', 'draft', DRAFT_DECISIONS));
+			const read = (file: string): FakeAssistantStep => ({ emit: { type: 'step', id: 's1', label: 'Reading orders_to_api.design.md', readPath: file } });
+			const hosts = new FakeAssistantHosts([read(path.join(ws, 'orders_to_api.design.md')), stepDone('s1', true, '20 lines'), reply('It has one blocking decision.')]);
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await view().run('what is open in my design?'), 'done');
+			assert.strictEqual(turn().notePreview?.file, 'orders_to_api.design.md');
+			assert.strictEqual(turn().notePreview?.decisions[0].blocking, true);
+			assert.deepStrictEqual(turn().files, [], 'nothing written');
+			assert.ok(!JSON.stringify(view().posted).includes('readPath'), 'the read\'s path is never posted');
+			// A note of the same name outside the workspace (its label only its name) is not the workspace's.
+			const outside = path.join(root, 'elsewhere', 'orders_to_api.design.md');
+			fs.mkdirSync(path.dirname(outside), { recursive: true });
+			fs.writeFileSync(outside, readyNote('orders_to_api', 'ready', []));
+			hosts.script = [read(outside), stepDone('s1', true, '20 lines'), reply('Read it.')];
+			assert.strictEqual(await view().run('and that one?'), 'done');
+			assert.strictEqual(turn().notePreview, null, 'a read outside the workspace finds no note');
+			// A label naming a note, with no path, finds none either.
+			hosts.script = [step('s1', 'Reading orders_to_api.design.md'), stepDone('s1'), reply('x')];
+			assert.strictEqual(await view().run('again'), 'done');
+			assert.strictEqual(turn().notePreview, null);
+		});
+
+		test('EXISTING_NOTE: the skill asks update or leave: recognised as the two-button question; Leave it ends the run with nothing written', async () => {
+			const before = readyNote('orders_to_api', 'ready', []);
+			fs.writeFileSync(path.join(ws, 'orders_to_api.design.md'), before);
+			const hosts = new FakeAssistantHosts([
+				step('s1', 'Asking 1 question'),
+				{ emit: { type: 'question', id: 'q1', questions: EXISTING_NOTE_QUESTION } },
+				{ waitAnswer: 'q1' },
+				stepDone('s1'),
+				reply('Left as it is.'),
+			]);
+			assistant().setHostFactory(hosts.factory);
+			const { done } = await startRun();
+			assert.ok(await waitFor(() => state().status === 'question', 10_000));
+			const choice = existingNoteChoice(state().questions!);
+			assert.deepStrictEqual(choice, { update: 'Update it', leave: 'Leave it (My pick)' });
+			await view().receive({ type: 'answered', id: state().questions!.id, answers: [choice!.leave] });
+			assert.strictEqual(await done, 'done');
+			assert.deepStrictEqual(hosts.last!.answers.get('q1'), { [EXISTING_NOTE_QUESTION[0].question]: 'Leave it (My pick)' });
+			assert.strictEqual(fs.readFileSync(path.join(ws, 'orders_to_api.design.md'), 'utf8'), before, 'nothing written');
+			assert.deepStrictEqual(turn().files, []);
+			// Any other question is a normal card.
+			assert.strictEqual(existingNoteChoice({ id: 'x', questions: RUN_2_QUESTIONS.map((q) => ({ ...q, options: q.options.map((o) => ({ ...o, pick: false })) })) }), null);
+		});
+
+		test('RELOAD: a ready note and its .yaml on disk, then the view reopens: Design ✓ and Author ✓; the folder the note\'s; an empty transcript', async () => {
+			fs.mkdirSync(path.join(ws, 'flows'));
+			fs.writeFileSync(path.join(ws, 'flows', 'orders.design.md'), readyNote('orders', 'ready', []));
+			fs.writeFileSync(path.join(ws, 'flows', 'orders.yaml'), 'input: {}\n');
+			await view().refreshStage();
+			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false });
+			assert.strictEqual(state().folder, 'flows');
+			assert.deepStrictEqual(state().turns, []);
+			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
+			fs.writeFileSync(path.join(ws, 'flows', 'orders.test-report.md'), '# report\n');
+			await view().refreshStage();
+			assert.deepStrictEqual(state().stage, { design: true, author: true, test: true });
+			// node_modules and dot-folders are not looked in.
+			resetWorkspace();
+			for (const dir of ['node_modules/x', '.git', '.hidden']) {
+				fs.mkdirSync(path.join(ws, dir), { recursive: true });
+				fs.writeFileSync(path.join(ws, dir, 'n.design.md'), readyNote('n'));
+			}
+			await view().refreshStage();
+			assert.deepStrictEqual(state().stage, { design: false, author: false, test: false });
+		});
+
+		test('RELOAD_ACTIVE: two notes; the active editor is note B\'s pipeline: the strip follows B, not the newer A', async () => {
+			fs.mkdirSync(path.join(ws, 'a'));
+			fs.mkdirSync(path.join(ws, 'b'));
+			fs.writeFileSync(path.join(ws, 'b', 'clicks.design.md'), readyNote('clicks', 'draft', DRAFT_DECISIONS));
+			fs.writeFileSync(path.join(ws, 'b', 'clicks.yaml'), 'x: 1\n');
+			fs.writeFileSync(path.join(ws, 'a', 'orders.design.md'), readyNote('orders', 'ready', []));
+			const old = new Date(Date.now() - 60_000);
+			fs.utimesSync(path.join(ws, 'b', 'clicks.design.md'), old, old);
+			await view().refreshStage();
+			assert.strictEqual(state().folder, 'a', 'the most recently changed note');
+			assert.deepStrictEqual(state().stage, { design: true, author: false, test: false });
+			await vscode.window.showTextDocument(vscode.Uri.file(path.join(ws, 'b', 'clicks.yaml')));
+			await view().refreshStage();
+			assert.strictEqual(state().folder, 'b', 'the active editor\'s pipeline wins');
+			assert.deepStrictEqual(state().stage, { design: false, author: true, test: false });
+			assert.strictEqual(state().buildHint, BUILD_BLOCKED_HINT, 'B\'s blocking decision');
+		});
+
+		test('NO_NOTE: no *.design.md: nothing ticked; the folder is the workspace folder', async () => {
+			fs.writeFileSync(path.join(ws, 'orders.yaml'), 'input: {}\n');
+			await view().refreshStage();
+			assert.deepStrictEqual(state().stage, { design: false, author: false, test: false });
+			assert.strictEqual(state().folder, path.basename(ws));
+			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
+		});
+
+		test('LEAK: the key and the home folder in a note\'s decisions are masked on the card; the session record holds no key', async () => {
+			const home = os.homedir();
+			const hosts = new FakeAssistantHosts(noteScript('orders_to_api', 'draft', [`[blocking] Should ${home}/secrets hold ${KEY}.`, `[non-blocking] Use Bearer ${KEY}? Picked: ${KEY}.`]));
+			assistant().setHostFactory(hosts.factory);
+			assert.strictEqual(await view().run(REQUEST), 'done');
+			const card = JSON.stringify(turn().notePreview);
+			assert.ok(!card.includes(KEY) && card.includes(CREDENTIAL_MASK), card);
+			assert.ok(!card.includes(home + path.sep) && card.includes('~/secrets'), card);
+			assert.ok(!JSON.stringify(state().buildHint).includes(KEY));
+			assertNoLeak();
+		});
+	});
+
 	suite('the assistant runtime (story 8.2)', () => {
 		const runtime = () => assistant().runtime;
 		const V1 = '9.0.1';
@@ -1545,10 +1894,16 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(!JSON.stringify(view().posted).includes(os.homedir() + path.sep), 'no home path posted');
 			// The agent's own files (Claude Code's config, uv, XDG) are under the extension's global storage, and hold no
 			// home path. uv's cache is left out: it records the Python interpreter it found, wherever the machine has it.
+			// Story 6: so is the session's transcript (`claude-config/projects/`), kept for follow-ups: it records the
+			// run's commands and paths as the agent used them (the skills copy may be under the home folder); it holds no
+			// key (`assertNoLeak` above reads it too), and New conversation deletes it.
 			const agentDir = path.join(REPO_ROOT, '.vscode-test', 'user-data', 'User', 'globalStorage', EXTENSION_ID, 'assistant');
 			assert.ok(fs.existsSync(path.join(agentDir, 'claude-config')), 'CLAUDE_CONFIG_DIR is under global storage');
+			const transcripts = sessionFiles(STORAGE_DIR, view().conversationSession ?? '');
+			assert.ok(transcripts.length > 0, 'the session is kept under the agent\'s config folder');
+			assert.ok(transcripts.filter((f) => fs.statSync(f).isFile()).every((f) => !fs.readFileSync(f, 'utf8').includes(KEY)), 'no key in the transcript');
 			const holding = fs.readdirSync(agentDir, { recursive: true }).map(String)
-				.filter((f) => !f.startsWith('uv-cache') && fs.statSync(path.join(agentDir, f)).isFile())
+				.filter((f) => !f.startsWith('uv-cache') && !f.startsWith(path.join('claude-config', 'projects') + path.sep) && fs.statSync(path.join(agentDir, f)).isFile())
 				.filter((f) => fs.readFileSync(path.join(agentDir, f), 'utf8').includes(os.homedir() + path.sep));
 			assert.deepStrictEqual(holding, [], 'no home path in the agent\'s files');
 		});
@@ -1818,6 +2173,111 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(await done, 'stopped', JSON.stringify(state()));
 			assert.strictEqual(state().questions, null);
 			assert.ok(!fs.existsSync(path.join(ws, 'orders_to_api.design.md')), 'nothing written');
+		});
+
+		// Story 6 (the Design stage, complete), through the Agent SDK: the session kept and resumed, its files
+		// deleted, a resume of a gone session, two question rounds, and the bundled skills off.
+		const sessionFilesNow = (): string[] => sessionFiles(STORAGE_DIR, view().conversationSession ?? '');
+
+		test('FOLLOW_UP (fake model): the second Send resumes the first session; the model sees the earlier turns; the transcript is in the extension\'s storage', async () => {
+			fakeApi.turns = [{ text: 'The note would read orders and post them.' }];
+			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+			const first = view().conversationSession;
+			assert.ok(first, 'the init message\'s session');
+			const files = sessionFilesNow();
+			assert.ok(files.length > 0 && files.every((f) => f.startsWith(path.join(STORAGE_DIR, 'assistant', 'claude-config') + path.sep)), JSON.stringify(files));
+			fakeApi.reset();
+			assert.strictEqual(await view().run('make the window 1 hour'), 'done', JSON.stringify(state()));
+			assert.strictEqual(view().conversationSession, first, 'the same session');
+			const last = fakeApi.mainCalls.at(-1);
+			assert.ok(carries(last, REQUEST) && carries(last, 'The note would read orders and post them.'), 'the model sees the earlier turns');
+			assert.ok(carries(last, 'make the window 1 hour'));
+			assert.ok(!labels().includes(NEW_SESSION_TEXT));
+			assertNoLeak();
+			// NEW_CONV: New conversation deletes the session's files; the next Send starts a new session.
+			await view().newConversation();
+			assert.ok(files.every((f) => !fs.existsSync(f)), 'the session files are deleted');
+			fakeApi.reset();
+			assert.strictEqual(await view().run('make the window 1 hour'), 'done', JSON.stringify(state()));
+			assert.notStrictEqual(view().conversationSession, first);
+			assert.ok(!carries(fakeApi.mainCalls.at(-1), REQUEST), 'never resumed across New conversation');
+		});
+
+		test('FOLLOW_STOP (fake model): Stop during Send 2, then Send 3 resumes the same session', async () => {
+			fakeApi.turns = [{ text: 'One.' }];
+			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+			const first = view().conversationSession;
+			fakeApi.delayMs = 60_000;
+			const before = fakeApi.mainCalls.length;
+			const { done } = await startRun('make the window 1 hour');
+			assert.ok(await waitFor(() => fakeApi.mainCalls.length > before, 60_000), 'a model turn was asked for');
+			view().stop();
+			assert.strictEqual(await done, 'stopped', JSON.stringify(state()));
+			fakeApi.delayMs = 0;
+			fakeApi.reset();
+			assert.strictEqual(await view().run('go on'), 'done', JSON.stringify(state()));
+			assert.strictEqual(view().conversationSession, first);
+			assert.ok(carries(fakeApi.mainCalls.at(-1), REQUEST), 'Send 3 carries Send 1');
+		});
+
+		test('RESUME_FAIL (fake model): the session is gone: a new session, with the line "Started a new session"', async () => {
+			fakeApi.turns = [{ text: 'One.' }];
+			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+			const first = view().conversationSession!;
+			for (const f of sessionFilesNow()) {
+				fs.rmSync(f, { recursive: true, force: true });
+			}
+			fakeApi.reset();
+			fakeApi.turns = [{ text: 'Fresh.' }];
+			assert.strictEqual(await view().run('make the window 1 hour'), 'done', JSON.stringify(state()));
+			assert.ok(labels().includes(NEW_SESSION_TEXT), JSON.stringify(labels()));
+			assert.ok(view().conversationSession && view().conversationSession !== first, 'a new session');
+			assert.strictEqual(turn().reply, 'Fresh.');
+			assert.ok(api().outputLines().includes('Assistant: the session could not be resumed; a new session started.'));
+		});
+
+		test('RESUME_FAIL (fake model): a resumed run whose endpoint refuses the key ends with its one error; no new session is tried', async () => {
+			fakeApi.turns = [{ text: 'One.' }];
+			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+			const first = view().conversationSession;
+			fakeApi.reset();
+			fakeApi.failure = ADP_401;
+			const logged = api().outputLines().length;
+			try {
+				assert.strictEqual(await view().run('make the window 1 hour'), 'error', JSON.stringify(state()));
+				assert.strictEqual(state().access, 'keyRefused', state().error ?? '');
+				assert.ok(!labels().includes(NEW_SESSION_TEXT), JSON.stringify(labels()));
+				assert.strictEqual(labels().filter((l) => l.startsWith('Started (')).length, 1, 'one query only');
+				assert.ok(fakeApi.mainCalls.length > 0 && fakeApi.mainCalls.every((r) => carries(r, REQUEST)), 'every call was the resumed session\'s');
+				assert.ok(!api().outputLines().slice(logged).some((l) => l.includes('could not be resumed')));
+				assert.strictEqual(view().conversationSession, first);
+			} finally {
+				fakeApi.failure = undefined;
+				await assistant().setAccessForTest({ key: KEY });
+			}
+		});
+
+		test('ROUND_2 (fake model): two AskUserQuestion rounds in one run: both cards in turn order; both answered rounds in the history', async () => {
+			const round2 = [{ question: 'Which field identifies an order?', header: 'Idempotency', multiSelect: false, options: [{ label: 'id (My pick)', description: 'The order id' }, { label: 'None', description: 'No dedupe' }] }];
+			fakeApi.turns = [askTurn(RUN_2_QUESTIONS), askTurn(round2), { tool: 'Write', input: { file_path: path.join(ws, 'orders_to_api.design.md'), content: readyNote('orders_to_api', 'ready', []) } }];
+			const { done } = await startRun();
+			assert.ok(await waitFor(() => state().status === 'question' || !view().running, 90_000), JSON.stringify(state()));
+			assert.deepStrictEqual(state().questions?.questions.map((q) => q.header), ['Ordering', 'Duplicates'], 'round 1 first');
+			await answerPicks();
+			assert.ok(await waitFor(() => state().questions?.questions[0]?.header === 'Idempotency' || !view().running, 90_000), JSON.stringify(state()));
+			await answerPicks();
+			assert.strictEqual(await done, 'done', JSON.stringify(state()));
+			const rounds = turn().steps.filter((x) => x.qa !== undefined);
+			assert.deepStrictEqual(rounds.map((x) => x.qa!.map((q) => q.header)), [['Ordering', 'Duplicates'], ['Idempotency']]);
+			assert.ok(fakeApi.results.get(toolUseId(1))?.text.includes('id (My pick)'), 'round 2 answered');
+			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true });
+		});
+
+		test('BUNDLED (fake model): the agent\'s environment turns Claude Code\'s bundled skills off', async () => {
+			approveWith = () => 'once';
+			fakeApi.turns = [{ tool: 'Bash', input: { command: 'echo "bundled=$CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"' } }];
+			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+			assert.ok(fakeApi.results.get(toolUseId(0))?.text.includes('bundled=1'), JSON.stringify(fakeApi.results.get(toolUseId(0))));
 		});
 	});
 

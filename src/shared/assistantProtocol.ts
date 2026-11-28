@@ -57,6 +57,36 @@ export interface AssistantNoteView {
 	readonly status: string | null;
 }
 
+/** Story 6: one open decision of the note (its Open decisions section): blocking, the question, and the pick of a non-blocking one. */
+export interface AssistantDecisionView {
+	readonly blocking: boolean;
+	readonly text: string;
+	/** A non-blocking decision's pick (`null`: none given, or a blocking one). */
+	readonly pick: string | null;
+}
+
+/**
+ * Story 6: the note preview card, in the turn that wrote or found the note: its file (a click opens it),
+ * its status badge, and its open decisions, the blocking ones first (each masked).
+ */
+export interface AssistantNotePreviewView {
+	readonly file: string;
+	readonly status: string | null;
+	readonly decisions: readonly AssistantDecisionView[];
+	/** Story 6 (manual check): the conversation keeps the note's copy from before the latest turn that changed it (Compare with previous version). */
+	readonly canComparePrevious: boolean;
+}
+
+/** Story 6: the most open decisions a card lists. */
+export const MAX_DECISIONS = 50;
+
+/** Story 6: the stage strip's ticks, from the note on disk (or this conversation's): Design (`ready`), Author (its `.yaml`), Test (its test report). */
+export interface AssistantStageView {
+	readonly design: boolean;
+	readonly author: boolean;
+	readonly test: boolean;
+}
+
 /** Story 8.12: the composer's slash commands (`design` the default; `build` and `test` arrive with their stages). */
 export type AssistantCommand = 'design' | 'build' | 'test';
 export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test'];
@@ -142,6 +172,12 @@ export interface AssistantFileView {
 	readonly created: boolean;
 	/** Over 1 MB before the turn: no snapshot, so no diff and no undo. */
 	readonly tooLarge: boolean;
+	/**
+	 * Story 6 (manual check): a click opens its diff: the turn waiting for Keep or Undo, before it ↔ the file
+	 * now; a kept turn, its own change (before it ↔ as it left the file). Until New conversation or the copies'
+	 * cap; not for an undone turn.
+	 */
+	readonly viewable: boolean;
 }
 
 /** Story 8.12: what became of a turn's changes: none written, waiting for Keep or Undo, kept, or undone. */
@@ -203,6 +239,8 @@ export interface AssistantTurnView {
 	readonly review: AssistantReview;
 	/** The design note the turn wrote, read from disk (its frontmatter `status`), or `null`. */
 	readonly note: AssistantNoteView | null;
+	/** Story 6: the note's preview card (its status and open decisions), or `null`: the turn wrote or found none. */
+	readonly notePreview: AssistantNotePreviewView | null;
 	readonly actions: readonly AssistantActionView[];
 	readonly chips: readonly AssistantChipView[];
 	readonly outcome: AssistantOutcome;
@@ -232,10 +270,21 @@ export interface AssistantStateMessage {
 	readonly status: AssistantStatus;
 	/** Story 8.12: the conversation, oldest first (at most `MAX_TURNS`); the last is the current or last run's. */
 	readonly turns: readonly AssistantTurnView[];
-	/** Story 8.12: the stage strip's target folder (the workspace folder's name), or `null`. */
+	/**
+	 * Story 8.12: the stage strip's target folder, or `null`. Story 6: the folder of the note that sets the
+	 * stage; with none, the workspace folder's name.
+	 */
 	readonly folder: string | null;
-	/** Story 8.12: this conversation's design note is `ready` (Design's ✓). */
-	readonly designReady: boolean;
+	/**
+	 * Story 6: the stage strip's ticks, from this conversation's latest note, else the note the workspace's
+	 * files give (the active editor's pipeline or note, else the most recently changed note).
+	 */
+	readonly stage: AssistantStageView;
+	/**
+	 * Story 6: why `/build` is off (`BUILD_BLOCKED_HINT` while the latest note has a blocking decision or is
+	 * not `ready`; else the command's own hint); `null`: it runs.
+	 */
+	readonly buildHint: string | null;
 	/** The current run's open question, shown in the current turn. */
 	readonly questions: AssistantQuestionsView | null;
 	/** The error line (masked) of the last run. */
@@ -278,6 +327,8 @@ export type AssistantWebviewMessage =
 	| { readonly type: 'undoTurn'; readonly turn: string }
 	/** Story 8.12: a next-step button (`action`: its id). */
 	| { readonly type: 'turnAction'; readonly turn: string; readonly action: string }
+	/** Story 6 (manual check): the note card's Compare with previous version (the turn's note). */
+	| { readonly type: 'compareNotePrevious'; readonly turn: string }
 	/** Story 8.12: a link in a reply clicked (the host opens only http(s) links and workspace files). */
 	| { readonly type: 'openLink'; readonly href: string }
 	| { readonly type: 'newConversation' }
@@ -389,6 +440,53 @@ export const COMMAND_HINTS: Readonly<Record<AssistantCommand, string | null>> = 
 	build: 'Arrives with the Author stage',
 	test: 'Arrives with the Test hand-off',
 };
+/** Story 6: `/build`'s hint while the latest note has a `[blocking]` decision or is not `ready`. */
+export const BUILD_BLOCKED_HINT = 'A blocking decision is open: answer it first';
+/**
+ * Story 6: the commands' hints with `/build`'s as the state gives it. A command off by its own hint stays
+ * off whatever the state says (Build only runs once its stage arrives).
+ */
+export function commandHints(buildHint: string | null | undefined): Readonly<Record<AssistantCommand, string | null>> {
+	return buildHint === undefined || buildHint === null ? COMMAND_HINTS : { ...COMMAND_HINTS, build: buildHint };
+}
+/** Story 6: the note preview card. */
+export const OPEN_DECISIONS_TITLE = 'Open decisions';
+export const NO_OPEN_DECISIONS_TEXT = 'No open decisions.';
+export const ANSWER_LABEL = 'Answer…';
+/** Story 6 (manual check): the note card's diff of the note from before the latest turn that changed it to now. */
+export const COMPARE_PREVIOUS_LABEL = 'Compare with previous version';
+/** Story 6 (manual check): a non-blocking decision's button: override the skill's pick (fills the composer as Answer… does). */
+export const CHANGE_LABEL = 'Change…';
+export const BLOCKING_LABEL = 'blocking';
+export const PICKED_LABEL = 'Picked:';
+/** Story 6: what Answer… puts in the composer for a blocking decision (the user completes it). */
+export function answerText(question: string): string {
+	return `/design ${question} — `;
+}
+/** Story 6: the existing-note question's two buttons. */
+export const UPDATE_IT_LABEL = 'Update it';
+export const LEAVE_IT_LABEL = 'Leave it';
+/**
+ * Story 6: whether the open question is rpcn-design's existing-note question (one question, single choice,
+ * exactly two options: one that updates the note, one that leaves it, by the skill's labels): the options'
+ * labels to answer with, or `null`: a normal card.
+ */
+export function existingNoteChoice(questions: AssistantQuestionsView): { readonly update: string; readonly leave: string } | null {
+	if (questions.questions.length !== 1) {
+		return null;
+	}
+	const q = questions.questions[0];
+	if (q.multiSelect || q.options.length !== 2) {
+		return null;
+	}
+	const meaning = (label: string) => {
+		const plain = withoutPickMark(label).toLowerCase();
+		return /^update\b/.test(plain) ? 'update' : /^leave\b/.test(plain) ? 'leave' : null;
+	};
+	const update = q.options.find((o) => meaning(o.label) === 'update');
+	const leave = q.options.find((o) => meaning(o.label) === 'leave');
+	return update && leave ? { update: update.label, leave: leave.label } : null;
+}
 /** Story 8.12: each command's line in the composer's list. */
 export const COMMAND_DESCRIPTIONS: Readonly<Record<AssistantCommand, string>> = {
 	design: 'Design a pipeline: a checked design note',
@@ -558,7 +656,8 @@ function parseStep(v: unknown): AssistantStepView | undefined {
 
 function parseFile(v: unknown): AssistantFileView | undefined {
 	return isObject(v) && isString(v.path) && isCount(v.added) && isCount(v.removed) && typeof v.created === 'boolean' && typeof v.tooLarge === 'boolean'
-		? { path: v.path, added: v.added, removed: v.removed, created: v.created, tooLarge: v.tooLarge } : undefined;
+		&& typeof v.viewable === 'boolean'
+		? { path: v.path, added: v.added, removed: v.removed, created: v.created, tooLarge: v.tooLarge, viewable: v.viewable } : undefined;
 }
 
 function parseAction(v: unknown): AssistantActionView | undefined {
@@ -577,6 +676,26 @@ function parseApproval(v: unknown): AssistantApprovalView | undefined {
 		? { id: v.id, summary: v.summary, detail: v.detail, sessionKey: v.sessionKey, stepId: v.stepId, write: v.write } : undefined;
 }
 
+function parseDecision(v: unknown): AssistantDecisionView | undefined {
+	return isObject(v) && typeof v.blocking === 'boolean' && isString(v.text) && isNullableString(v.pick) ? { blocking: v.blocking, text: v.text, pick: v.pick } : undefined;
+}
+
+function parseNotePreview(v: unknown): AssistantNotePreviewView | null | undefined {
+	if (v === null) {
+		return null;
+	}
+	if (!isObject(v) || !isString(v.file) || !isNullableString(v.status) || typeof v.canComparePrevious !== 'boolean') {
+		return undefined;
+	}
+	const decisions = parseList(v.decisions, parseDecision);
+	return decisions ? { file: v.file, status: v.status, decisions, canComparePrevious: v.canComparePrevious } : undefined;
+}
+
+function parseStage(v: unknown): AssistantStageView | undefined {
+	return isObject(v) && typeof v.design === 'boolean' && typeof v.author === 'boolean' && typeof v.test === 'boolean'
+		? { design: v.design, author: v.author, test: v.test } : undefined;
+}
+
 function parseTurn(v: unknown): AssistantTurnView | undefined {
 	if (!isObject(v) || !isString(v.id) || !isCommand(v.command) || !isString(v.text) || !isString(v.skill) || !isString(v.model) || !isString(v.reply)
 		|| !isString(v.review) || !REVIEWS.includes(v.review) || !isString(v.outcome) || !OUTCOMES.includes(v.outcome) || !isNullableString(v.notice)
@@ -589,11 +708,12 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 	const chips = parseList(v.chips, parseChip);
 	const note = parseNote(v.note);
 	const approvals = parseList(v.approvals, parseApproval);
-	if (!steps || !files || !actions || !chips || note === undefined || !approvals) {
+	const notePreview = parseNotePreview(v.notePreview);
+	if (!steps || !files || !actions || !chips || note === undefined || !approvals || notePreview === undefined) {
 		return undefined;
 	}
 	return {
-		id: v.id, command: v.command, text: v.text, skill: v.skill, model: v.model, steps, reply: v.reply, files, review: v.review as AssistantReview, note,
+		id: v.id, command: v.command, text: v.text, skill: v.skill, model: v.model, steps, reply: v.reply, files, review: v.review as AssistantReview, note, notePreview,
 		actions, chips, outcome: v.outcome as AssistantOutcome, notice: v.notice, elapsedMs: v.elapsedMs, waitingMs: v.waitingMs, approvals,
 	};
 }
@@ -601,7 +721,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 /** A host message, copied with only its own fields, or `undefined` for anything malformed. */
 export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | undefined {
 	if (!isObject(v) || v.type !== 'state' || !isString(v.access) || !ACCESS.includes(v.access) || !isString(v.status) || !STATUS.includes(v.status)
-		|| !isNullableString(v.error) || !isNullableString(v.folder) || typeof v.designReady !== 'boolean'
+		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint)
 		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== null)
 		|| !(v.skillsProblem === null || (isString(v.skillsProblem) && Object.hasOwn(BAD_SKILLS_PATH_TEXTS, v.skillsProblem)))
 		|| !isString(v.model) || !isNullableString(v.modelNotAllowed) || !isNullableString(v.host) || !isNullableString(v.accessMessage)
@@ -611,12 +731,13 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 	const questions = parseQuestions(v.questions);
 	const turns = parseList(v.turns, parseTurn);
 	const runtime = parseRuntime(v.runtime);
-	if (questions === undefined || turns === undefined || runtime === undefined) {
+	const stage = parseStage(v.stage);
+	if (questions === undefined || turns === undefined || runtime === undefined || stage === undefined) {
 		return undefined;
 	}
 	return {
 		type: 'state', access: v.access as AssistantAccess, platform: v.platform, runtime, skills: v.skills, skillsProblem: v.skillsProblem as SkillsPathProblem | null,
-		status: v.status as AssistantStatus, turns, folder: v.folder, designReady: v.designReady, questions, error: v.error,
+		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, questions, error: v.error,
 		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin,
 	};
 }
@@ -644,6 +765,7 @@ export function parseAssistantWebviewMessage(v: unknown): AssistantWebviewMessag
 			return { type: 'runRequested', command: v.command ?? 'design', request: v.request };
 		case 'openFileDiff':
 			return isString(v.turn) && isString(v.path) ? { type: 'openFileDiff', turn: v.turn, path: v.path } : undefined;
+		case 'compareNotePrevious':
 		case 'keepTurn':
 		case 'undoTurn':
 			return isString(v.turn) ? { type: v.type, turn: v.turn } : undefined;

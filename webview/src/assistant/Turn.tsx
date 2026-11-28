@@ -2,7 +2,8 @@
 // command highlighted), the rpcn header (its sparkle badge) with `· <skill>`, the step rows (folded on an earlier turn) with story 8.5's
 // approval cards under their rows (one per open approval), what the run needs now (the question cards; the parent's), the reply as Markdown, the stopped or error line, the
 // file rows, Keep and Undo (once the turn has ended, on the latest turn that wrote files), the next-step
-// buttons and the chips.
+// buttons and the chips. Story 6: the note preview card under the reply (`NotePreview.tsx`); the
+// activity line's Stop after a long wait.
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -12,6 +13,7 @@ import { ActivityLine } from './Activity';
 import { CopyButton } from './CopyButton';
 import { FileRows } from './FileRows';
 import { Markdown } from './Markdown';
+import { NotePreview } from './NotePreview';
 import { StepRows } from './StepRows';
 
 export const FAILED_TURN_TEXT = 'This run failed.';
@@ -72,7 +74,7 @@ export function splitCommand(text: string): { readonly command: string | null; r
 	return m ? { command: m[2], rest: text.slice(m[0].length) } : { command: null, rest: text };
 }
 
-export function Turn({ turn, latest, live, error, after, post, insert }: {
+export function Turn({ turn, latest, live, error, after, post, insert, fill = () => undefined }: {
 	readonly turn: AssistantTurnView;
 	/** The last turn of the conversation (the run's error line). */
 	readonly latest: boolean;
@@ -84,6 +86,8 @@ export function Turn({ turn, latest, live, error, after, post, insert }: {
 	readonly after?: ReactNode;
 	readonly post: (m: AssistantWebviewMessage) => void;
 	readonly insert: (command: AssistantCommand) => void;
+	/** Story 6: puts text in the composer (the note card's Answer…). */
+	readonly fill?: (text: string) => void;
 }) {
 	const { command, rest } = splitCommand(turn.text);
 	const ended = turn.outcome !== 'running';
@@ -109,7 +113,7 @@ export function Turn({ turn, latest, live, error, after, post, insert }: {
 					{turn.outcome === 'running' ? <LiveClock elapsedMs={turn.elapsedMs} /> : null}
 				</p>
 				<StepRows steps={turn.steps} outcome={turn.outcome} elapsedMs={turn.elapsedMs} waitingMs={turn.waitingMs} approvals={turn.approvals} post={post} />
-				<ActivityLine turn={turn} cardsOpen={live !== undefined && live !== null} />
+				<ActivityLine turn={turn} cardsOpen={live !== undefined && live !== null} post={post} />
 				{live}
 				{turn.reply ? (
 					<div className="rpcn-assistant-reply-wrap">
@@ -119,13 +123,14 @@ export function Turn({ turn, latest, live, error, after, post, insert }: {
 						</div>
 					</div>
 				) : null}
+				{turn.notePreview ? <NotePreview turn={turn.id} preview={turn.notePreview} post={post} fill={fill} /> : null}
 				{turn.outcome === 'stopped' ? <p className="rpcn-assistant-stopped" role="status">{stoppedText(turn.elapsedMs)}</p> : null}
 				{turn.outcome === 'error' ? (
 					latest && error ? <p className="rpcn-assistant-error" role="alert">{error}</p> : <p className="rpcn-assistant-stopped">{FAILED_TURN_TEXT}</p>
 				) : null}
 				{turn.outcome === 'error' ? <p className="rpcn-assistant-time">{failedAfterText(turn.elapsedMs)}</p> : null}
 				{after}
-				<FileRows files={turn.files} note={turn.note} clickable={turn.review === 'pending'} open={(path) => post({ type: 'openFileDiff', turn: turn.id, path })} />
+				<FileRows files={turn.files} note={turn.note} clickable={turn.review !== 'undone'} open={(path) => post({ type: 'openFileDiff', turn: turn.id, path })} />
 				{turn.notice ? <p className="rpcn-assistant-error" role="alert">{turn.notice}</p> : null}
 				{ended && (turn.review === 'pending' || turn.review === 'undone' || turn.actions.length > 0) ? (
 					<div className="rpcn-assistant-actions">

@@ -9,7 +9,7 @@ import { Turn } from './Turn';
 
 export const EMPTY_TEXT = 'Describe the pipeline you want. Type / for the commands.';
 
-export function Transcript({ state, panel, live, turnPanel, post, insert }: {
+export function Transcript({ state, panel, live, turnPanel, post, insert, fill }: {
 	readonly state: AssistantStateMessage;
 	/** The access panel and the skills line (`null`: none). */
 	readonly panel: ReactNode;
@@ -18,6 +18,8 @@ export function Transcript({ state, panel, live, turnPanel, post, insert }: {
 	readonly turnPanel?: ReactNode;
 	readonly post: (m: AssistantWebviewMessage) => void;
 	readonly insert: (command: AssistantCommand) => void;
+	/** Story 6: puts text in the composer. */
+	readonly fill?: (text: string) => void;
 }) {
 	const last = state.turns.at(-1);
 	const loneError = state.error && !(last && last.outcome === 'error') ? state.error : null;
@@ -35,6 +37,7 @@ export function Transcript({ state, panel, live, turnPanel, post, insert }: {
 					after={t === last ? turnPanel : undefined}
 					post={post}
 					insert={insert}
+					fill={fill}
 				/>
 			))}
 			{loneError ? <p className="rpcn-assistant-error" role="alert">{loneError}</p> : null}

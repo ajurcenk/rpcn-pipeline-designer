@@ -9,6 +9,8 @@
 //                    approval itself (`summary`, `stepId`), unless the view's session memory holds the
 //                    key (`isRemembered`): then a `remembered` event, and no wait;
 //   { delayMs }      waits that long.
+// Story 6: each run first sends its `session` (the request's `sessionId`, else a new id), as the SDK host
+// does from its init message.
 // A script that ends without a `result` or `error` gets `{ result, stopped: false }`. `cancel` stops the
 // script where it is: the open wait is refused and the run's last event is `{ result, stopped: true }`.
 // Every run is recorded (its config, request, answers, approvals, events). No vscode or SDK import.
@@ -47,10 +49,30 @@ export const RUN_2_QUESTIONS: readonly AssistantQuestion[] = [
 	},
 ];
 
-/** A `ready` design note as `rpcn-design` writes one (its handoff header; the body shortened). */
-export function readyNote(pipeline: string, status = 'ready'): string {
-	return `---\nartifact: design\nformat: design@1\npipeline: ${pipeline}\nstatus: ${status}\nproduced_by: rpcn-design@0.1.0\nrpcn_version: 4.112.0\ninputs: []\nupdated: 2026-11-24\n---\n\n# ${pipeline}\n\nA fake note.\n`;
+/**
+ * A `ready` design note as `rpcn-design` writes one (its handoff header; the body shortened). Story 6:
+ * `decisions`, its Open decisions section's bullets (`[]`: `None.`; absent: no such section).
+ */
+export function readyNote(pipeline: string, status = 'ready', decisions?: readonly string[]): string {
+	const open = decisions === undefined ? '' : `\n## Open decisions\n\n${decisions.length === 0 ? 'None.' : decisions.map((d) => `- ${d}`).join('\n')}\n\n## Deviations\n\n| section | what | why | date | resolved |\n|---|---|---|---|---|\n`;
+	return `---\nartifact: design\nformat: design@1\npipeline: ${pipeline}\nstatus: ${status}\nproduced_by: rpcn-design@0.1.0\nrpcn_version: 4.112.0\ninputs: []\nupdated: 2026-11-24\n---\n\n# ${pipeline}\n\nA fake note.\n${open}`;
 }
+
+/** Story 6: a draft note's open decisions: one blocking, two non-blocking with their picks. */
+export const DRAFT_DECISIONS: readonly string[] = [
+	'[non-blocking] Should the DLQ keep the HTTP error? Picked: yes, as metadata.',
+	'[blocking] Where should orders the API refuses go.',
+	'[non-blocking] Batch the posts? Picked: no batching.',
+];
+
+/** Story 6: rpcn-design's existing-note question (update it or leave it). */
+export const EXISTING_NOTE_QUESTION: readonly AssistantQuestion[] = [{
+	question: 'orders_to_api.design.md already exists. Update it, or leave it as it is?', header: 'Existing note', multiSelect: false,
+	options: [
+		{ label: 'Update it', description: 'Re-run the design with this request as the change' },
+		{ label: 'Leave it (My pick)', description: 'End here; nothing is written' },
+	],
+}];
 
 /** Story 8.12: a step row begins. */
 export const step = (id: string, label: string): FakeAssistantStep => ({ emit: { type: 'step', id, label } });
@@ -78,6 +100,8 @@ export function happyScript(pipeline = 'orders_to_api'): FakeAssistantStep[] {
 	];
 }
 
+let sessions = 0;
+
 export class FakeAssistantHost implements AssistantHost {
 	readonly requests: AssistantRequest[] = [];
 	readonly events: AssistantEvent[] = [];
@@ -101,6 +125,7 @@ export class FakeAssistantHost implements AssistantHost {
 			this.events.push(event);
 			listener(event);
 		};
+		emit({ type: 'session', id: request.sessionId ?? `fake-session-${String(++sessions).padStart(4, '0')}` });
 		for (const step of this.script) {
 			if (this.stopped || ended) {
 				break;

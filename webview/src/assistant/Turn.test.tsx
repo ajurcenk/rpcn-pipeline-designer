@@ -21,8 +21,8 @@ const DONE_TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: '/design orders to an API', skill: 'rpcn-design', model: 'claude-sonnet-4-6',
 	steps: [{ id: 's1', label: 'Running the rpcn-design skill', mark: 'ok', result: '' }],
 	reply: 'The note is **ready**.',
-	files: [{ path: 'orders.design.md', added: 12, removed: 0, created: true, tooLarge: false }],
-	review: 'pending', note: { file: 'orders.design.md', status: 'ready' },
+	files: [{ path: 'orders.design.md', added: 12, removed: 0, created: true, tooLarge: false, viewable: true }],
+	review: 'pending', note: { file: 'orders.design.md', status: 'ready' }, notePreview: null,
 	actions: [{ id: 'openNote', label: OPEN_NOTE_LABEL, enabled: true, hint: null }],
 	chips: [
 		{ label: '/build', command: 'build', enabled: false, hint: 'Arrives with the Author stage' },
@@ -99,12 +99,16 @@ describe('Turn', () => {
 		expect(inserted).toEqual(['build']);
 	});
 
-	it('KEEP: no buttons, the rows as text; UNDO: "Undone"; while running: no Keep, Undo or chips', async () => {
+	it('KEEP: no buttons, the rows still open their diff (story 6) until their copy goes; UNDO: "Undone", rows as text; while running: no Keep, Undo or chips', async () => {
 		await render({ ...DONE_TURN, review: 'kept' });
 		expect(button(KEEP_LABEL)).toBeUndefined();
+		expect(button(UNDO_LABEL)).toBeUndefined();
+		expect(host.querySelector('.rpcn-assistant-file-open')).not.toBeNull();
+		await render({ ...DONE_TURN, review: 'kept', files: DONE_TURN.files.map((f) => ({ ...f, viewable: false })) });
 		expect(host.querySelector('.rpcn-assistant-file-open')).toBeNull();
 		expect(host.querySelector('.rpcn-assistant-file-text')).not.toBeNull();
 		await render({ ...DONE_TURN, review: 'undone', actions: [], chips: [] });
+		expect(host.querySelector('.rpcn-assistant-file-open')).toBeNull();
 		expect(host.querySelector('.rpcn-assistant-undone')?.textContent).toBe(UNDONE_TEXT);
 		expect(button(UNDO_LABEL)).toBeUndefined();
 		await render({ ...DONE_TURN, outcome: 'running', review: 'none' });

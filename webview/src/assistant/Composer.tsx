@@ -4,11 +4,12 @@
 // picked but not sent yet: Send is off, with the command's hint. A message with no command is `/design`.
 // While a run goes the composer stays, and Send becomes Stop. The text is the parent's (a chip sets it).
 // Story 8.3: the bottom row's left holds the model chip (`<model> ▾`), which posts `chooseModelRequested`
-// (the host's quick pick of the endpoint's models).
+// (the host's quick pick of the endpoint's models). Story 6: `/build`'s hint is the state's (why it is
+// off: a blocking decision open, or the Author stage not here yet).
 
 import { useState, type KeyboardEvent } from 'react';
 import {
-	ASSISTANT_COMMANDS, COMMAND_DESCRIPTIONS, COMMAND_HINTS, MAX_REQUEST_CHARS, MODEL_CHIP_CARET, parseCommand, REQUEST_PLACEHOLDER,
+	ASSISTANT_COMMANDS, COMMAND_DESCRIPTIONS, COMMAND_HINTS, commandHints, MAX_REQUEST_CHARS, MODEL_CHIP_CARET, parseCommand, REQUEST_PLACEHOLDER,
 	type AssistantCommand, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 
@@ -24,15 +25,17 @@ export function commandsFor(text: string): AssistantCommand[] | undefined {
 }
 
 /** What Send would post for `text`, or why not (`hint`: the command is not offered yet). */
-export function sendable(text: string): { readonly command: AssistantCommand; readonly ok: boolean; readonly hint: string | null } {
+export function sendable(text: string, hints: Readonly<Record<AssistantCommand, string | null>> = COMMAND_HINTS): { readonly command: AssistantCommand; readonly ok: boolean; readonly hint: string | null } {
 	const parsed = parseCommand(text);
 	const command = parsed.command ?? 'design';
-	const hint = COMMAND_HINTS[command];
+	const hint = hints[command];
 	return { command, ok: hint === null && parsed.rest !== '', hint };
 }
 
-export function Composer({ text, setText, busy, model, post }: {
+export function Composer({ text, setText, busy, model, buildHint, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
+	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
+	readonly buildHint?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
 	readonly model?: string;
 	readonly post: (m: AssistantWebviewMessage) => void;
@@ -42,7 +45,8 @@ export function Composer({ text, setText, busy, model, post }: {
 	const offered = closed ? undefined : commandsFor(text);
 	const list = offered && offered.length > 0 ? offered : undefined;
 	const at = list ? Math.min(index, list.length - 1) : 0;
-	const send = sendable(text);
+	const hints = commandHints(buildHint);
+	const send = sendable(text, hints);
 
 	const change = (value: string) => {
 		setText(value);
@@ -93,15 +97,15 @@ export function Composer({ text, setText, busy, model, post }: {
 							id={`rpcn-assistant-command-${c}`}
 							role="option"
 							aria-selected={i === at}
-							aria-disabled={COMMAND_HINTS[c] !== null || undefined}
-							className={`rpcn-assistant-command-option${i === at ? ' rpcn-assistant-command-active' : ''}${COMMAND_HINTS[c] !== null ? ' rpcn-assistant-command-off' : ''}`}
+							aria-disabled={hints[c] !== null || undefined}
+							className={`rpcn-assistant-command-option${i === at ? ' rpcn-assistant-command-active' : ''}${hints[c] !== null ? ' rpcn-assistant-command-off' : ''}`}
 							onMouseDown={(e) => {
 								e.preventDefault();
 								pick(c);
 							}}
 						>
 							<span className="rpcn-assistant-command-name">/{c}</span>
-							<span className="rpcn-assistant-command-description">{COMMAND_HINTS[c] ?? COMMAND_DESCRIPTIONS[c]}</span>
+							<span className="rpcn-assistant-command-description">{hints[c] ?? COMMAND_DESCRIPTIONS[c]}</span>
 						</li>
 					))}
 				</ul>

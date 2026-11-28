@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as path from 'path';
-import { displayPath, resultEventOf, retryOf, stepResult, StreamMapper } from '../../../adapters/assistant/events';
+import { displayPath, isNoConversation, resultEventOf, retryOf, stepResult, StreamMapper } from '../../../adapters/assistant/events';
 import { questionsOf } from '../../../adapters/assistant/host';
 
 // Story 8.1 (AD-26): the SDK's stream as the port's events (story 8.12: steps, their ends and the reply), the result or error, and
@@ -78,6 +78,16 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.deepStrictEqual(labels(events), ['Reading a skill reference', 'Reading a skill reference', 'Reading a skill reference', 'Reading a.yaml', 'Searching the workspace']);
 	});
 
+	test('story 6: a Read\'s step carries its file (absolute, from the tool input, not the label); other tools none', () => {
+		const mapper = new StreamMapper(ctx);
+		const events = mapper.map(assistant(
+			use('Read', { file_path: 'notes/x.design.md' }),
+			use('Read', { file_path: path.join(ws, '..', 'elsewhere', 'x.design.md') }),
+			use('Write', { file_path: path.join(ws, 'y.design.md') }),
+		)) as { readPath?: string }[];
+		assert.deepStrictEqual(events.map((e) => e.readPath), [path.join(ws, 'notes', 'x.design.md'), path.resolve(ws, '..', 'elsewhere', 'x.design.md'), undefined]);
+	});
+
 	test('story 8.12: short results: at most 60 characters; no summariser: empty', () => {
 		assert.strictEqual(stepResult('Bash', {}, 'lots of output', true), '');
 		assert.strictEqual(stepResult('Bash', {}, `Error: ${'x'.repeat(100)}`, false).length, 60);
@@ -88,6 +98,8 @@ suite('assistant event mapping (story 8.1)', () => {
 	test('init names the model; subagent turns (SUBAGENT) and other messages give none', () => {
 		const mapper = new StreamMapper(ctx);
 		assert.deepStrictEqual(mapper.map({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }), [{ type: 'progress', text: 'Started (claude-opus-5-5)' }]);
+		// Story 6: the session id first, for the conversation's next request.
+		assert.deepStrictEqual(mapper.map({ type: 'system', subtype: 'init', model: 'm', session_id: 'abc-123' }), [{ type: 'session', id: 'abc-123' }, { type: 'progress', text: 'Started (m)' }]);
 		assert.deepStrictEqual(mapper.map({ ...assistant({ type: 'text', text: 'x' }, use('Read', {})), parent_tool_use_id: 'toolu_1' }), []);
 		assert.deepStrictEqual(mapper.map({ type: 'user', message: { content: [{ type: 'tool_result' }] } }), []);
 		assert.deepStrictEqual(mapper.map(assistant({ type: 'text', text: '   ' })), [], 'blank text');
@@ -117,6 +129,9 @@ suite('assistant event mapping (story 8.1)', () => {
 			{ refused: false, text: 'The endpoint answered HTTP 529; retrying (attempt 2 of 10)' });
 		assert.deepStrictEqual(retryOf({ type: 'system', subtype: 'api_retry', error_status: null }), { refused: false, text: 'The endpoint did not answer; retrying' });
 		assert.strictEqual(retryOf({ type: 'system', subtype: 'init' }), undefined);
+		// Story 6: a resume whose session is gone.
+		assert.ok(isNoConversation('No conversation found with session ID: 0b6c2a4e'));
+		assert.ok(!isNoConversation('API Error: 401'));
 	});
 
 	test('AskUserQuestion input becomes question data; a malformed one none', () => {
