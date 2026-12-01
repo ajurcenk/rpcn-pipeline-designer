@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { approvalDetail, approvalSummary, canUseToolDecision, decide, isInside, isRpcnCheckCall, preToolUseDecision, shellKey } from '../../../adapters/assistant/rules';
+import { approvalDetail, approvalSummary, canUseToolDecision, decide, isInside, isRpcnCheckCall, NO_OVERWRITE_TEXT, preToolUseDecision, shellKey } from '../../../adapters/assistant/rules';
 
 // Story 8.1 (AD-26): the assistant's boundaries, ported from spike 65: the one shell rule, reads inside
 // the bundled skills, writes outside the workspace denied, the note written without asking, the rest asks.
@@ -175,6 +175,62 @@ suite('assistant rules (story 8.1)', () => {
 		const note = { file_path: path.join(ws, 'orders.design.md'), content: 'x' };
 		assert.deepStrictEqual(decide('Write', note, { workspace: ws, skillsDir: skills, skill: 'rpcn-author' }), { kind: 'ask', sessionKey: 'Write' });
 		assert.deepStrictEqual(decide('Write', note, { workspace: ws, skillsDir: skills }), { kind: 'ask', sessionKey: 'Write' });
+	});
+
+	test('story 8.7: rpcn-author writes its own new files with no card; never over an existing pipeline; an Edit of one asks', () => {
+		const author = { workspace: ws, skillsDir: skills, skill: 'rpcn-author', pipeline: 'x' };
+		const dir = path.join(ws, 'author-87');
+		fs.mkdirSync(dir, { recursive: true });
+		const kindOf = (tool: string, p: string) => decide(tool, { file_path: path.join(dir, p), content: 'x' }, author);
+		// HAPPY_AUTHOR: new files, no card.
+		for (const p of ['x.yaml', 'x.yml', 'x.resources.yaml', 'x.resources.yml', 'x.shape.blobl', 'sub/y.yaml']) {
+			assert.strictEqual(kindOf('Write', p).kind, 'allow', p);
+		}
+		// ENV_EXAMPLE: Write or Edit, no card; ENV_OTHER: the other .env files still ask with no session choice.
+		assert.strictEqual(kindOf('Write', '.env.example').kind, 'allow');
+		assert.strictEqual(kindOf('Edit', '.env.example').kind, 'allow');
+		assert.deepStrictEqual(kindOf('MultiEdit', '.env.example'), { kind: 'ask', sessionKey: null });
+		for (const p of ['.env', '.env.local', '.env.example.bak', '.envrc']) {
+			assert.deepStrictEqual(kindOf('Write', p), { kind: 'ask', sessionKey: null }, p);
+		}
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, '.env.example') }, ctx()), { kind: 'ask', sessionKey: null }, 'only the author stage');
+		assert.deepStrictEqual(kindOf('Write', '.git/.env.example'), { kind: 'ask', sessionKey: null });
+		assert.deepStrictEqual(kindOf('Write', '.github/.env.example'), { kind: 'ask', sessionKey: null }, 'not in a dot-folder');
+		// The note: Edit or MultiEdit (its Deviations rows), never a Write.
+		assert.strictEqual(kindOf('Edit', 'x.design.md').kind, 'allow');
+		assert.strictEqual(kindOf('MultiEdit', 'x.design.md').kind, 'allow');
+		assert.deepStrictEqual(kindOf('Write', 'x.design.md'), { kind: 'ask', sessionKey: 'Write' });
+		// Not its files: a plain .blobl, a hidden folder's yaml, other names.
+		for (const p of ['x.blobl', '.github/workflows/ci.yaml', 'x.json', 'x.yaml.bak']) {
+			assert.strictEqual(kindOf('Write', p).kind, 'ask', p);
+		}
+		// NO_OVERWRITE: a Write over the build's existing pipeline, resources or mapping is denied; EDIT_EXISTING asks.
+		for (const p of ['x.yaml', 'x.yml', 'x.resources.yaml', 'x.resources.yml', 'x.shape.blobl']) {
+			fs.writeFileSync(path.join(dir, p), 'old');
+			assert.deepStrictEqual(kindOf('Write', p), { kind: 'deny', message: NO_OVERWRITE_TEXT }, p);
+			assert.deepStrictEqual(preToolUseDecision('Write', { file_path: path.join(dir, p) }, author), { decision: 'deny', reason: NO_OVERWRITE_TEXT });
+		}
+		assert.deepStrictEqual(kindOf('Edit', 'x.yaml'), { kind: 'ask', sessionKey: 'Edit' });
+		// Other existing YAML and mappings are not the build's own: they ask, as in 8.5.
+		for (const p of ['x.blobl', 'docker-compose.yml', 'other.yaml', '.github/workflows/ci.yml']) {
+			fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+			fs.writeFileSync(path.join(dir, p), 'old');
+			assert.deepStrictEqual(kindOf('Write', p), { kind: 'ask', sessionKey: 'Write' }, p);
+		}
+		// Files this run created: written and edited again with no card (the lint revisions); one from before the run stays protected.
+		const created = { ...author, createdFiles: new Set([path.join(dir, 'x.yaml'), path.join(dir, 'x.shape.blobl'), path.join(dir, '.env.example'), path.join(dir, '.github', 'workflows', 'ci.yml')]) };
+		for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+			for (const p of ['x.yaml', 'x.shape.blobl', '.env.example']) {
+				assert.strictEqual(decide(tool, { file_path: path.join(dir, p) }, created).kind, 'allow', `${tool} ${p}`);
+			}
+		}
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yml') }, created), { kind: 'deny', message: NO_OVERWRITE_TEXT });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, '.github', 'workflows', 'ci.yml') }, created), { kind: 'ask', sessionKey: 'Write' }, 'never in a dot-folder');
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, { ...created, skill: 'rpcn-design' }), { kind: 'ask', sessionKey: 'Write' }, 'only a build');
+		// The design stage is unchanged: a yaml asks there, existing or not.
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'new.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
+		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
 	test('story 8.5: the hook and canUseTool give the same answer for the same call', () => {

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions } from '../../core/designNote';
+import { addedDeviations, designNoteStatus, deviations, hasBlockingDecision, isDesignNote, openDecisions } from '../../core/designNote';
 
 // Story 8.1 (AD-26, stage from files): a design note's frontmatter `status`, as the assistant view shows it.
 suite('assistant design note status (story 8.1)', () => {
@@ -62,5 +62,35 @@ suite('assistant design note open decisions (story 6)', () => {
 	test('a bullet inside a code fence or after the next heading does not count', () => {
 		const text = '## Open decisions\n\n```\n- [blocking] In a fence.\n```\n\n## Deviations\n\n- [blocking] After.\n';
 		assert.deepStrictEqual(openDecisions(text), []);
+	});
+});
+
+// Story 8.7 (the Author stage): the note's Deviations table (section 11), the Author turn's note card's one parser.
+suite('assistant design note deviations (story 8.7)', () => {
+	const table = (rows: readonly string[]) => `---\nstatus: ready\n---\n\n# x\n\n## Open decisions\n\nNone.\n\n## Deviations\n\n| section | what | why | date | resolved |\n|---|---|---|---|---|\n${rows.map((r) => `${r}\n`).join('')}`;
+
+	test('the rows by the header\'s columns; none, no table or no section: none', () => {
+		const text = table(['| Error handling | No DLQ | The request said so | 2026-11-30 | no |', '| Batching | Batches of 10 | The API limit | 2026-11-30 | yes |']);
+		assert.deepStrictEqual(deviations(text), [
+			{ section: 'Error handling', what: 'No DLQ', why: 'The request said so', date: '2026-11-30', resolved: 'no' },
+			{ section: 'Batching', what: 'Batches of 10', why: 'The API limit', date: '2026-11-30', resolved: 'yes' },
+		]);
+		assert.deepStrictEqual(deviations(table([])), []);
+		assert.deepStrictEqual(deviations('# x\n\n## Deviations\n\nNone.\n'), []);
+		assert.deepStrictEqual(deviations('# x\n\n## Purpose\n\n| a | b |\n|---|---|\n| 1 | 2 |\n'), []);
+	});
+
+	test('columns in another order; an escaped pipe; CRLF; the table ends at the next heading or text', () => {
+		const text = '## 11. Deviations\r\n\r\n| what | section | why | resolved | date |\r\n| :-- | --- | --- | --- | --- |\r\n| A \\| B | Inputs | why | no | 2026-12-01 |\r\n\r\nAfter text.\r\n| x | y | z | w | v |\r\n';
+		assert.deepStrictEqual(deviations(text), [{ section: 'Inputs', what: 'A | B', why: 'why', date: '2026-12-01', resolved: 'no' }]);
+	});
+
+	test('addedDeviations: the rows after minus the rows before (a repeated row counted once per copy)', () => {
+		const row = '| Error handling | No DLQ | The request said so | 2026-11-30 | no |';
+		const other = '| Batching | Batches of 10 | The API limit | 2026-12-01 | no |';
+		assert.deepStrictEqual(addedDeviations(table([row]), table([row, other])).map((r) => r.section), ['Batching']);
+		assert.deepStrictEqual(addedDeviations(table([row]), table([row])), []);
+		assert.deepStrictEqual(addedDeviations(table([row]), table([row, row])).length, 1);
+		assert.deepStrictEqual(addedDeviations(null, table([row])).length, 1);
 	});
 });

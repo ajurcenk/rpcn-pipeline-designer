@@ -3,11 +3,13 @@
 // approval cards under their rows (one per open approval), what the run needs now (the question cards; the parent's), the reply as Markdown, the stopped or error line, the
 // file rows, Keep and Undo (once the turn has ended, on the latest turn that wrote files), the next-step
 // buttons and the chips. Story 6: the note preview card under the reply (`NotePreview.tsx`); the
-// activity line's Stop after a long wait.
+// activity line's Stop after a long wait. Story 8.7: an enabled `/build` chip sends `/build` at once (the
+// other chips put their command in the composer); an Author turn whose lint still fails after 3 revisions
+// shows that line (its first error) above its buttons (Open pipeline, Show problems).
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-	failedAfterText, formatClock, KEEP_LABEL, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	failedAfterText, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { ActivityLine } from './Activity';
 import { CopyButton } from './CopyButton';
@@ -132,6 +134,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 				{after}
 				<FileRows files={turn.files} note={turn.note} clickable={turn.review !== 'undone'} open={(path) => post({ type: 'openFileDiff', turn: turn.id, path })} />
 				{turn.notice ? <p className="rpcn-assistant-error" role="alert">{turn.notice}</p> : null}
+				{ended && turn.lintFailing !== null ? <p className="rpcn-assistant-error rpcn-assistant-lint-failing" role="alert">{lintStillFailsText(turn.lintFailing)}</p> : null}
 				{ended && (turn.review === 'pending' || turn.review === 'undone' || turn.actions.length > 0) ? (
 					<div className="rpcn-assistant-actions">
 						{turn.review === 'pending' ? (
@@ -165,7 +168,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 								disabled={!c.enabled}
 								title={c.hint ?? undefined}
 								aria-description={c.hint ?? undefined}
-								onClick={() => insert(c.command)}
+								onClick={() => (c.command === 'build' && c.enabled ? post({ type: 'runRequested', command: 'build', request: '/build', turn: turn.id }) : insert(c.command))}
 							>
 								{c.label}
 							</button>

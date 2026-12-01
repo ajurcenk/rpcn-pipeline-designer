@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	KEEP_LABEL, OPEN_NOTE_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { CopyContext } from './CopyButton';
 import { COPY_REPLY_LABEL, SETTLE_ARM_MS, splitCommand, Turn, TURN_MODEL_TITLE } from './Turn';
@@ -25,10 +25,10 @@ const DONE_TURN: AssistantTurnView = {
 	review: 'pending', note: { file: 'orders.design.md', status: 'ready' }, notePreview: null,
 	actions: [{ id: 'openNote', label: OPEN_NOTE_LABEL, enabled: true, hint: null }],
 	chips: [
-		{ label: '/build', command: 'build', enabled: false, hint: 'Arrives with the Author stage' },
+		{ label: '/build', command: 'build', enabled: false, hint: 'A blocking decision is open: answer it first' },
 		{ label: '/test', command: 'test', enabled: false, hint: 'Arrives with the Test hand-off' },
 	],
-	outcome: 'done', notice: null, elapsedMs: 65_000, waitingMs: 500, approvals: [],
+	outcome: 'done', notice: null, elapsedMs: 65_000, waitingMs: 500, approvals: [], lintRounds: 0, lintFailing: null,
 };
 const render = async (turn: AssistantTurnView, latest = true) => {
 	await act(async () => {
@@ -93,10 +93,15 @@ describe('Turn', () => {
 		]);
 		const chip = button('/build')!;
 		expect(chip.disabled).toBe(true);
-		expect(chip.title).toBe('Arrives with the Author stage');
-		await render({ ...DONE_TURN, chips: [{ ...DONE_TURN.chips[0], enabled: true }] });
+		expect(chip.title).toBe('A blocking decision is open: answer it first');
+		await click(chip);
+		expect(posted.length).toBe(4);
+		// Story 8.7: an enabled /build chip sends /build; another chip puts its command in the composer.
+		await render({ ...DONE_TURN, chips: [{ ...DONE_TURN.chips[0], enabled: true, hint: null }, { ...DONE_TURN.chips[1], enabled: true, hint: null }] });
 		await click(button('/build')!);
-		expect(inserted).toEqual(['build']);
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'build', request: '/build', turn: 't1' });
+		await click(button('/test')!);
+		expect(inserted).toEqual(['test']);
 	});
 
 	it('KEEP: no buttons, the rows still open their diff (story 6) until their copy goes; UNDO: "Undone", rows as text; while running: no Keep, Undo or chips', async () => {
@@ -193,6 +198,26 @@ describe('Turn', () => {
 		expect(host.querySelector('.rpcn-assistant-fold-line')?.textContent).toBe('▸ 1 step · 1m 5s');
 		await render({ ...DONE_TURN, outcome: 'error' });
 		expect(host.querySelector('.rpcn-assistant-time')?.textContent).toBe('Failed after 1m 5s.');
+	});
+
+	it('story 8.7 LINT_FAILS: an ended Author turn still failing shows the line with its first error, then Open pipeline and Show problems', async () => {
+		const author: AssistantTurnView = {
+			...DONE_TURN, command: 'build', text: '/build', skill: 'rpcn-author', chips: [], lintRounds: 4, lintFailing: 'x.yaml(3,1) field foo not recognised',
+			actions: [{ id: 'openNote', label: OPEN_NOTE_LABEL, enabled: true, hint: null }, { id: 'openPipeline', label: OPEN_PIPELINE_LABEL, enabled: true, hint: null }, { id: 'showProblems', label: SHOW_PROBLEMS_LABEL, enabled: true, hint: null }],
+		};
+		await render(author);
+		expect(host.querySelector('.rpcn-assistant-lint-failing')?.textContent).toBe('Lint still fails after 3 revisions: x.yaml(3,1) field foo not recognised');
+		expect(host.querySelector('.rpcn-assistant-rpcn-header')?.textContent).toBe('rpcn· rpcn-author· claude-sonnet-4-6');
+		await click(button(OPEN_PIPELINE_LABEL)!);
+		await click(button(SHOW_PROBLEMS_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'openPipeline' }, { type: 'turnAction', turn: 't1', action: 'showProblems' }]);
+		expect(lintStillFailsText('')).toBe('Lint still fails after 3 revisions.');
+		// LINT_FIX: not failing: no line.
+		await render({ ...author, lintRounds: 2, lintFailing: null });
+		expect(host.querySelector('.rpcn-assistant-lint-failing')).toBeNull();
+		// Running: no line yet.
+		await render({ ...author, outcome: 'running', review: 'none' });
+		expect(host.querySelector('.rpcn-assistant-lint-failing')).toBeNull();
 	});
 
 	it('PLAIN: a message with no command shows as typed, nothing highlighted', async () => {

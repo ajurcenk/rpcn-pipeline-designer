@@ -5,9 +5,9 @@
 
 import * as path from 'path';
 import { SHELL_LABEL, SKILL_READ_LABEL } from '../../shared/assistantProtocol';
-import { STEP_RESULT_CHARS, type AssistantEvent } from './host';
+import { STEP_RESULT_CHARS, type AssistantEvent, type LintOutcome } from './host';
 import { isInside, OWN_TOOL_PREFIX, QUESTION_TOOL } from './rules';
-import { rpcnSubcommandOf, rpcnSummary, RPCN_TOOLS } from './rpcnTools';
+import { envelopeText, lintOutcome, rpcnSubcommandOf, rpcnSummary, RPCN_TOOLS } from './rpcnTools';
 
 export interface ProgressContext {
 	readonly workspace: string;
@@ -83,6 +83,37 @@ export function toolProgress(name: string, input: Record<string, unknown>, ctx: 
 
 type Block = Record<string, unknown> & { readonly type?: unknown };
 
+/** Story 8.7: the lint options that take a value (the file after them is no target). */
+const LINT_VALUE_OPTIONS: ReadonlySet<string> = new Set(['--resources', '--env-file']);
+
+/**
+ * Story 8.7: whether a tool call is an `rpcn_check lint` (the shell form, or the `rpcn_lint` tool), and the
+ * file it lints: its first target (as written, `''`: none named); `undefined`: no lint call.
+ */
+export function lintTarget(name: string, input: Record<string, unknown>): string | undefined {
+	if (name === 'Bash') {
+		const command = typeof input.command === 'string' ? input.command : '';
+		const m = /rpcn_check\.py\s+lint(?=\s|$)(.*)$/s.exec(command);
+		if (!m) {
+			return undefined;
+		}
+		const args = m[1].trim().split(/\s+/).filter((a) => a !== '');
+		for (let i = 0; i < args.length; i++) {
+			if (LINT_VALUE_OPTIONS.has(args[i])) {
+				i++;
+			} else if (!args[i].startsWith('-')) {
+				return args[i].replace(/^(['"])(.*)\1$/, '$2');
+			}
+		}
+		return '';
+	}
+	if (rpcnSubcommandOf(name) === 'lint') {
+		const files = Array.isArray(input.files) ? input.files : [];
+		return typeof files[0] === 'string' ? files[0] : '';
+	}
+	return undefined;
+}
+
 /**
  * Story 8.12: a short result of a tool call's output (its text), by tool name; none: no summariser. Story
  * 8.4: `ok`, whether the call succeeded; `undefined`: no short result of its own (a failed call shows the
@@ -97,6 +128,11 @@ export const STEP_SUMMARISERS: Readonly<Record<string, StepSummariser>> = {
 	Read: (output, _input, ok) => (ok ? countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'line', 'lines') : undefined),
 	Glob: (output, _input, ok) => (!ok ? undefined
 		: /^no files found/i.test(output.trim()) ? '0 files' : countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'file', 'files')),
+	// Story 8.7: a shell lint reads as the tool does ("0 errors", "2 errors"); any other command has no result of its own.
+	Bash: (output, input) => {
+		const text = lintTarget('Bash', input) !== undefined ? envelopeText(output) : undefined;
+		return text === undefined ? undefined : rpcnSummary('lint', text);
+	},
 	Write: (_output, _input, ok) => (ok ? 'written' : undefined),
 	Edit: (_output, _input, ok) => (ok ? 'edited' : undefined),
 	MultiEdit: (_output, _input, ok) => (ok ? 'edited' : undefined),
@@ -184,15 +220,22 @@ export class StreamMapper {
 				const full = command.trim();
 				// Story 6: a Read's file, for the view to find the design note the turn read.
 				const readPath = b.name === 'Read' && typeof input.file_path === 'string' && input.file_path !== '' ? path.resolve(this.ctx.workspace, input.file_path) : undefined;
+				// Story 8.7: a lint call names its file (absolute), for the view's lint rounds.
+				const target = lintTarget(b.name, input);
+				const lint = target === undefined ? {} : { lint: target === '' ? '' : path.resolve(this.ctx.workspace, target) };
 				events.push({
-					type: 'step', id: b.id, label, ...(detail ? { detail } : {}), ...(detail && full !== detail ? { fullDetail: full } : {}), ...(readPath ? { readPath } : {}),
+					type: 'step', id: b.id, label, ...(detail ? { detail } : {}), ...(detail && full !== detail ? { fullDetail: full } : {}), ...(readPath ? { readPath } : {}), ...lint,
 				});
 			} else if (m.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string') {
 				const call = this.open.get(b.tool_use_id);
 				if (call) {
 					this.open.delete(b.tool_use_id);
 					const ok = b.is_error !== true;
-					events.push({ type: 'stepDone', id: b.tool_use_id, ok, result: stepResult(call.name, call.input, resultText(b.content), ok) });
+					const output = resultText(b.content);
+					// Story 8.7: a lint call's outcome from its envelope (none: the check never ran, as failed).
+					const lint: LintOutcome | undefined = lintTarget(call.name, call.input) === undefined ? undefined
+						: lintOutcome(output) ?? { errors: 1, first: oneLine(output.replace(/<\/?tool_use_error>/g, ''), 200) || null };
+					events.push({ type: 'stepDone', id: b.tool_use_id, ok, result: stepResult(call.name, call.input, output, ok), ...(lint ? { lint } : {}) });
 				}
 			}
 		}

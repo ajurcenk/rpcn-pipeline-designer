@@ -112,3 +112,98 @@ export function openDecisions(text: string): OpenDecision[] {
 export function hasBlockingDecision(text: string): boolean {
 	return openDecisions(text).some((d) => d.blocking);
 }
+
+/**
+ * Story 8.7 (the Author stage): one row of a note's Deviations table (section 11), as `design-format.md`
+ * names its five columns: the section departed from, what the pipeline does instead, why, the date it was
+ * added, and whether Design has absorbed it (`no` when added).
+ */
+export interface DeviationRow {
+	readonly section: string;
+	readonly what: string;
+	readonly why: string;
+	readonly date: string;
+	readonly resolved: string;
+}
+
+const DEVIATIONS_HEADING = /^##\s+(?:\d+\.\s*)?Deviations\s*#*\s*$/i;
+const DEVIATION_COLUMNS = ['section', 'what', 'why', 'date', 'resolved'] as const;
+
+/** A Markdown table line's cells (the outer pipes dropped, each cell trimmed; `\|` kept as a pipe). */
+function cellsOf(line: string): string[] {
+	const inner = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+	return inner.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+}
+
+/**
+ * Story 8.7: the rows of the note's `## Deviations` table, in the note's order: the first table under the
+ * heading (before the next heading), its columns found by the header row's names (`section`, `what`,
+ * `why`, `date`, `resolved`; in that order when the header names none of them). The separator row and
+ * blank rows are skipped. No section or no table: none. The single parser of the rows (the Author turn's
+ * note card). Pure.
+ */
+export function deviations(text: string): DeviationRow[] {
+	const lines = bodyOf(text);
+	const start = lines.findIndex((l) => DEVIATIONS_HEADING.test(l.trim()));
+	if (start < 0) {
+		return [];
+	}
+	const rows: string[][] = [];
+	let header: string[] | undefined;
+	let fence = false;
+	for (const line of lines.slice(start + 1)) {
+		const trimmed = line.trim();
+		if (/^(```|~~~)/.test(trimmed)) {
+			fence = !fence;
+			continue;
+		}
+		if (fence) {
+			continue;
+		}
+		if (/^#{1,2}\s/.test(trimmed)) {
+			break;
+		}
+		if (!trimmed.startsWith('|')) {
+			if (header && trimmed !== '') {
+				// The table ended.
+				break;
+			}
+			continue;
+		}
+		const cells = cellsOf(trimmed);
+		if (!header) {
+			header = cells.map((c) => c.toLowerCase());
+			continue;
+		}
+		if (cells.every((c) => /^:?-+:?$/.test(c))) {
+			continue;
+		}
+		rows.push(cells);
+	}
+	if (!header) {
+		return [];
+	}
+	const named = DEVIATION_COLUMNS.map((c) => header.indexOf(c));
+	const at = named.every((i) => i < 0) ? DEVIATION_COLUMNS.map((_, i) => i) : named;
+	return rows.filter((r) => r.some((c) => c !== '')).map((r) => {
+		const cell = (i: number) => (at[i] >= 0 ? r[at[i]] ?? '' : '');
+		return { section: cell(0), what: cell(1), why: cell(2), date: cell(3), resolved: cell(4) };
+	});
+}
+
+/** Story 8.7: the rows of `after` that `before` did not hold (each row counted once per copy), in `after`'s order. */
+export function addedDeviations(before: string | null, after: string): DeviationRow[] {
+	const key = (r: DeviationRow) => JSON.stringify([r.section, r.what, r.why, r.date, r.resolved]);
+	const seen = new Map<string, number>();
+	for (const r of before === null ? [] : deviations(before)) {
+		seen.set(key(r), (seen.get(key(r)) ?? 0) + 1);
+	}
+	return deviations(after).filter((r) => {
+		const n = seen.get(key(r)) ?? 0;
+		if (n > 0) {
+			seen.set(key(r), n - 1);
+			return false;
+		}
+		return true;
+	});
+}

@@ -312,6 +312,44 @@ function envelopeOf(stdout: string): Record<string, unknown> | undefined {
 }
 
 /**
+ * Story 8.7: the envelope in a shell call's output (Claude Code may put an exit-code line around the
+ * script's JSON): the whole text, else its outermost `{…}`; `undefined`: none.
+ */
+function envelopeIn(output: string): Record<string, unknown> | undefined {
+	const whole = envelopeOf(output.trim());
+	if (whole) {
+		return whole;
+	}
+	const from = output.indexOf('{');
+	const to = output.lastIndexOf('}');
+	return from >= 0 && to > from ? envelopeOf(output.slice(from, to + 1)) : undefined;
+}
+
+/** Story 8.7: the JSON envelope of a call's output as text (`undefined`: none), for `rpcnSummary`. */
+export function envelopeText(output: string): string | undefined {
+	const env = envelopeIn(output);
+	return env ? JSON.stringify(env) : undefined;
+}
+
+/**
+ * Story 8.7: a lint call's outcome from its envelope (the tool's output, or a shell call's): its error
+ * count (`data.error_count`, else its errors; 0 when `ok`) and the first error's first line. `undefined`:
+ * no envelope (the call never ran the check).
+ */
+export function lintOutcome(output: string): { readonly errors: number; readonly first: string | null } | undefined {
+	const env = envelopeIn(output);
+	if (!env) {
+		return undefined;
+	}
+	const data = (env.data && typeof env.data === 'object' ? env.data : {}) as Record<string, unknown>;
+	const errors = arr(env.errors) as { message?: unknown }[];
+	// Not `ok` is never clean, whatever the count says.
+	const count = env.ok === true ? 0 : Math.max(typeof data.error_count === 'number' ? data.error_count : errors.length, 1);
+	const message = errors.map((e) => e?.message).find((m): m is string => typeof m === 'string' && m.trim() !== '');
+	return { errors: count, first: count > 0 && message ? message.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '') ?? null : null };
+}
+
+/**
  * One tool call: the paths checked (any outside: a usage envelope, nothing spawned), the script run, and
  * its stdout returned as printed (masked); `isError` when `ok` is false or the exit code is not 0. A
  * script that printed no JSON (uv missing, a crash, a timeout): a usage envelope with the reason.

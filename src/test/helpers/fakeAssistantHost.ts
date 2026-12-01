@@ -9,6 +9,8 @@
 //                    approval itself (`summary`, `stepId`), unless the view's session memory holds the
 //                    key (`isRemembered`): then a `remembered` event, and no wait;
 //   { delayMs }      waits that long.
+// Story 8.7: `authorScript()` plays rpcn-author building a pipeline from a ready note, with its lint rounds
+// (`lintRound`) and an optional Deviations row.
 // Story 6: each run first sends its `session` (the request's `sessionId`, else a new id), as the SDK host
 // does from its init message.
 // A script that ends without a `result` or `error` gets `{ result, stopped: false }`. `cancel` stops the
@@ -98,6 +100,50 @@ export function happyScript(pipeline = 'orders_to_api'): FakeAssistantStep[] {
 		reply(`The design note **${pipeline}.design.md** is \`ready\`.`),
 		{ emit: { type: 'result', stopped: false, text: 'The design note is ready.' } },
 	];
+}
+
+/** Story 8.7: a lint round: its step (with the file it lints, as the SDK host names it) and its end, clean or with `errors`. */
+export function lintRound(id: string, file: string, errors = 0, first = 'field nope not recognised'): FakeAssistantStep[] {
+	return [
+		{ emit: { type: 'step', id, label: 'Checking with rpcn_check lint', lint: file } },
+		{ emit: { type: 'stepDone', id, ok: errors === 0, result: `${errors} error${errors === 1 ? '' : 's'}`, lint: { errors, first: errors === 0 ? null : first } } },
+	];
+}
+
+/** Story 8.7: a pipeline as rpcn-author writes one (plain YAML, the secrets as `${ENV_VAR}`). */
+export const AUTHOR_PIPELINE = 'input:\n  kafka_franz:\n    seed_brokers: [ "${BROKERS}" ]\n    topics: [ orders ]\noutput:\n  stdout: {}\n';
+
+/**
+ * Story 8.7: rpcn-author building `<pipeline>.yaml` from its note: the skill, the pipeline, a mapping and
+ * `.env.example` written (in `dir`, workspace-relative), then a lint round per entry of `rounds` (each its
+ * error count: `[0]` clean in round 1), the reply, and the run done. `deviation`: a Deviations row the run
+ * appends to the note (written whole, as an Edit leaves it).
+ */
+export function authorScript(options: {
+	readonly pipeline?: string; readonly dir?: string; readonly rounds?: readonly number[]; readonly note?: string; readonly deviation?: string; readonly workspace?: string;
+} = {}): FakeAssistantStep[] {
+	const name = options.pipeline ?? 'x';
+	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
+	const abs = (f: string) => (options.workspace ? path.join(options.workspace, at(f)) : at(f));
+	const out: FakeAssistantStep[] = [
+		step('a1', 'Running the rpcn-author skill'),
+		stepDone('a1'),
+		step('a2', `Writing ${at(`${name}.yaml`)}`),
+		{ write: { file: at(`${name}.yaml`), content: AUTHOR_PIPELINE } },
+		stepDone('a2', true, 'written'),
+		step('a3', `Writing ${at(`${name}.shape.blobl`)}`),
+		{ write: { file: at(`${name}.shape.blobl`), content: 'root = this\n' } },
+		stepDone('a3', true, 'written'),
+		step('a4', `Writing ${at('.env.example')}`),
+		{ write: { file: at('.env.example'), content: 'BROKERS=\n' } },
+		stepDone('a4', true, 'written'),
+	];
+	if (options.deviation !== undefined && options.note !== undefined) {
+		out.push(step('a5', `Writing ${at(`${name}.design.md`)}`), { write: { file: at(`${name}.design.md`), content: `${options.note}${options.deviation}\n` } }, stepDone('a5', true, 'edited'));
+	}
+	(options.rounds ?? [0]).forEach((errors, i) => out.push(...lintRound(`l${i + 1}`, abs(`${name}.yaml`), errors)));
+	out.push(reply(`Built **${at(`${name}.yaml`)}** from the note.`), { emit: { type: 'result', stopped: false, text: 'Built.' } });
+	return out;
 }
 
 let sessions = 0;

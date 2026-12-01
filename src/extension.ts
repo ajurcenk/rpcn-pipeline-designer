@@ -146,7 +146,7 @@ export interface ExtensionApi {
 	 */
 	readonly assistant?: {
 		readonly view: Pick<AssistantView, 'state' | 'posted' | 'receive' | 'run' | 'stop' | 'running' | 'runsStarted' | 'visible' | 'onDidChange' | 'ui' | 'accessState' | 'idleTimeoutMs'
-			| 'keep' | 'undo' | 'openFileDiff' | 'openLink' | 'newConversation' | 'sessionKeys' | 'forgetSessionForTest' | 'conversationSession' | 'deleteStaleSessions' | 'refreshStage' | 'compareNotePrevious' | 'keptCopyBytes'>;
+			| 'keep' | 'undo' | 'openFileDiff' | 'openLink' | 'newConversation' | 'sessionKeys' | 'forgetSessionForTest' | 'conversationSession' | 'deleteStaleSessions' | 'refreshStage' | 'compareNotePrevious' | 'keptCopyBytes' | 'turnAction'>;
 		readonly access: Pick<AssistantAccess, 'ui' | 'setUpAccess' | 'mask' | 'hasKey' | 'storedSecret' | 'testConnection' | 'forget' | 'chooseModel' | 'models' | 'modelPickItems'
 			| 'failure' | 'settings' | 'endpoint' | 'endpointTimeoutMs' | 'now' | 'cachedModels'>;
 		setHostFactory: AssistantView['setHostFactory'];
@@ -492,6 +492,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		binaryState: () => redpandaConnect.state,
 		onBinaryChange: redpandaConnect.onDidChange,
 		hostFactory: agentSdkHost,
+		// Story 8.7: a build does not open the graph of a file the user hid.
+		graphHidden: (uri) => graphPanels.isHidden(uri),
 	});
 	assistantRunning = () => assistantView.running;
 	context.subscriptions.push(assistantAccess, ...assistantAccess.register(), assistantRuntime, ...assistantRuntime.register(), assistantView, ...assistantView.register());

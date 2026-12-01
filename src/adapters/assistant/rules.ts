@@ -10,9 +10,12 @@
 //     others ask. Writes there are outside the workspace: denied. Claude Code's own Skill, TodoWrite and ToolSearch are allowed.
 //   - Writes (Write, Edit, MultiEdit, NotebookEdit) outside the workspace folder are denied, without
 //     asking. Inside it, the running stage's own artifact (`STAGE_ARTIFACTS`, by skill: for
-//     `rpcn-design`, a Write, Edit or MultiEdit of a `*.design.md`) is written without asking; any
+//     `rpcn-design`, a Write, Edit or MultiEdit of a `*.design.md`; story 8.7, for `rpcn-author`, a Write
+//     of a new `<name>.yaml`/`.yml`, `<name>.resources.yaml`/`.yml` or `<name>.<label>.blobl`, a Write or
+//     Edit of `.env.example`, an Edit or MultiEdit of a `*.design.md`) is written without asking; any
 //     other write asks, with the tool's name as its session key (under `.git/` or `.vscode/`, or to
-//     `.envrc` or `.env*`: with none).
+//     `.envrc` or `.env*` but an author's `.env.example`: with none). Story 8.7: an author's Write over an
+//     existing pipeline file (`.yaml`, `.yml`, `.blobl`) is denied: it never writes over a pipeline.
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
@@ -36,6 +39,16 @@ export interface BoundaryContext {
 	 * Code spills large tool results under its `projects/` folder and reads them back: those reads are allowed.
 	 */
 	readonly agentConfigDir?: string;
+	/**
+	 * Story 8.7: the pipeline a build runs for (its note's name, `orders` for `orders.design.md`): only its
+	 * own files (`<pipeline>.yaml`, …) are never written over. Absent: no build.
+	 */
+	readonly pipeline?: string;
+	/**
+	 * Story 8.7: the files this run created (absolute; absent when the run first wrote them): the run may go
+	 * on writing and editing its own new pipeline files with no card (lint's fix-and-relint loop).
+	 */
+	readonly createdFiles?: ReadonlySet<string>;
 }
 
 const RPCN_CHECK = /^uv run (\S+\/rpcn_check\.py) [a-z][a-z-]*(?:\s|$)/;
@@ -114,16 +127,56 @@ export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string
 const pathOf = (input: Record<string, unknown>): unknown => input.file_path ?? input.notebook_path ?? input.path;
 
 /**
- * Story 8.5: each stage's own artifact, by skill: the write tools that may write it without asking, and
- * the file name it has (inside the workspace). Story 8.7 adds `rpcn-author`'s files.
+ * Story 8.5: each stage's own artifact, by skill: the write tools that may write it without asking, the
+ * file name it has (inside the workspace), and (story 8.7) `newOnly`: only while no such file exists.
+ * Story 8.7: `rpcn-author`'s files: a new pipeline (`<name>.yaml`/`.yml`), its resources
+ * (`<name>.resources.yaml`/`.yml`) and mappings (`<name>.<label>.blobl`); `.env.example` (that exact
+ * name); and Edits of the note (its Deviations rows).
  */
-export const STAGE_ARTIFACTS: Readonly<Record<string, readonly { readonly tools: ReadonlySet<string>; readonly name: RegExp }[]>> = {
+export const STAGE_ARTIFACTS: Readonly<Record<string, readonly { readonly tools: ReadonlySet<string>; readonly name: RegExp; readonly newOnly?: boolean; readonly noDotFolder?: boolean }[]>> = {
 	'rpcn-design': [{ tools: new Set(['Write', 'Edit', 'MultiEdit']), name: /\.design\.md$/ }],
+	'rpcn-author': [
+		{ tools: new Set(['Write']), name: /^[^.].*\.ya?ml$/, newOnly: true, noDotFolder: true },
+		{ tools: new Set(['Write']), name: /^[^.][^.]*\.[^.]+\.blobl$/, newOnly: true, noDotFolder: true },
+		{ tools: new Set(['Write', 'Edit']), name: /^\.env\.example$/, noDotFolder: true },
+		{ tools: new Set(['Edit', 'MultiEdit']), name: /\.design\.md$/ },
+	],
 };
 
-/** Whether `p` (a workspace path) is the running stage's own artifact for `tool`. */
-function isStageArtifact(tool: string, p: string, skill: string | undefined): boolean {
-	return (STAGE_ARTIFACTS[skill ?? ''] ?? []).some((a) => a.tools.has(tool) && a.name.test(path.basename(p)));
+/** Story 8.7: whether `p` (absolute) lies under a hidden folder of the workspace (`.github/…`). */
+function inDotFolder(workspace: string, p: string): boolean {
+	return path.relative(realish(workspace), realish(p)).split(path.sep).slice(0, -1).some((d) => d.startsWith('.'));
+}
+
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Story 8.7: whether `p` (absolute) is one of the build's own pipeline files, which it never writes over:
+ * `<pipeline>.yaml`/`.yml`, `<pipeline>.resources.yaml`/`.yml` or `<pipeline>.<label>.blobl`, outside
+ * dot-folders. Other YAML files (CI, docker-compose) are not.
+ */
+function isOwnPipelineFile(workspace: string, p: string, pipeline: string | undefined): boolean {
+	if (!pipeline) {
+		return false;
+	}
+	const name = escapeRe(pipeline);
+	return new RegExp(`^${name}(?:\\.resources)?\\.ya?ml$|^${name}\\.[^.]+\\.blobl$`).test(path.basename(p)) && !inDotFolder(workspace, p);
+}
+
+/** Story 8.7: the run's own new pipeline files (created by it, outside dot-folders), which it writes and edits with no card. */
+const RUN_CREATED_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit']);
+const RUN_CREATED_NAMES = [/^[^.].*\.ya?ml$/, /^[^.][^.]*\.[^.]+\.blobl$/, /^\.env\.example$/];
+/** Story 8.7: the deny of an author's Write over an existing pipeline file. */
+export const NO_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline; the skill asks for a new name.';
+
+/**
+ * Whether `p` (an absolute workspace path) is the running stage's own artifact for `tool`. Story 8.7: a
+ * `newOnly` one only while it does not exist, and never under a hidden folder (`.github/workflows/…`).
+ */
+function isStageArtifact(tool: string, p: string, skill: string | undefined, workspace: string): boolean {
+	const name = path.basename(p);
+	return (STAGE_ARTIFACTS[skill ?? ''] ?? []).some((a) => a.tools.has(tool) && a.name.test(name)
+		&& !(a.newOnly && fs.existsSync(p)) && !(a.noDotFolder && inDotFolder(workspace, p)));
 }
 
 /**
@@ -145,13 +198,15 @@ export const INTERNAL_TOOLS: ReadonlySet<string> = new Set(['Skill', 'TodoWrite'
 
 /**
  * Story 8.5 (amended): a workspace write that always asks, with no session choice: under `.git/` or
- * `.vscode/` (hooks, tasks that run code), or to `.envrc` or a `.env*` file.
+ * `.vscode/` (hooks, tasks that run code), or to `.envrc` or a `.env*` file. Story 8.7: `envExample`, a
+ * `.env.example` (that exact name, outside those folders) is no such write (rpcn-author's own file).
  */
-export function isRiskyWrite(workspace: string, p: string): boolean {
+export function isRiskyWrite(workspace: string, p: string, envExample = false): boolean {
 	const rel = path.relative(realish(workspace), realish(path.resolve(workspace, p)));
 	const parts = rel.split(path.sep);
 	const name = parts[parts.length - 1] ?? '';
-	return parts.slice(0, -1).some((d) => d === '.git' || d === '.vscode') || name === '.git' || name === '.vscode' || name === '.envrc' || name.startsWith('.env');
+	return parts.slice(0, -1).some((d) => d === '.git' || d === '.vscode') || name === '.git' || name === '.vscode' || name === '.envrc'
+		|| (name.startsWith('.env') && !(envExample && name === '.env.example' && !parts.slice(0, -1).some((d) => d.startsWith('.'))));
 }
 
 /** The folder part of a glob pattern (up to its first wildcard). */
@@ -197,10 +252,21 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		if (typeof p !== 'string' || !isInside(ctx.workspace, p)) {
 			return { kind: 'deny', message: 'Writes stay inside the workspace folder.' };
 		}
-		if (isRiskyWrite(ctx.workspace, p)) {
+		const abs = path.resolve(ctx.workspace, p);
+		// Story 8.7: the run's own new files: written and edited again with no card (lint revisions).
+		const created = ctx.skill === 'rpcn-author' && ctx.createdFiles?.has(abs) === true && RUN_CREATED_TOOLS.has(tool)
+			&& RUN_CREATED_NAMES.some((n) => n.test(path.basename(abs))) && !inDotFolder(ctx.workspace, abs);
+		if (created) {
+			return { kind: 'allow', reason: 'a file this run created' };
+		}
+		// Story 8.7: rpcn-author never writes over its pipeline, resources or a mapping that existed before the run.
+		if (ctx.skill === 'rpcn-author' && tool === 'Write' && isOwnPipelineFile(ctx.workspace, abs, ctx.pipeline) && fs.existsSync(abs)) {
+			return { kind: 'deny', message: NO_OVERWRITE_TEXT };
+		}
+		if (isRiskyWrite(ctx.workspace, p, ctx.skill === 'rpcn-author' && (tool === 'Write' || tool === 'Edit'))) {
 			return { kind: 'ask', sessionKey: null };
 		}
-		return isStageArtifact(tool, p, ctx.skill) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
+		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
 	}
 	if (tool.startsWith(OWN_TOOL_PREFIX)) {
 		return { kind: 'allow', reason: 'the extension\'s own tools' };

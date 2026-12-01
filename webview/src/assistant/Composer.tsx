@@ -1,7 +1,8 @@
 // The composer (story 8.12): Enter sends, Shift+Enter starts a new line. Typing `/` at the start opens
 // the list of `/design`, `/build` and `/test` (narrowed as more is typed): the arrow keys move through it,
 // Enter or Tab picks (the command and a space are inserted), Escape closes it. `/build` and `/test` can be
-// picked but not sent yet: Send is off, with the command's hint. A message with no command is `/design`.
+// picked but not sent while off: Send is off, with the command's hint (story 8.7: `/build`'s is the state's: a
+// ready note with no blocking decision turns it on, and `/build` alone sends). A message with no command is `/design`.
 // While a run goes the composer stays, and Send becomes Stop. The text is the parent's (a chip sets it).
 // Story 8.3: the bottom row's left holds the model chip (`<model> ▾`), which posts `chooseModelRequested`
 // (the host's quick pick of the endpoint's models). Story 6: `/build`'s hint is the state's (why it is
@@ -24,12 +25,12 @@ export function commandsFor(text: string): AssistantCommand[] | undefined {
 	return m ? ASSISTANT_COMMANDS.filter((c) => c.startsWith(m[1])) : undefined;
 }
 
-/** What Send would post for `text`, or why not (`hint`: the command is not offered yet). */
+/** What Send would post for `text`, or why not (`hint`: the command is off). Story 8.7: `/build` alone sends (it builds the stage's note). */
 export function sendable(text: string, hints: Readonly<Record<AssistantCommand, string | null>> = COMMAND_HINTS): { readonly command: AssistantCommand; readonly ok: boolean; readonly hint: string | null } {
 	const parsed = parseCommand(text);
 	const command = parsed.command ?? 'design';
 	const hint = hints[command];
-	return { command, ok: hint === null && parsed.rest !== '', hint };
+	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build'), hint };
 }
 
 export function Composer({ text, setText, busy, model, buildHint, post }: {

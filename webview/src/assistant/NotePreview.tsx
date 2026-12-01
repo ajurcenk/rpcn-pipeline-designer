@@ -5,9 +5,11 @@
 // the same fill, so the user can override a pick the skill made). None: "No open decisions."
 // Story 6 (manual check): Compare with previous version, when the conversation keeps the note's copy from
 // before the latest turn that changed it: one diff of that copy (empty when that turn created it) ↔ the note now. Every text comes masked from the host. Theme colours only.
+// Story 8.7: an Author turn's card also lists "Deviations from the note", the rows the turn added (section,
+// what, why), or "No deviation from the note.".
 
 import {
-	ANSWER_LABEL, answerText, BLOCKING_LABEL, CHANGE_LABEL, COMPARE_PREVIOUS_LABEL, NO_OPEN_DECISIONS_TEXT, OPEN_DECISIONS_TITLE, OPEN_NOTE_ACTION, PICKED_LABEL, type AssistantNotePreviewView, type AssistantWebviewMessage,
+	ANSWER_LABEL, answerText, BLOCKING_LABEL, CHANGE_LABEL, COMPARE_PREVIOUS_LABEL, DEVIATIONS_TITLE, NO_DEVIATION_TEXT, NO_OPEN_DECISIONS_TEXT, OPEN_DECISIONS_TITLE, OPEN_NOTE_ACTION, PICKED_LABEL, type AssistantNotePreviewView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { NoteStatus } from './FileRows';
 
@@ -54,6 +56,22 @@ export function NotePreview({ turn, preview, post, fill }: {
 					))}
 				</ul>
 			)}
+			{preview.deviations !== null ? (
+				<>
+					<p className="rpcn-assistant-note-card-title">{DEVIATIONS_TITLE}</p>
+					{preview.deviations.length === 0 ? <p className="rpcn-assistant-note-card-none">{NO_DEVIATION_TEXT}</p> : (
+						<ul className="rpcn-assistant-deviations">
+							{preview.deviations.map((d, i) => (
+								<li key={`d${i}`} className="rpcn-assistant-deviation">
+									<span className="rpcn-assistant-deviation-section">{d.section}</span>
+									<span className="rpcn-assistant-deviation-what">{d.what}</span>
+									{d.why ? <span className="rpcn-assistant-deviation-why">{d.why}</span> : null}
+								</li>
+							))}
+						</ul>
+					)}
+				</>
+			) : null}
 		</section>
 	);
 }

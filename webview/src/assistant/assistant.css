@@ -895,3 +895,41 @@ button.rpcn-assistant-link {
 	display: flex;
 	gap: 8px;
 }
+/* Story 8.7: the Author turn's note card: the Deviations rows the turn added. */
+.rpcn-assistant-decisions + .rpcn-assistant-note-card-title,
+.rpcn-assistant-note-card-none + .rpcn-assistant-note-card-title {
+	margin-top: 8px;
+}
+.rpcn-assistant-deviations {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.rpcn-assistant-deviation {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px;
+	overflow-wrap: anywhere;
+}
+.rpcn-assistant-deviation-section {
+	font-size: 0.85em;
+	padding: 0 6px;
+	border-radius: 9px;
+	border: 1px solid var(--vscode-panel-border, var(--vscode-descriptionForeground));
+}
+.rpcn-assistant-deviation-what {
+	flex: 1;
+	min-width: 8em;
+}
+.rpcn-assistant-deviation-why {
+	flex-basis: 100%;
+	color: var(--vscode-descriptionForeground);
+}
+/* Story 8.7: lint still failing after 3 revisions. */
+.rpcn-assistant-lint-failing {
+	overflow-wrap: anywhere;
+}

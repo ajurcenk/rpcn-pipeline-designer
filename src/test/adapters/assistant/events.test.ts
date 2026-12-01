@@ -103,7 +103,7 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.deepStrictEqual(labels(mapper.map(assistant(lint, hash, other))), ['Checking with rpcn_check lint', 'Checking with rpcn_check hash', 'Using mcp__rpcn__other']);
 		const envelope = (command: string, ok: boolean, data: Record<string, unknown>, errors: unknown[] = []) => JSON.stringify({ schema: 1, ok, command, binary: null, errors, data }, null, 2);
 		assert.deepStrictEqual(mapper.map(result(lint.id, [{ type: 'text', text: envelope('lint', false, { files: ['a.yaml'], error_count: 3 }, [{}, {}, {}]) }], true)),
-			[{ type: 'stepDone', id: lint.id, ok: false, result: '3 errors' }]);
+			[{ type: 'stepDone', id: lint.id, ok: false, result: '3 errors', lint: { errors: 3, first: null } }]);
 		assert.deepStrictEqual(mapper.map(result(hash.id, [{ type: 'text', text: envelope('hash', true, { ready: true }) }])), [{ type: 'stepDone', id: hash.id, ok: true, result: 'ready' }]);
 		assert.strictEqual(stepResult('mcp__rpcn__rpcn_lint', {}, envelope('lint', true, { files: ['a.yaml'], error_count: 0 }), true), '0 errors');
 		assert.strictEqual(stepResult('mcp__rpcn__rpcn_fields', {}, envelope('fields', true, { fields: [{}, {}] }), true), '2 fields');
@@ -113,6 +113,28 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.strictEqual(refused, stepResult('Bash', {}, refusal, false));
 		assert.ok(refused.startsWith('MCP error -32602: Input validation error') && !refused.includes('<tool_use_error>'), refused);
 		assert.strictEqual(stepResult('Write', {}, '<tool_use_error>File has not been read yet.</tool_use_error>', false), 'File has not been read yet.');
+	});
+
+	test('story 8.7: a lint call (the shell form or the tool) names its file and ends with its outcome; the shell form reads "N errors"', () => {
+		const mapper = new StreamMapper(ctx);
+		const envelope = (ok: boolean, count: number, errors: unknown[] = []) => JSON.stringify({ schema: 1, ok, command: 'lint', binary: null, errors, data: { files: ['x.yaml'], error_count: count } });
+		const shell = use('Bash', { command: `uv run ${skills}/skills/rpcn-author/scripts/rpcn_check.py lint --resources x.resources.yaml x.yaml` });
+		const tool = use('mcp__rpcn__rpcn_lint', { files: ['sub/x.yaml'], resources: ['x.resources.yaml'] });
+		const other = use('Bash', { command: `uv run ${skills}/skills/rpcn-author/scripts/rpcn_check.py binary` });
+		const steps = mapper.map(assistant(shell, tool, other)) as { lint?: string }[];
+		assert.deepStrictEqual(steps.map((e) => e.lint), [path.join(ws, 'x.yaml'), path.join(ws, 'sub', 'x.yaml'), undefined]);
+		const failed = mapper.map(result(shell.id, `Exit code 1\n${envelope(false, 2, [{ message: 'x.yaml(3,1) field foo not recognised\nmore' }, { message: 'b' }])}`, true));
+		assert.deepStrictEqual(failed, [{ type: 'stepDone', id: shell.id, ok: false, result: '2 errors', lint: { errors: 2, first: 'x.yaml(3,1) field foo not recognised' } }]);
+		assert.deepStrictEqual(mapper.map(result(tool.id, [{ type: 'text', text: envelope(true, 0) }])), [{ type: 'stepDone', id: tool.id, ok: true, result: '0 errors', lint: { errors: 0, first: null } }]);
+		assert.deepStrictEqual(mapper.map(result(other.id, 'whatever')), [{ type: 'stepDone', id: other.id, ok: true, result: '' }]);
+		// Not ok with a count of 0 (the check could not run): still a failed round.
+		const zero = use('mcp__rpcn__rpcn_lint', { files: ['x.yaml'] });
+		mapper.map(assistant(zero));
+		assert.deepStrictEqual((mapper.map(result(zero.id, envelope(false, 0, [{ message: 'file not found: x.yaml' }]), true))[0] as { lint?: unknown }).lint, { errors: 1, first: 'file not found: x.yaml' });
+		// No envelope (the check never ran): a failed round with the output's text.
+		const broken = use('mcp__rpcn__rpcn_lint', { files: ['x.yaml'] });
+		mapper.map(assistant(broken));
+		assert.deepStrictEqual((mapper.map(result(broken.id, '<tool_use_error>bad input</tool_use_error>', true))[0] as { lint?: unknown }).lint, { errors: 1, first: 'bad input' });
 	});
 
 	test('init names the model; subagent turns (SUBAGENT) and other messages give none', () => {

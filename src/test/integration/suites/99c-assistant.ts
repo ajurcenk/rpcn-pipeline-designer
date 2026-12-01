@@ -7,7 +7,8 @@
 // matrix has a test (HAPPY_HOST, HAPPY_MODEL, NO_KEY, NO_BINARY, AGENT_ERROR, STOP, NO_LEAK). Story 8.12:
 // every state test reads the chat's turns; the chat's own rows are in "the chat (story 8.12)". Story 8.3:
 // outside "assistant access (story 8.3)" the set-up's test call is stubbed (it passes, no network); inside
-// it, it goes to a local fake `/v1/models` (every row of 8.3's matrix).
+// it, it goes to a local fake `/v1/models` (every row of 8.3's matrix). Story 8.7: "the Author stage (story 8.7)" (fake host)
+// and the "story 8.7" tests through the fake model cover every row of its matrix.
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -22,7 +23,7 @@ import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMA
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
-	answerText, BUILD_BLOCKED_HINT, existingNoteChoice, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
+	answerText, BUILD_BLOCKED_HINT, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
 import { agentSdkHost } from '../../../adapters/assistant/agentSdkHost';
 import { hostPlatform } from '../../../adapters/assistant/platform';
@@ -31,8 +32,8 @@ import {
 	type AssistantRuntimeUi, type RuntimeInstallOutcome,
 } from '../../../adapters/vscode/assistantRuntime';
 import { type ExtensionApi } from '../../../extension';
-import { DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FakeAssistantHosts, happyScript, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, type FakeAssistantStep } from '../../helpers/fakeAssistantHost';
-import { makeTempDir, REPO_ROOT, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
+import { authorScript, DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FakeAssistantHosts, happyScript, lintRound, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, type FakeAssistantStep } from '../../helpers/fakeAssistantHost';
+import { makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
 import { shellKey } from '../../../adapters/assistant/rules';
 import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
@@ -62,6 +63,12 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 	};
 	/** Story 8.12: the last turn's step labels. */
 	const labels = (): string[] => turn().steps.map((x) => x.label);
+	/** Story 8.7: the graph of `file` is beside its editor (another view column). */
+	const assertBeside = (file: string) => {
+		const editor = vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath === file);
+		const graph = api().graphPanels.panelFor(vscode.Uri.file(file))?.panel.viewColumn;
+		assert.ok(editor && graph !== undefined && editor.viewColumn !== undefined && graph !== editor.viewColumn, `the graph (${graph}) beside the pipeline (${editor?.viewColumn})`);
+	};
 	let root: string;
 	let ws: string;
 	let binary: BinaryState;
@@ -345,6 +352,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		});
 		assert.strictEqual(hosts.last?.requests[0].skill, 'rpcn-design');
 		assert.strictEqual(hosts.last?.requests[0].prompt, REQUEST);
+		assert.strictEqual(hosts.last?.requests[0].note, undefined, 'story 8.7: only a build names a note');
 		assert.strictEqual(hosts.last?.config.workspace, ws);
 		assert.strictEqual(hosts.last?.config.rpcnBinary, (binary as { path: string }).path);
 		const end = state();
@@ -829,7 +837,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 		});
 
-		test('HAPPY_DESIGN: one turn: steps ✓ with results, the reply, a row for the note with +N, Keep, Undo, Open note, /build and /test off with their hints', async () => {
+		test('HAPPY_DESIGN: one turn: steps ✓ with results, the reply, a row for the note with +N, Keep, Undo, Open note, /build on (story 8.7: a ready note), /test off with its hint', async () => {
 			await happy();
 			const t = turn();
 			assert.strictEqual(state().turns.length, 1);
@@ -842,9 +850,10 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(t.review, 'pending');
 			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openNote', 'Open note', true]]);
 			assert.deepStrictEqual(t.chips, [
-				{ label: '/build', command: 'build', enabled: false, hint: 'Arrives with the Author stage' },
+				{ label: '/build', command: 'build', enabled: true, hint: null },
 				{ label: '/test', command: 'test', enabled: false, hint: 'Arrives with the Test hand-off' },
 			]);
+			assert.strictEqual(state().buildHint, null);
 			assert.strictEqual(state().folder, path.basename(ws));
 			// Open note opens the note.
 			await view().receive({ type: 'turnAction', turn: t.id, action: 'openNote' });
@@ -1090,11 +1099,13 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(await view().run('/design'), 'empty');
 		});
 
-		test('/build and /test: disabled; nothing runs, no turn', async () => {
+		test('/build with no note (story 8.7: "Design a pipeline first") and /test: disabled; nothing runs, no turn', async () => {
 			const hosts = new FakeAssistantHosts([reply('x')]);
 			assistant().setHostFactory(hosts.factory);
 			await assistant().setAccessForTest({ key: KEY });
+			assert.strictEqual(state().buildHint, NO_NOTE_BUILD_HINT);
 			assert.strictEqual(await view().run('/build the pipeline'), 'disabled');
+			assert.strictEqual(await view().run('/build'), 'disabled');
 			await view().receive({ type: 'runRequested', command: 'test', request: 'the pipeline' });
 			assert.strictEqual(hosts.made.length, 0);
 			assert.deepStrictEqual(state().turns, []);
@@ -1352,13 +1363,13 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(api().outputLines().slice(logged), [], 'a start that deletes stale sessions writes nothing to the log');
 		});
 
-		test('PREVIEW_READY: a ready note with no open decisions: the card has the ready badge and none; /build\'s hint is the Author stage\'s', async () => {
+		test('PREVIEW_READY: a ready note with no open decisions: the card has the ready badge and none; story 8.7: /build is on', async () => {
 			const hosts = new FakeAssistantHosts([]);
 			assistant().setHostFactory(hosts.factory);
 			assert.strictEqual(await send(hosts, noteScript('orders_to_api', 'ready', []), REQUEST), 'done');
-			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true });
-			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
-			assert.strictEqual(turn().chips.find((c) => c.command === 'build')?.hint, 'Arrives with the Author stage');
+			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true, deviations: null });
+			assert.strictEqual(state().buildHint, null);
+			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: true, hint: null });
 			// No section at all: no decisions either.
 			assert.strictEqual(await send(hosts, noteScript('clicks', 'ready', undefined), 'another'), 'done');
 			assert.deepStrictEqual(turn().notePreview?.decisions, []);
@@ -1377,8 +1388,9 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			]);
 			assert.strictEqual(state().buildHint, BUILD_BLOCKED_HINT);
 			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: false, hint: BUILD_BLOCKED_HINT });
-			assert.strictEqual(await view().run('/build'), 'empty');
+			assert.strictEqual(await view().run('/build'), 'disabled', 'story 8.7: BUILD_OFF, a draft note');
 			assert.strictEqual(await view().run('/build now'), 'disabled', 'Build stays off');
+			assert.strictEqual(hosts.made.length, 1, 'no build ran');
 			assert.strictEqual(state().stage.design, false);
 			// ANSWER: what Answer… puts in the composer (the webview fills it from the card).
 			const answer = answerText(card.decisions[0].text);
@@ -1389,10 +1401,10 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(hosts.last!.requests[0].prompt, 'Where should orders the API refuses go — to orders.dlq');
 			assert.strictEqual(turn().notePreview?.status, 'ready');
 			assert.deepStrictEqual(turn().notePreview?.decisions, [{ blocking: false, text: 'Batch the posts?', pick: 'no batching' }]);
-			assert.strictEqual(state().buildHint, 'Arrives with the Author stage', 'the hint is 8.12\'s again');
+			assert.strictEqual(state().buildHint, null, 'story 8.7: Build is on');
 			assert.ok(state().stage.design, 'Design ✓');
 			assert.strictEqual(state().turns.length, 2, 'the same conversation');
-			assert.strictEqual(await view().run('/build now'), 'disabled', 'Build stays off until 8.7');
+			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: true, hint: null }, 'story 8.7: the chip is on');
 		});
 
 		test('PREVIEW: a note the turn only read (an existing one) is its card too', async () => {
@@ -1450,7 +1462,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false });
 			assert.strictEqual(state().folder, 'flows');
 			assert.deepStrictEqual(state().turns, []);
-			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
+			assert.strictEqual(state().buildHint, null, 'story 8.7: a ready note: Build on');
 			fs.writeFileSync(path.join(ws, 'flows', 'orders.test-report.md'), '# report\n');
 			await view().refreshStage();
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: true });
@@ -1487,7 +1499,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			await view().refreshStage();
 			assert.deepStrictEqual(state().stage, { design: false, author: false, test: false });
 			assert.strictEqual(state().folder, path.basename(ws));
-			assert.strictEqual(state().buildHint, 'Arrives with the Author stage');
+			assert.strictEqual(state().buildHint, NO_NOTE_BUILD_HINT, 'story 8.7: no note');
 		});
 
 		test('LEAK: the key and the home folder in a note\'s decisions are masked on the card; the session record holds no key', async () => {
@@ -1500,6 +1512,215 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(!card.includes(home + path.sep) && card.includes('~/secrets'), card);
 			assert.ok(!JSON.stringify(state().buildHint).includes(KEY));
 			assertNoLeak();
+		});
+	});
+
+	suite('the Author stage (story 8.7)', () => {
+		const NOTE = 'x.design.md';
+		const pipe = () => path.join(ws, 'x.yaml');
+		const panel = (file: string) => api().graphPanels.panelFor(vscode.Uri.file(file));
+		/** A note for `x` on disk, and the stage looked up again (as the view does when it opens). */
+		const writeNote = async (status = 'ready', decisions: readonly string[] | undefined = []) => {
+			fs.writeFileSync(path.join(ws, NOTE), readyNote('x', status, decisions));
+			await view().refreshStage();
+		};
+		const build = async (script: FakeAssistantStep[], request = '/build') => {
+			const hosts = new FakeAssistantHosts(script);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			const outcome = await view().run(request);
+			return { outcome, hosts };
+		};
+		const row = (label: string) => turn().steps.find((x) => x.label === label);
+
+		teardown(async () => {
+			await assistant().setAccessForTest({ workspace: ws });
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			await waitFor(() => api().graphPanels.size === 0, 10_000);
+		});
+
+		test('BUILD_OFF: no note: "Design a pipeline first (/design)"; a draft, or a ready note with a blocking decision: the blocking hint; nothing runs', async () => {
+			const hosts = new FakeAssistantHosts(authorScript({ workspace: ws }));
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			await view().refreshStage();
+			assert.strictEqual(state().buildHint, NO_NOTE_BUILD_HINT);
+			assert.strictEqual(NO_NOTE_BUILD_HINT, 'Design a pipeline first (/design)');
+			assert.strictEqual(await view().run('/build'), 'disabled');
+			await writeNote('draft', DRAFT_DECISIONS);
+			assert.strictEqual(state().buildHint, BUILD_BLOCKED_HINT);
+			assert.strictEqual(await view().run('/build'), 'disabled');
+			await writeNote('ready', ['[blocking] Where should refused orders go.']);
+			assert.strictEqual(state().buildHint, BUILD_BLOCKED_HINT);
+			await view().receive({ type: 'runRequested', command: 'build', request: '/build' });
+			assert.strictEqual(hosts.made.length, 0);
+			assert.deepStrictEqual(state().turns, []);
+			assert.ok(!fs.existsSync(pipe()));
+		});
+
+		test('BUILD_ON, HAPPY_AUTHOR, NO_DEVIATION, STAGE: /build runs rpcn-author with the note; lint round 1 clean; the file rows; the graph opens beside x.yaml; Author ✓', async () => {
+			await writeNote();
+			assert.strictEqual(state().buildHint, null);
+			assert.deepStrictEqual(state().stage, { design: true, author: false, test: false });
+			const { outcome, hosts } = await build(authorScript({ workspace: ws }));
+			assert.strictEqual(outcome, 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.note, request.prompt], ['rpcn-author', NOTE, '']);
+			const t = turn();
+			assert.deepStrictEqual([t.command, t.skill, t.text], ['build', 'rpcn-author', '/build']);
+			assert.deepStrictEqual([row('Lint round 1: x.yaml')?.mark, row('Lint round 1: x.yaml')?.result], ['ok', '0 errors'], JSON.stringify(t.steps));
+			assert.strictEqual(t.lintRounds, 1);
+			assert.strictEqual(t.lintFailing, null);
+			assert.deepStrictEqual(t.files.map((f) => [f.path, f.created]), [['x.yaml', true], ['x.shape.blobl', true], ['.env.example', true]]);
+			assert.strictEqual(t.review, 'pending');
+			assert.deepStrictEqual(cards, [], 'no approval card');
+			// NO_DEVIATION: the note card says so; its status stays as it is.
+			assert.deepStrictEqual(t.notePreview, { file: NOTE, status: 'ready', decisions: [], canComparePrevious: false, deviations: [] });
+			assert.deepStrictEqual(t.actions.map((a) => a.id), ['openNote']);
+			assert.deepStrictEqual(t.chips, []);
+			// The graph beside the pipeline, the pipeline in the editor.
+			assert.ok(await waitFor(() => panel(pipe()) !== undefined, 15_000), 'the graph opened');
+			assertBeside(pipe());
+			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false }, 'Author ✓');
+			assert.ok(api().outputLines().some((l) => l.includes('a build run started (rpcn-author')), 'the log line names the skill');
+			// With text after /build: the prompt is that text, the note still named.
+			resetWorkspace();
+			await view().newConversation();
+			await writeNote();
+			const second = await build(authorScript({ workspace: ws }), '/build  with a DLQ');
+			assert.strictEqual(second.outcome, 'done');
+			assert.deepStrictEqual([second.hosts.last!.requests[0].prompt, second.hosts.last!.requests[0].note], ['with a DLQ', NOTE]);
+		});
+
+		test('BUILD_ON (the chip, two notes): each design turn\'s chip builds its own turn\'s note, not the latest; a chip whose note is no longer ready is off', async () => {
+			const hosts = new FakeAssistantHosts([]);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			const design = (name: string): FakeAssistantStep[] => [
+				step('s1', `Writing ${name}.design.md`), { write: { file: `${name}.design.md`, content: readyNote(name, 'ready', []) } }, stepDone('s1', true, 'written'),
+			];
+			hosts.script = design('a');
+			assert.strictEqual(await view().run('orders'), 'done');
+			const first = turn().id;
+			hosts.script = design('b');
+			assert.strictEqual(await view().run('clicks'), 'done');
+			// The composer's /build: the stage's (latest) note.
+			hosts.script = authorScript({ pipeline: 'b', workspace: ws });
+			assert.strictEqual(await view().run('/build'), 'done');
+			assert.strictEqual(hosts.last!.requests[0].note, 'b.design.md', 'the stage note');
+			// The first turn's chip: its own note.
+			hosts.script = authorScript({ pipeline: 'a', workspace: ws });
+			await view().receive({ type: 'runRequested', command: 'build', request: '/build', turn: first });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 4, 10_000));
+			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].note], ['rpcn-author', 'a.design.md'], 'the first turn\'s note');
+			// No longer ready: the chip is off.
+			fs.writeFileSync(path.join(ws, 'a.design.md'), readyNote('a', 'draft', DRAFT_DECISIONS));
+			const made = hosts.made.length;
+			assert.strictEqual(await view().run('/build', 'build', first), 'disabled');
+			assert.strictEqual(hosts.made.length, made);
+		});
+
+		test('NOTE_OUTSIDE (multi-root): the stage note is outside the folder the assistant works in: /build says so and stays off', async () => {
+			await writeNote();
+			assert.strictEqual(state().buildHint, null);
+			const other = path.join(root, 'ws-other');
+			fs.mkdirSync(other, { recursive: true });
+			const hosts = new FakeAssistantHosts(authorScript({ workspace: other }));
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY, workspace: other });
+			assert.strictEqual(await view().run('/build'), 'disabled');
+			assert.strictEqual(state().buildHint, NOTE_OUTSIDE_HINT);
+			assert.strictEqual(NOTE_OUTSIDE_HINT, 'The note is outside the folder the assistant works in.');
+			assert.strictEqual(hosts.made.length, 0);
+		});
+
+		test('BUILD_ON (the chip): a design turn\'s ready note turns its /build chip on; the chip\'s /build runs rpcn-author in the same conversation', async () => {
+			const hosts = new FakeAssistantHosts([
+				step('s1', 'Writing x.design.md'), { write: { file: NOTE, content: readyNote('x', 'ready', []) } }, stepDone('s1', true, 'written'), reply('Ready.'),
+			]);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			assert.strictEqual(await view().run(REQUEST), 'done');
+			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: true, hint: null });
+			hosts.script = authorScript({ workspace: ws });
+			await view().receive({ type: 'runRequested', command: 'build', request: '/build', turn: turn().id });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 10_000), JSON.stringify(state().turns.map((x) => x.command)));
+			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].note], ['rpcn-author', NOTE]);
+			assert.strictEqual(hosts.last!.requests[0].sessionId, view().conversationSession, 'the build resumes the conversation\'s session');
+			assert.strictEqual(turn().outcome, 'done');
+		});
+
+		test('LINT_FIX: round 1 fails, round 2 is clean: two rows with their results; no failing state; the graph opens', async () => {
+			await writeNote();
+			assert.strictEqual((await build(authorScript({ workspace: ws, rounds: [2, 0] }))).outcome, 'done');
+			assert.deepStrictEqual([row('Lint round 1: x.yaml')?.mark, row('Lint round 1: x.yaml')?.result], ['failed', '2 errors'], JSON.stringify(turn().steps));
+			assert.deepStrictEqual([row('Lint round 2: x.yaml')?.mark, row('Lint round 2: x.yaml')?.result], ['ok', '0 errors']);
+			assert.strictEqual(turn().lintRounds, 2);
+			assert.strictEqual(turn().lintFailing, null);
+			assert.ok(await waitFor(() => panel(pipe()) !== undefined, 15_000), 'the graph opened');
+		});
+
+		test('LINT_FAILS: 4 rounds, all failing: "Lint still fails after 3 revisions: <err>" (masked), Open pipeline and Show problems; no graph. An earlier failure (2 rounds): only the rows', async () => {
+			await writeNote();
+			const home = os.homedir();
+			const first = `field nope not recognised in ${home}/x with ${KEY}`;
+			const script = authorScript({ workspace: ws, rounds: [] });
+			const rounds = [1, 2, 3, 4].flatMap((n) => lintRound(`l${n}`, pipe(), 1, first));
+			assert.strictEqual((await build([...script.slice(0, -2), ...rounds, ...script.slice(-2)])).outcome, 'done');
+			const t = turn();
+			assert.strictEqual(t.lintRounds, 4);
+			assert.deepStrictEqual(t.steps.filter((x) => x.label.startsWith('Lint round')).map((x) => [x.label, x.mark, x.result]),
+				[1, 2, 3, 4].map((n) => [`Lint round ${n}: x.yaml`, 'failed', '1 error']));
+			assert.ok(t.lintFailing !== null && t.lintFailing.startsWith('field nope not recognised in ~/x with ') && !t.lintFailing.includes(KEY) && t.lintFailing.includes(CREDENTIAL_MASK), String(t.lintFailing));
+			assert.strictEqual(lintStillFailsText(t.lintFailing), `Lint still fails after 3 revisions: ${t.lintFailing}`);
+			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openNote', 'Open note'], ['openPipeline', 'Open pipeline'], ['showProblems', 'Show problems']]);
+			assert.ok(!JSON.stringify(view().posted).includes(KEY), 'masked everywhere');
+			await new Promise((r) => setTimeout(r, 500));
+			assert.strictEqual(panel(pipe()), undefined, 'the graph is not auto-opened');
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'openPipeline' });
+			assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === pipe(), 5_000), 'Open pipeline');
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'showProblems' });
+			// An earlier failure: fewer rounds; only the rows say so.
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			assert.ok(await waitFor(() => api().graphPanels.size === 0, 10_000));
+			resetWorkspace();
+			await view().newConversation();
+			await writeNote();
+			assert.strictEqual((await build(authorScript({ workspace: ws, rounds: [1, 1] }))).outcome, 'done');
+			assert.strictEqual(turn().lintFailing, null);
+			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openNote']);
+			assert.strictEqual(row('Lint round 2: x.yaml')?.result, '1 error');
+			await new Promise((r) => setTimeout(r, 300));
+			assert.strictEqual(panel(pipe()), undefined, 'a failing pipeline: no graph');
+		});
+
+		test('DEVIATION: the run adds one Deviations row to the note: the card lists it; the note\'s file row has a diff', async () => {
+			await writeNote();
+			const before = readyNote('x', 'ready', []);
+			const deviation = '| Error handling | No DLQ: failed posts are dropped | The request asked for no DLQ | 2026-12-01 | no |';
+			assert.strictEqual((await build(authorScript({ workspace: ws, note: before, deviation }))).outcome, 'done');
+			const t = turn();
+			assert.deepStrictEqual(t.notePreview?.deviations, [{ section: 'Error handling', what: 'No DLQ: failed posts are dropped', why: 'The request asked for no DLQ', date: '2026-12-01' }]);
+			assert.strictEqual(t.notePreview?.status, 'ready', 'the status stays as it is');
+			const noteRow = t.files.find((f) => f.path === NOTE);
+			assert.deepStrictEqual([noteRow?.added, noteRow?.removed, noteRow?.created, noteRow?.viewable], [1, 0, false, true]);
+			assert.ok(await view().openFileDiff(t.id, NOTE), 'the note\'s diff opens');
+		});
+
+		test('HIDDEN_GRAPH: the user hid x.yaml\'s graph: a clean build does not open it; Open graph does', async () => {
+			await writeNote();
+			const uri = vscode.Uri.file(pipe());
+			await vscode.commands.executeCommand('redpandaConnect.hideGraph', uri);
+			assert.ok(api().graphPanels.isHidden(uri));
+			assert.strictEqual((await build(authorScript({ workspace: ws }))).outcome, 'done');
+			await new Promise((r) => setTimeout(r, 500));
+			assert.strictEqual(panel(pipe()), undefined, 'not opened');
+			const t = turn();
+			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openNote', 'Open note'], ['openGraph', 'Open graph']]);
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'openGraph' });
+			assert.ok(await waitFor(() => panel(pipe()) !== undefined, 15_000), 'Open graph opened it');
+			assert.ok(!api().graphPanels.isHidden(uri), 'Show graph cleared the Hide');
+			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openNote']);
 		});
 	});
 
@@ -2271,7 +2492,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			const rounds = turn().steps.filter((x) => x.qa !== undefined);
 			assert.deepStrictEqual(rounds.map((x) => x.qa!.map((q) => q.header)), [['Ordering', 'Duplicates'], ['Idempotency']]);
 			assert.ok(fakeApi.results.get(toolUseId(1))?.text.includes('id (My pick)'), 'round 2 answered');
-			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true });
+			assert.deepStrictEqual(turn().notePreview, { file: 'orders_to_api.design.md', status: 'ready', decisions: [], canComparePrevious: true, deviations: null });
 		});
 
 		test('BUNDLED (fake model): the agent\'s environment turns Claude Code\'s bundled skills off', async () => {
@@ -2305,6 +2526,129 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				assert.deepStrictEqual([row?.label, row?.result, row?.mark], ['Checking with rpcn_check lint', '0 errors', 'ok'], JSON.stringify(turn().steps));
 			} finally {
 				await assistant().setAccessForTest({ binary });
+			}
+		});
+
+		/** Story 8.7: a fake binary whose lint flags a `nope:` line in the linted file (rpcn_check's `<file>(line,col) message` form), else lints clean. */
+		const lintingBinary = (name: string): string => writeFakeBinary(root, name, [
+			'if [ "$1" = "lint" ]; then',
+			'  for last in "$@"; do :; done',
+			`  if '${toolPath('grep')}' -q 'nope:' "$last"; then echo "$last(3,1) field nope not recognised"; exit 1; fi`,
+			'  exit 0',
+			'fi',
+			VERSION_4_112_SCRIPT,
+		].join('\n'));
+		const authorPanels = async () => {
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			assert.ok(await waitFor(() => api().graphPanels.size === 0, 10_000), 'no graph panel left');
+		};
+
+		test('story 8.7 HAPPY_AUTHOR (fake model): /build from a ready note writes x.yaml, a mapping and .env.example with no card, lints clean in round 1, and opens the graph beside x.yaml', async () => {
+			const linting = lintingBinary('redpanda-connect-author');
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			try {
+				fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+				await view().refreshStage();
+				assert.strictEqual(state().buildHint, null);
+				fakeApi.turns = [
+					{ tool: 'Write', input: { file_path: path.join(ws, 'x.yaml'), content: 'input:\n  stdin: {}\npipeline:\n  processors:\n    - mapping: \'root = this\'\noutput:\n  stdout: {}\n' } },
+					{ tool: 'Write', input: { file_path: path.join(ws, 'x.shape.blobl'), content: 'root = this\n' } },
+					{ tool: 'Write', input: { file_path: path.join(ws, '.env.example'), content: 'BROKERS=\n' } },
+					{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['x.yaml'] } },
+				];
+				assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards, [], 'no approval card');
+				assert.deepStrictEqual([0, 1, 2, 3].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false, false, false], JSON.stringify([...fakeApi.results]));
+				const body = fakeApi.mainCalls[0].body;
+				assert.ok(body.includes('Use the rpcn-author skill (rpcn-skills:rpcn-author)') && body.includes('Build the pipeline from `x.design.md`.'), 'the prompt names the skill and the note');
+				const lint = turn().steps.find((x) => x.id === toolUseId(3));
+				assert.deepStrictEqual([lint?.label, lint?.result, lint?.mark], ['Lint round 1: x.yaml', '0 errors', 'ok'], JSON.stringify(turn().steps));
+				assert.deepStrictEqual(turn().files.map((f) => f.path), ['x.yaml', 'x.shape.blobl', '.env.example']);
+				assert.strictEqual(turn().lintFailing, null);
+				assert.deepStrictEqual(turn().notePreview?.deviations, []);
+				assert.ok(await waitFor(() => api().graphPanels.panelFor(vscode.Uri.file(path.join(ws, 'x.yaml'))) !== undefined, 15_000), 'the graph beside x.yaml');
+				assertBeside(path.join(ws, 'x.yaml'));
+				assert.ok(state().stage.author, 'Author ✓');
+				assertNoLeak();
+			} finally {
+				await assistant().setAccessForTest({ binary });
+				await authorPanels();
+			}
+		});
+
+		test('story 8.7 LINT_FIX (fake model): the run writes x.yaml, lint fails, it writes x.yaml again and lints clean: no card, no deny; the graph opens', async () => {
+			const linting = lintingBinary('redpanda-connect-fix');
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			try {
+				fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+				await view().refreshStage();
+				const x = path.join(ws, 'x.yaml');
+				fakeApi.turns = [
+					{ tool: 'Write', input: { file_path: x, content: 'input:\n  stdin: {}\nnope: 1\noutput:\n  stdout: {}\n' } },
+					{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['x.yaml'] } },
+					{ tool: 'Write', input: { file_path: x, content: 'input:\n  stdin: {}\noutput:\n  stdout: {}\n' } },
+					{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['x.yaml'] } },
+				];
+				assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards, [], 'no approval card');
+				assert.deepStrictEqual([0, 2, 3].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false, false], JSON.stringify([...fakeApi.results]));
+				assert.ok(!fs.readFileSync(x, 'utf8').includes('nope'), 'the revision was written');
+				const rows = turn().steps.filter((r) => r.label.startsWith('Lint round'));
+				assert.deepStrictEqual(rows.map((r) => [r.label, r.result, r.mark]), [['Lint round 1: x.yaml', '1 error', 'failed'], ['Lint round 2: x.yaml', '0 errors', 'ok']], JSON.stringify(turn().steps));
+				assert.strictEqual(turn().lintFailing, null);
+				assert.ok(await waitFor(() => api().graphPanels.panelFor(vscode.Uri.file(x)) !== undefined, 15_000), 'the graph opened');
+			} finally {
+				await assistant().setAccessForTest({ binary });
+				await authorPanels();
+			}
+		});
+
+		test('story 8.7 NO_OVERWRITE, EDIT_EXISTING, ENV_EXAMPLE, ENV_OTHER (fake model): a Write over x.yaml is denied, the file unchanged; an Edit of it asks; .env.example has no card; .env asks with no session choice', async () => {
+			fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+			fs.writeFileSync(path.join(ws, 'x.yaml'), 'old: 1\n');
+			await view().refreshStage();
+			fakeApi.turns = [
+				{ tool: 'Write', input: { file_path: path.join(ws, 'x.yaml'), content: 'new: 1\n' } },
+				{ tool: 'Read', input: { file_path: path.join(ws, 'x.yaml') } },
+				{ tool: 'Edit', input: { file_path: path.join(ws, 'x.yaml'), old_string: 'old: 1', new_string: 'old: 2' } },
+				{ tool: 'Write', input: { file_path: path.join(ws, '.env.example'), content: 'A=\n' } },
+				{ tool: 'Edit', input: { file_path: path.join(ws, '.env.example'), old_string: 'A=', new_string: 'A=\nB=' } },
+				{ tool: 'Write', input: { file_path: path.join(ws, '.env'), content: 'A=1\n' } },
+			];
+			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+			const denied = fakeApi.results.get(toolUseId(0));
+			assert.ok(denied?.isError && denied.text.includes('never writes over an existing pipeline'), JSON.stringify(denied));
+			assert.strictEqual(fs.readFileSync(path.join(ws, 'x.yaml'), 'utf8'), 'old: 1\n', 'unchanged');
+			const row = turn().steps.find((x) => x.id === toolUseId(0));
+			assert.strictEqual(row?.mark, 'failed', JSON.stringify(turn().steps));
+			assert.ok(row?.result.includes('never writes over'), row?.result);
+			// The Edit of x.yaml and the .env Write asked (both denied by the suite); .env.example did not.
+			assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['x.yaml', 'Edit'], ['.env', null]], JSON.stringify(cards));
+			assert.strictEqual(fs.readFileSync(path.join(ws, '.env.example'), 'utf8'), 'A=\nB=\n');
+			assert.ok(!fs.existsSync(path.join(ws, '.env')));
+			assert.deepStrictEqual([3, 4].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false]);
+		});
+
+		test('story 8.7 LINT_FAILS (fake model): four rpcn_lint rounds on a file the binary flags: "Lint still fails after 3 revisions" with its first error; Open pipeline and Show problems; no graph', async () => {
+			const linting = lintingBinary('redpanda-connect-nope');
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			try {
+				fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+				await view().refreshStage();
+				fakeApi.turns = [
+					{ tool: 'Write', input: { file_path: path.join(ws, 'x.yaml'), content: 'input:\n  stdin: {}\nnope: 1\noutput:\n  stdout: {}\n' } },
+					...[1, 2, 3, 4].map((): FakeTurn => ({ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['x.yaml'] } })),
+				];
+				assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+				const rows = turn().steps.filter((x) => x.label.startsWith('Lint round'));
+				assert.deepStrictEqual(rows.map((x) => [x.label, x.result, x.mark]), [1, 2, 3, 4].map((n) => [`Lint round ${n}: x.yaml`, '1 error', 'failed']), JSON.stringify(turn().steps));
+				assert.strictEqual(turn().lintFailing, 'field nope not recognised');
+				assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openNote', 'openPipeline', 'showProblems']);
+				await new Promise((r) => setTimeout(r, 500));
+				assert.strictEqual(api().graphPanels.panelFor(vscode.Uri.file(path.join(ws, 'x.yaml'))), undefined, 'no graph');
+			} finally {
+				await assistant().setAccessForTest({ binary });
+				await authorPanels();
 			}
 		});
 	});

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { idleTimeoutText, loadSdk } from '../../../adapters/assistant/agentSdkHost';
+import { idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -44,5 +44,12 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(idleTimeoutText(5 * 60_000), 'No answer from the assistant for 5 minutes: the run was stopped.');
 		assert.strictEqual(idleTimeoutText(60_000), 'No answer from the assistant for 1 minute: the run was stopped.');
 		assert.strictEqual(idleTimeoutText(1500), 'No answer from the assistant for 2 s: the run was stopped.');
+	});
+
+	test('story 8.7: a build\'s prompt names its note, then the user\'s text if any; a design prompt is the request', () => {
+		const lead = `Use the rpcn-author skill (rpcn-skills:rpcn-author) for this request. ${PREFER_TOOLS_RULE}\n\n`;
+		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: '', note: 'flows/x.design.md' }), `${lead}Build the pipeline from \`flows/x.design.md\`.`);
+		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: ' with a DLQ ', note: 'x.design.md' }), `${lead}Build the pipeline from \`x.design.md\`.\n\nwith a DLQ`);
+		assert.ok(promptFor({ skill: 'rpcn-design', prompt: 'orders to an API' }).endsWith(`${PREFER_TOOLS_RULE}\n\norders to an API`));
 	});
 });

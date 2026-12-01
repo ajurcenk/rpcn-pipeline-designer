@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Story 8.12: the composer: Enter sends, Shift+Enter does not; `/` opens the command list (SLASH: ↓ then
-// Enter inserts `/build `, and the list closes), Tab picks too, Escape closes it; `/build` cannot be sent,
+// Enter inserts `/build `, and the list closes), Tab picks too, Escape closes it; `/test` cannot be sent (story 8.7: `/build` can, alone too),
 // with its hint; while busy Send becomes Stop.
 
 import { act, useState } from 'react';
@@ -90,14 +90,32 @@ describe('Composer', () => {
 		expect(options()).toEqual([]);
 	});
 
-	it('a disabled /build: its hint shows and nothing is sent', async () => {
+	it('a disabled /test: its hint shows and nothing is sent', async () => {
 		await render();
-		await type('/build the pipeline');
-		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(COMMAND_HINTS.build);
-		expect(COMMAND_HINTS.build).toBe('Arrives with the Author stage');
+		await type('/test the pipeline');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(COMMAND_HINTS.test);
+		expect(COMMAND_HINTS.test).toBe('Arrives with the Test hand-off');
 		expect(button(SEND_LABEL)?.disabled).toBe(true);
 		await key('Enter');
 		expect(posted).toEqual([]);
+	});
+
+	it('story 8.7 BUILD_ON: /build is on by its own hint; /build alone sends (the stage\'s note), and with text', async () => {
+		expect(COMMAND_HINTS.build).toBeNull();
+		expect(sendable('/build')).toEqual({ command: 'build', ok: true, hint: null });
+		expect(sendable('/design')).toEqual({ command: 'design', ok: false, hint: null });
+		expect(sendable('/build', { ...COMMAND_HINTS, build: 'Design a pipeline first (/design)' })).toEqual({ command: 'build', ok: false, hint: 'Design a pipeline first (/design)' });
+		await render();
+		// The command list is open on a bare `/build`: Enter picks it; then Enter sends.
+		await type('/build');
+		await key('Enter');
+		expect(area().value).toBe('/build ');
+		expect(host.querySelector('.rpcn-assistant-hint')).toBeNull();
+		await key('Enter');
+		expect(posted).toEqual([{ type: 'runRequested', command: 'build', request: '/build' }]);
+		await type('/build with a DLQ');
+		await key('Enter');
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'build', request: '/build with a DLQ' });
 		expect(sendable('/test x')).toEqual({ command: 'test', ok: false, hint: 'Arrives with the Test hand-off' });
 		expect(commandsFor('/design x')).toBeUndefined();
 	});
@@ -114,7 +132,7 @@ describe('Composer', () => {
 
 	it('story 8.3: the model chip: left of the hint, `<model> ▾`; it posts chooseModelRequested, even while busy; none without a model', async () => {
 		await render(false, 'claude-opus-5-5');
-		await type('/build x');
+		await type('/test x');
 		const left = host.querySelector('.rpcn-assistant-composer-left')!;
 		expect([...left.children].map((c) => c.className)).toEqual(['rpcn-assistant-model-chip', 'rpcn-assistant-hint']);
 		const chip = left.querySelector('button')!;

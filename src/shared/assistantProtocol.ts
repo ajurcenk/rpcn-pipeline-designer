@@ -75,7 +75,23 @@ export interface AssistantNotePreviewView {
 	readonly decisions: readonly AssistantDecisionView[];
 	/** Story 6 (manual check): the conversation keeps the note's copy from before the latest turn that changed it (Compare with previous version). */
 	readonly canComparePrevious: boolean;
+	/**
+	 * Story 8.7: an Author turn's card: the Deviations rows the turn added to the note (the rows after it
+	 * minus the rows before it; `[]`: "No deviation from the note."); `null`: not an Author turn (no list).
+	 */
+	readonly deviations: readonly AssistantDeviationView[] | null;
 }
+
+/** Story 8.7: one Deviations row of the note (every text masked). */
+export interface AssistantDeviationView {
+	readonly section: string;
+	readonly what: string;
+	readonly why: string;
+	readonly date: string;
+}
+
+/** Story 8.7: the most deviation rows a card lists. */
+export const MAX_DEVIATIONS = 50;
 
 /** Story 6: the most open decisions a card lists. */
 export const MAX_DECISIONS = 50;
@@ -87,7 +103,7 @@ export interface AssistantStageView {
 	readonly test: boolean;
 }
 
-/** Story 8.12: the composer's slash commands (`design` the default; `build` and `test` arrive with their stages). */
+/** Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; `test` arrives with its stage). */
 export type AssistantCommand = 'design' | 'build' | 'test';
 export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test'];
 
@@ -254,6 +270,13 @@ export interface AssistantTurnView {
 	readonly waitingMs: number;
 	/** Story 8.5: the run's open approvals, oldest first, as cards (only on the current turn). */
 	readonly approvals: readonly AssistantApprovalView[];
+	/** Story 8.7: how many lint rounds (`rpcn_check lint` calls) an Author turn made so far (0 for any other turn). */
+	readonly lintRounds: number;
+	/**
+	 * Story 8.7: the turn ended with its last lint round failing after the first round and `MAX_LINT_REVISIONS`
+	 * revisions: that round's first error (masked; `''`: none given); `null`: not so.
+	 */
+	readonly lintFailing: string | null;
 }
 
 export interface AssistantStateMessage {
@@ -282,7 +305,7 @@ export interface AssistantStateMessage {
 	readonly stage: AssistantStageView;
 	/**
 	 * Story 6: why `/build` is off (`BUILD_BLOCKED_HINT` while the latest note has a blocking decision or is
-	 * not `ready`; else the command's own hint); `null`: it runs.
+	 * not `ready`; story 8.7: `NO_NOTE_BUILD_HINT` with no note); `null`: it runs (a ready note, no blocking decision).
 	 */
 	readonly buildHint: string | null;
 	/** The current run's open question, shown in the current turn. */
@@ -306,7 +329,8 @@ export type AssistantHostMessage = AssistantStateMessage;
 export type AssistantWebviewMessage =
 	| { readonly type: 'ready' }
 	/** Story 8.12: the message as typed, and its command (no slash command: `design`). */
-	| { readonly type: 'runRequested'; readonly command: AssistantCommand; readonly request: string }
+	/** Story 8.7: `turn`, a design turn's `/build` chip: build that turn's note (not the stage's). */
+	| { readonly type: 'runRequested'; readonly command: AssistantCommand; readonly request: string; readonly turn?: string }
 	/** The open question's answers, one per card in the cards' order (review 20: by index, never by text). */
 	| { readonly type: 'answered'; readonly id: string; readonly answers: readonly string[] }
 	| { readonly type: 'stopRequested' }
@@ -432,19 +456,44 @@ export const UNDONE_TEXT = 'Undone';
 export const TOO_LARGE_TEXT = 'too large to undo';
 export const OPEN_NOTE_ACTION = 'openNote';
 export const OPEN_NOTE_LABEL = 'Open note';
+/** Story 8.7: the Author turn's buttons: the pipeline in the editor, the Problems view, and the graph (a file whose graph the user hid). */
+export const OPEN_PIPELINE_ACTION = 'openPipeline';
+export const OPEN_PIPELINE_LABEL = 'Open pipeline';
+export const SHOW_PROBLEMS_ACTION = 'showProblems';
+export const SHOW_PROBLEMS_LABEL = 'Show problems';
+export const OPEN_GRAPH_ACTION = 'openGraph';
+export const OPEN_GRAPH_LABEL = 'Open graph';
+/** Story 8.7: the most revisions after the first lint round (rpcn-author's Step 6). */
+export const MAX_LINT_REVISIONS = 3;
+/** Story 8.7: an Author turn's lint step row (`file`: the pipeline it lints, workspace-relative). */
+export function lintRoundLabel(round: number, file: string): string {
+	return `Lint round ${round}: ${file || 'the pipeline'}`;
+}
+/** Story 8.7: the still-failing line (`first`: the last round's first error). */
+export function lintStillFailsText(first: string): string {
+	const why = first.trim();
+	return `Lint still fails after ${MAX_LINT_REVISIONS} revisions${why ? `: ${why}` : '.'}`;
+}
+/** Story 8.7: the Author turn's note card. */
+export const DEVIATIONS_TITLE = 'Deviations from the note';
+export const NO_DEVIATION_TEXT = 'No deviation from the note.';
 /** Story 8.12: the stage strip. */
 export const STAGES = ['Design', 'Author', 'Test'] as const;
-/** Story 8.12: why a command is not offered yet (`null`: it runs). */
+/** Story 8.12: why a command is not offered yet (`null`: it runs; story 8.7: `/build` runs, as the state's hint allows). */
 export const COMMAND_HINTS: Readonly<Record<AssistantCommand, string | null>> = {
 	design: null,
-	build: 'Arrives with the Author stage',
+	build: null,
 	test: 'Arrives with the Test hand-off',
 };
 /** Story 6: `/build`'s hint while the latest note has a `[blocking]` decision or is not `ready`. */
 export const BUILD_BLOCKED_HINT = 'A blocking decision is open: answer it first';
+/** Story 8.7: `/build`'s hint with no design note at all. */
+export const NO_NOTE_BUILD_HINT = 'Design a pipeline first (/design)';
+/** Story 8.7: `/build`'s hint when the note is outside the folder the assistant works in (multi-root). */
+export const NOTE_OUTSIDE_HINT = 'The note is outside the folder the assistant works in.';
 /**
  * Story 6: the commands' hints with `/build`'s as the state gives it. A command off by its own hint stays
- * off whatever the state says (Build only runs once its stage arrives).
+ * off whatever the state says.
  */
 export function commandHints(buildHint: string | null | undefined): Readonly<Record<AssistantCommand, string | null>> {
 	return buildHint === undefined || buildHint === null ? COMMAND_HINTS : { ...COMMAND_HINTS, build: buildHint };
@@ -494,7 +543,7 @@ export const COMMAND_DESCRIPTIONS: Readonly<Record<AssistantCommand, string>> = 
 	test: 'Test the built pipeline',
 };
 /** Story 8.12: the skill each command runs. */
-export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, string>> = { design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test' };
+export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, 'rpcn-design' | 'rpcn-author' | 'rpcn-test'>> = { design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test' };
 
 /**
  * Story 8.12: a message's slash command, if it starts with one (`/design`, `/build`, `/test`, alone or
@@ -680,6 +729,11 @@ function parseDecision(v: unknown): AssistantDecisionView | undefined {
 	return isObject(v) && typeof v.blocking === 'boolean' && isString(v.text) && isNullableString(v.pick) ? { blocking: v.blocking, text: v.text, pick: v.pick } : undefined;
 }
 
+function parseDeviation(v: unknown): AssistantDeviationView | undefined {
+	return isObject(v) && isString(v.section) && isString(v.what) && isString(v.why) && isString(v.date)
+		? { section: v.section, what: v.what, why: v.why, date: v.date } : undefined;
+}
+
 function parseNotePreview(v: unknown): AssistantNotePreviewView | null | undefined {
 	if (v === null) {
 		return null;
@@ -688,7 +742,8 @@ function parseNotePreview(v: unknown): AssistantNotePreviewView | null | undefin
 		return undefined;
 	}
 	const decisions = parseList(v.decisions, parseDecision);
-	return decisions ? { file: v.file, status: v.status, decisions, canComparePrevious: v.canComparePrevious } : undefined;
+	const deviations = v.deviations === null ? null : parseList(v.deviations, parseDeviation);
+	return decisions && deviations !== undefined ? { file: v.file, status: v.status, decisions, canComparePrevious: v.canComparePrevious, deviations } : undefined;
 }
 
 function parseStage(v: unknown): AssistantStageView | undefined {
@@ -699,7 +754,7 @@ function parseStage(v: unknown): AssistantStageView | undefined {
 function parseTurn(v: unknown): AssistantTurnView | undefined {
 	if (!isObject(v) || !isString(v.id) || !isCommand(v.command) || !isString(v.text) || !isString(v.skill) || !isString(v.model) || !isString(v.reply)
 		|| !isString(v.review) || !REVIEWS.includes(v.review) || !isString(v.outcome) || !OUTCOMES.includes(v.outcome) || !isNullableString(v.notice)
-		|| !isCount(v.elapsedMs) || !isCount(v.waitingMs)) {
+		|| !isCount(v.elapsedMs) || !isCount(v.waitingMs) || !isCount(v.lintRounds) || !isNullableString(v.lintFailing)) {
 		return undefined;
 	}
 	const steps = parseList(v.steps, parseStep);
@@ -715,6 +770,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 	return {
 		id: v.id, command: v.command, text: v.text, skill: v.skill, model: v.model, steps, reply: v.reply, files, review: v.review as AssistantReview, note, notePreview,
 		actions, chips, outcome: v.outcome as AssistantOutcome, notice: v.notice, elapsedMs: v.elapsedMs, waitingMs: v.waitingMs, approvals,
+		lintRounds: v.lintRounds, lintFailing: v.lintFailing,
 	};
 }
 
@@ -759,10 +815,11 @@ export function parseAssistantWebviewMessage(v: unknown): AssistantWebviewMessag
 		case 'newConversation':
 			return { type: v.type };
 		case 'runRequested':
-			if (!isString(v.request) || v.request.trim() === '' || v.request.length > MAX_REQUEST_CHARS || (v.command !== undefined && !isCommand(v.command))) {
+			if (!isString(v.request) || v.request.trim() === '' || v.request.length > MAX_REQUEST_CHARS || (v.command !== undefined && !isCommand(v.command))
+				|| (v.turn !== undefined && !isString(v.turn))) {
 				return undefined;
 			}
-			return { type: 'runRequested', command: v.command ?? 'design', request: v.request };
+			return { type: 'runRequested', command: v.command ?? 'design', request: v.request, ...(isString(v.turn) ? { turn: v.turn } : {}) };
 		case 'openFileDiff':
 			return isString(v.turn) && isString(v.path) ? { type: 'openFileDiff', turn: v.turn, path: v.path } : undefined;
 		case 'compareNotePrevious':

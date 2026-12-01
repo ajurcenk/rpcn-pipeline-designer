@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	ANSWER_LABEL, BUILD_BLOCKED_HINT, CHANGE_LABEL, COMPARE_PREVIOUS_LABEL, parseAssistantWebviewMessage, existingNoteChoice, LEAVE_IT_LABEL, NO_OPEN_DECISIONS_TEXT, OTHER_LABEL, orderOptions, parseAssistantHostMessage, UPDATE_IT_LABEL,
+	ANSWER_LABEL, BUILD_BLOCKED_HINT, CHANGE_LABEL, COMPARE_PREVIOUS_LABEL, DEVIATIONS_TITLE, NO_DEVIATION_TEXT, NO_NOTE_BUILD_HINT, parseAssistantWebviewMessage, existingNoteChoice, LEAVE_IT_LABEL, NO_OPEN_DECISIONS_TEXT, OTHER_LABEL, orderOptions, parseAssistantHostMessage, UPDATE_IT_LABEL,
 	type AssistantNotePreviewView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { STILL_WAITING_MS, STILL_WAITING_TEXT } from './Activity';
@@ -20,7 +20,7 @@ let posted: AssistantWebviewMessage[];
 
 const IDLE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, status: 'idle',
-	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Arrives with the Author stage', questions: null, error: null,
+	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', questions: null, error: null,
 	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
 };
 const DRAFT: AssistantNotePreviewView = {
@@ -31,10 +31,11 @@ const DRAFT: AssistantNotePreviewView = {
 		{ blocking: false, text: 'Batch the posts?', pick: 'no batching' },
 	],
 	canComparePrevious: true,
+	deviations: null,
 };
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders to an API', skill: 'rpcn-design', model: 'm', steps: [], reply: 'The note is a draft.', files: [], review: 'none',
-	note: { file: 'orders.design.md', status: 'draft' }, notePreview: DRAFT, actions: [], chips: [], outcome: 'done', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [],
+	note: { file: 'orders.design.md', status: 'draft' }, notePreview: DRAFT, actions: [], chips: [], outcome: 'done', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null,
 };
 const EXISTING: AssistantQuestionsView = {
 	id: 'q9',
@@ -119,12 +120,31 @@ describe('the note preview card (story 6)', () => {
 	});
 
 	it('PREVIEW_READY: a ready note with none: "No open decisions."; no turn note: no card', async () => {
-		await send({ ...IDLE, status: 'done', turns: [{ ...TURN, note: { file: 'orders.design.md', status: 'ready' }, notePreview: { file: 'orders.design.md', status: 'ready', decisions: [], canComparePrevious: false } }] });
+		await send({ ...IDLE, status: 'done', turns: [{ ...TURN, note: { file: 'orders.design.md', status: 'ready' }, notePreview: { file: 'orders.design.md', status: 'ready', decisions: [], canComparePrevious: false, deviations: null } }] });
 		expect(button(COMPARE_PREVIOUS_LABEL)).toBeUndefined();
 		expect(host.querySelector('.rpcn-assistant-note-card .rpcn-assistant-note-status')?.textContent).toBe('ready');
 		expect(host.querySelector('.rpcn-assistant-note-card-none')?.textContent).toBe(NO_OPEN_DECISIONS_TEXT);
 		await send({ ...IDLE, status: 'done', turns: [{ ...TURN, note: null, notePreview: null }] });
 		expect(host.querySelector('.rpcn-assistant-note-card')).toBeNull();
+	});
+
+	it('story 8.7 DEVIATION, NO_DEVIATION: an Author turn\'s card lists the rows it added (section, what, why), or says there were none; a design turn\'s none', async () => {
+		const ready: AssistantNotePreviewView = { file: 'orders.design.md', status: 'ready', decisions: [], canComparePrevious: true, deviations: [{ section: 'Error handling', what: 'No DLQ', why: 'The request said so', date: '2026-12-01' }] };
+		const author: AssistantTurnView = { ...TURN, command: 'build', skill: 'rpcn-author', note: { file: 'orders.design.md', status: 'ready' }, notePreview: ready };
+		await send({ ...IDLE, status: 'done', turns: [author] });
+		const titles = [...host.querySelectorAll('.rpcn-assistant-note-card-title')].map((t) => t.textContent);
+		expect(titles).toEqual(['Open decisions', DEVIATIONS_TITLE]);
+		expect(DEVIATIONS_TITLE).toBe('Deviations from the note');
+		expect([...host.querySelectorAll('.rpcn-assistant-deviation')].map((d) => d.textContent)).toEqual(['Error handlingNo DLQThe request said so']);
+		expect(host.querySelector('.rpcn-assistant-deviation-section')?.textContent).toBe('Error handling');
+		await send({ ...IDLE, status: 'done', turns: [{ ...author, notePreview: { ...ready, deviations: [] } }] });
+		expect(host.querySelector('.rpcn-assistant-deviation')).toBeNull();
+		expect([...host.querySelectorAll('.rpcn-assistant-note-card-none')].map((n) => n.textContent)).toEqual([NO_OPEN_DECISIONS_TEXT, NO_DEVIATION_TEXT]);
+		expect(NO_DEVIATION_TEXT).toBe('No deviation from the note.');
+		await send({ ...IDLE, status: 'done', turns: [TURN] });
+		expect(host.textContent).not.toContain(DEVIATIONS_TITLE);
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [author] })?.turns[0].notePreview?.deviations).toEqual(ready.deviations);
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...author, notePreview: { ...ready, deviations: [{ section: 1 }] } }] })).toBeUndefined();
 	});
 
 	it('the protocol: a card is parsed field by field', () => {
@@ -179,9 +199,13 @@ describe('the stage strip and Build (story 6)', () => {
 		});
 		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(BUILD_BLOCKED_HINT);
 		expect(button('Send')?.disabled).toBe(true);
-		await send({ ...IDLE, buildHint: null });
-		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe('Arrives with the Author stage');
+		await send({ ...IDLE, buildHint: NO_NOTE_BUILD_HINT });
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe('Design a pipeline first (/design)');
 		expect(button('Send')?.disabled).toBe(true);
+		// Story 8.7 BUILD_ON: a ready note: no hint, Send on.
+		await send({ ...IDLE, buildHint: null });
+		expect(host.querySelector('.rpcn-assistant-hint')).toBeNull();
+		expect(button('Send')?.disabled).toBe(false);
 	});
 });
 

@@ -47,9 +47,17 @@ export type AssistantEvent =
 	/** Story 8.12: a top-level tool call began: its step row (`label` from `toolProgress`). */
 	/** `detail`: a shell step's command on one line, clipped; `fullDetail`: all of it (new lines kept, unmasked), when longer or multi-line. */
 	/** Story 6: `readPath`, a Read's file (absolute, unmasked; the view keeps it to itself, never posts it). */
-	| { readonly type: 'step'; readonly id: string; readonly label: string; readonly detail?: string; readonly fullDetail?: string; readonly readPath?: string }
-	/** Story 8.12: that tool call's result: ok or failed, and a short result (at most `STEP_RESULT_CHARS`; may be empty). */
-	| { readonly type: 'stepDone'; readonly id: string; readonly ok: boolean; readonly result: string }
+	/**
+	 * Story 8.7: `lint`, an `rpcn_check lint` call (the shell form or the `rpcn_lint` tool): the file it lints
+	 * (its first, absolute and unmasked; `''`: none named). The view numbers an author turn's lint rounds.
+	 */
+	| { readonly type: 'step'; readonly id: string; readonly label: string; readonly detail?: string; readonly fullDetail?: string; readonly readPath?: string; readonly lint?: string }
+	/**
+	 * Story 8.12: that tool call's result: ok or failed, and a short result (at most `STEP_RESULT_CHARS`; may be empty).
+	 * Story 8.7: `lint`, a lint call's outcome from its envelope: its error count and its first error's
+	 * first line (`null`: none, or no envelope).
+	 */
+	| { readonly type: 'stepDone'; readonly id: string; readonly ok: boolean; readonly result: string; readonly lint?: LintOutcome }
 	/** Story 8.12: top-level text of the model's reply, in order (the view joins the pieces). */
 	| { readonly type: 'reply'; readonly text: string }
 	/**
@@ -82,6 +90,12 @@ export type AssistantEvent =
 	 */
 	| { readonly type: 'error'; readonly message: string; readonly runtimeMissing?: boolean };
 
+/** Story 8.7: a lint call's outcome (`errors` 0: clean). */
+export interface LintOutcome {
+	readonly errors: number;
+	readonly first: string | null;
+}
+
 /** Story 8.12: the longest short result of a step row. */
 export const STEP_RESULT_CHARS = 60;
 /** Story 8.12: files larger than this are not snapshotted before a write (their row says "too large to undo"). */
@@ -94,10 +108,12 @@ export type AssistantListener = (event: AssistantEvent) => void;
 
 /** What one run is asked to do. */
 export interface AssistantRequest {
-	/** The user's request, as typed. */
+	/** The user's request, as typed (the text after its slash command; story 8.7: may be empty for `/build`). */
 	readonly prompt: string;
-	/** The skill the request runs (story 8.1: always `rpcn-design`). */
+	/** The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`). */
 	readonly skill: RpcnSkill;
+	/** Story 8.7: the ready design note a build runs from (workspace-relative, `/`-separated); absent: none. */
+	readonly note?: string;
 	/**
 	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the
 	 * conversation's first request, a new session.

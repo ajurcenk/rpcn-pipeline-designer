@@ -101,9 +101,18 @@ const STDERR_CHARS = 300;
 export const PREFER_TOOLS_RULE = `The host offers mcp__${TOOL_SERVER}__rpcn_* tools that run the same rpcn_check checks on the user's own binary: `
 	+ 'prefer them to running rpcn_check.py through the shell.';
 
-/** The prompt one request runs with: the skill named, the tools rule (story 8.4), then the request as typed. */
+/** Story 8.7: the line of a build's prompt that names the ready note it builds from. */
+export function buildFromNoteText(note: string): string {
+	return `Build the pipeline from \`${note}\`.`;
+}
+
+/**
+ * The prompt one request runs with: the skill named, the tools rule (story 8.4), then the request as typed.
+ * Story 8.7: with a note (`/build`), the line naming it first, then the user's text if any.
+ */
 export function promptFor(request: AssistantRequest): string {
-	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}\n\n${request.prompt}`;
+	const text = request.note !== undefined ? [buildFromNoteText(request.note), request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
+	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}\n\n${text}`;
 }
 
 /** The text of an error, without a stack. */
@@ -145,8 +154,11 @@ export class AgentSdkHost implements AssistantHost {
 			}
 			listener(event);
 		};
+		// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as it snapshots them).
+		const pipeline = request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
 		const ctx: BoundaryContext = {
 			workspace: this.config.workspace, skillsDir: this.config.skillsDir, skill: request.skill, agentConfigDir: agentFolders(this.config.storageDir).CLAUDE_CONFIG_DIR,
+			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(),
 		};
 		const idleMs = this.config.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
 		this.onIdle = () => {
@@ -372,6 +384,10 @@ export class AgentSdkHost implements AssistantHost {
 					snapshotted.add(file);
 					const snapshot = await snapshotOf(file);
 					if (snapshot) {
+						// Story 8.7: absent before the run's first write to it: a file this run creates.
+						if (snapshot.type === 'fileChanging' && snapshot.before === null && !snapshot.tooLarge) {
+							(ctx.createdFiles as Set<string>).add(file);
+						}
 						emit(snapshot);
 					}
 				}
