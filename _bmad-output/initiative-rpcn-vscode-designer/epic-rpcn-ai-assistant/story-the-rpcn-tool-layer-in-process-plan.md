@@ -3,7 +3,7 @@ title: 'The rpcn tool layer, in process'
 type: 'feature'
 ticket: '4'
 created: '2026-11-30'
-status: 'built'
+status: done
 baseline_revision: '64dca608a46b36fc832f805027b18a776d4247e2'
 route: 'full'
 route_source: 'auto'
