@@ -37,6 +37,7 @@ import { shellKey } from '../../../adapters/assistant/rules';
 import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
+import { RPCN_TOOL_NAMES } from '../../../adapters/assistant/rpcnTools';
 import { FakeProxy, FakeRegistry, fakeRuntime, SDK, tarball, tarballPath } from '../../helpers/fakeRegistry';
 import { EXTENSION_ID, userFilesHolding, waitFor, waitForAsync } from '../helpers';
 
@@ -1756,7 +1757,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(await view().run(REQUEST), 'error');
 			assert.ok(state().error?.includes('fake SDK'), `the installed sdk.mjs ran: ${state().error}`);
 			// Another version whose SDK throws the SDK's own "binary not found".
-			const missing = 'export const query = () => { throw new Error("Native CLI binary for linux-x64 not found. Reinstall @anthropic-ai/claude-agent-sdk."); };\nexport const createSdkMcpServer = () => ({});\n';
+			const missing = 'export const query = () => { throw new Error("Native CLI binary for linux-x64 not found. Reinstall @anthropic-ai/claude-agent-sdk."); };\nexport const createSdkMcpServer = () => ({});\nexport const tool = () => ({});\n';
 			registry.serve(V2, platform, { ...fakeRuntime(V2, platform), sdk: tarball([
 				{ name: 'package/package.json', content: JSON.stringify({ name: SDK, version: V2, type: 'module' }) },
 				{ name: 'package/sdk.mjs', content: missing },
@@ -2278,6 +2279,33 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			fakeApi.turns = [{ tool: 'Bash', input: { command: 'echo "bundled=$CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"' } }];
 			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
 			assert.ok(fakeApi.results.get(toolUseId(0))?.text.includes('bundled=1'), JSON.stringify(fakeApi.results.get(toolUseId(0))));
+		});
+
+		test('story 8.4 OFFERED and an rpcn tool turn (fake model): the eight rpcn tools from the first request; rpcn_lint runs with no card; the model gets the envelope; the row reads its result', async () => {
+			// A fake binary that also lints clean (exit 0, no output).
+			const linting = writeFakeBinary(root, 'redpanda-connect-lint', `if [ "$1" = "lint" ]; then exit 0; fi\n${VERSION_4_112_SCRIPT}`);
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			try {
+				fs.writeFileSync(path.join(ws, 'a.yaml'), 'input:\n  stdin: {}\noutput:\n  stdout: {}\n');
+				fakeApi.turns = [{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['a.yaml'] } }];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				const first = JSON.parse(fakeApi.mainCalls[0].body) as { tools?: { name?: string }[] };
+				const offered = (first.tools ?? []).map((t) => t.name);
+				assert.deepStrictEqual(RPCN_TOOL_NAMES.filter((n) => !offered.includes(n)), [], JSON.stringify(offered));
+				assert.ok(fakeApi.mainCalls[0].body.includes('prefer them to running rpcn_check.py through the shell'), 'the prompt names the tools rule');
+				assert.deepStrictEqual(cards, [], 'no approval card');
+				const r = fakeApi.results.get(toolUseId(0));
+				assert.ok(r && !r.isError, JSON.stringify(r));
+				const sent = r.text.startsWith('{') ? r.text : (JSON.parse(r.text) as { text: string }[])[0].text;
+				const envelope = JSON.parse(sent) as Record<string, unknown>;
+				assert.deepStrictEqual([envelope.schema, envelope.ok, envelope.command, envelope.errors, envelope.data], [1, true, 'lint', [], { files: ['a.yaml'], error_count: 0 }], sent);
+				assert.strictEqual((envelope.binary as { version?: string }).version, '4.112.0');
+				assert.ok(!sent.includes(os.homedir() + path.sep) && !sent.includes(KEY), 'masked');
+				const row = turn().steps.find((x) => x.id === toolUseId(0));
+				assert.deepStrictEqual([row?.label, row?.result, row?.mark], ['Checking with rpcn_check lint', '0 errors', 'ok'], JSON.stringify(turn().steps));
+			} finally {
+				await assistant().setAccessForTest({ binary });
+			}
 		});
 	});
 

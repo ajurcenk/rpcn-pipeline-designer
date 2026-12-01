@@ -6,7 +6,8 @@
 import * as path from 'path';
 import { SHELL_LABEL, SKILL_READ_LABEL } from '../../shared/assistantProtocol';
 import { STEP_RESULT_CHARS, type AssistantEvent } from './host';
-import { isInside, QUESTION_TOOL } from './rules';
+import { isInside, OWN_TOOL_PREFIX, QUESTION_TOOL } from './rules';
+import { rpcnSubcommandOf, rpcnSummary, RPCN_TOOLS } from './rpcnTools';
 
 export interface ProgressContext {
 	readonly workspace: string;
@@ -72,26 +73,36 @@ export function toolProgress(name: string, input: Record<string, unknown>, ctx: 
 			const n = Array.isArray(input.questions) ? input.questions.length : 0;
 			return `Asking ${n} question${n === 1 ? '' : 's'}`;
 		}
-		default:
-			return `Using ${name}`;
+		default: {
+			// Story 8.4: the extension's own rpcn tools read as the shell form does.
+			const sub = rpcnSubcommandOf(name);
+			return sub ? `Checking with rpcn_check ${sub}` : `Using ${name}`;
+		}
 	}
 }
 
 type Block = Record<string, unknown> & { readonly type?: unknown };
 
-/** Story 8.12: a short result of a tool call's output (its text), by tool name; none: no summariser. */
-export type StepSummariser = (output: string, input: Record<string, unknown>) => string;
+/**
+ * Story 8.12: a short result of a tool call's output (its text), by tool name; none: no summariser. Story
+ * 8.4: `ok`, whether the call succeeded; `undefined`: no short result of its own (a failed call shows the
+ * default, its error's first line).
+ */
+export type StepSummariser = (output: string, input: Record<string, unknown>, ok: boolean) => string | undefined;
 
 const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Story 8.12: the step rows' summarisers (8.4 adds the rpcn tools'); a tool without one shows no result. */
+/** Story 8.12: the step rows' summarisers (story 8.4: the rpcn tools', failed or not, from their envelope); a tool without one shows no result. */
 export const STEP_SUMMARISERS: Readonly<Record<string, StepSummariser>> = {
-	Read: (output) => countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'line', 'lines'),
-	Glob: (output) => (/^no files found/i.test(output.trim()) ? '0 files' : countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'file', 'files')),
-	Write: () => 'written',
-	Edit: () => 'edited',
-	MultiEdit: () => 'edited',
-	NotebookEdit: () => 'edited',
+	Read: (output, _input, ok) => (ok ? countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'line', 'lines') : undefined),
+	Glob: (output, _input, ok) => (!ok ? undefined
+		: /^no files found/i.test(output.trim()) ? '0 files' : countOf(output.split(/\r?\n/).filter((l) => l.trim() !== '').length, 'file', 'files')),
+	Write: (_output, _input, ok) => (ok ? 'written' : undefined),
+	Edit: (_output, _input, ok) => (ok ? 'edited' : undefined),
+	MultiEdit: (_output, _input, ok) => (ok ? 'edited' : undefined),
+	NotebookEdit: (_output, _input, ok) => (ok ? 'edited' : undefined),
+	// Story 8.4: not an envelope (the SDK refused the input before the tool ran): the default.
+	...Object.fromEntries(RPCN_TOOLS.map((t) => [`${OWN_TOOL_PREFIX}${t.name}`, (output: string) => rpcnSummary(t.subcommand, output)])),
 };
 
 /** Story 8.12: a text on one line, at most `max` characters. */
@@ -111,21 +122,22 @@ function resultText(content: unknown): string {
 	return '';
 }
 
-/** Story 8.12: a step's short result: the summariser's (at most `STEP_RESULT_CHARS`); failed: the error's first line. */
+/** Story 8.12: a step's short result: the summariser's (at most `STEP_RESULT_CHARS`); failed, with none of its own: the error's first line. */
 export function stepResult(tool: string, input: Record<string, unknown>, output: string, ok: boolean): string {
+	let own: string | undefined;
+	try {
+		own = STEP_SUMMARISERS[tool]?.(output, input, ok);
+	} catch {
+		own = undefined;
+	}
+	if (own !== undefined) {
+		return oneLine(own, STEP_RESULT_CHARS);
+	}
 	if (!ok) {
 		const first = output.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '') ?? '';
 		return oneLine(first.replace(/^<tool_use_error>|<\/tool_use_error>$/g, ''), STEP_RESULT_CHARS);
 	}
-	const summarise = STEP_SUMMARISERS[tool];
-	if (!summarise) {
-		return '';
-	}
-	try {
-		return oneLine(summarise(output, input), STEP_RESULT_CHARS);
-	} catch {
-		return '';
-	}
+	return '';
 }
 
 /**

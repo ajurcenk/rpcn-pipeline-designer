@@ -136,6 +136,11 @@ export interface AssistantHostConfig {
 	 * session key; such a call is allowed without asking (`remembered`). Absent: nothing is remembered.
 	 */
 	readonly isRemembered?: (sessionKey: string) => boolean;
+	/**
+	 * Story 8.4: the host's masking (the key, the home folder), applied to the rpcn tools' results before the
+	 * model sees them. Absent: the key and `baseEnv.HOME` only.
+	 */
+	readonly mask?: (text: string) => string;
 }
 
 export interface AssistantHost {

@@ -1040,6 +1040,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				baseEnv: process.env,
 				log: (line) => this.options.log(this.mask(line)),
 				isRemembered: (key) => this.sessionApprovals.has(key),
+				mask: (text) => this.mask(text),
 				...(this.idleTimeoutMs !== undefined ? { idleTimeoutMs: this.idleTimeoutMs } : {}),
 			});
 		} catch (err) {

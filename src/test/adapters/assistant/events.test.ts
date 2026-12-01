@@ -95,6 +95,26 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.strictEqual(stepResult('Glob', {}, 'a.yaml\nb.yaml', true), '2 files');
 	});
 
+	test('story 8.4: an rpcn tool reads as the shell form ("Checking with rpcn_check <subcommand>"), its result from the envelope, failed or not', () => {
+		const mapper = new StreamMapper(ctx);
+		const lint = use('mcp__rpcn__rpcn_lint', { files: ['a.yaml'] });
+		const hash = use('mcp__rpcn__rpcn_hash', { check: 'x.design.md' });
+		const other = use('mcp__rpcn__other', {});
+		assert.deepStrictEqual(labels(mapper.map(assistant(lint, hash, other))), ['Checking with rpcn_check lint', 'Checking with rpcn_check hash', 'Using mcp__rpcn__other']);
+		const envelope = (command: string, ok: boolean, data: Record<string, unknown>, errors: unknown[] = []) => JSON.stringify({ schema: 1, ok, command, binary: null, errors, data }, null, 2);
+		assert.deepStrictEqual(mapper.map(result(lint.id, [{ type: 'text', text: envelope('lint', false, { files: ['a.yaml'], error_count: 3 }, [{}, {}, {}]) }], true)),
+			[{ type: 'stepDone', id: lint.id, ok: false, result: '3 errors' }]);
+		assert.deepStrictEqual(mapper.map(result(hash.id, [{ type: 'text', text: envelope('hash', true, { ready: true }) }])), [{ type: 'stepDone', id: hash.id, ok: true, result: 'ready' }]);
+		assert.strictEqual(stepResult('mcp__rpcn__rpcn_lint', {}, envelope('lint', true, { files: ['a.yaml'], error_count: 0 }), true), '0 errors');
+		assert.strictEqual(stepResult('mcp__rpcn__rpcn_fields', {}, envelope('fields', true, { fields: [{}, {}] }), true), '2 fields');
+		// The SDK refused the input before the tool ran (no envelope): the default failed-step text, tag stripped.
+		const refusal = '<tool_use_error>MCP error -32602: Input validation error: Invalid arguments for tool rpcn_run: [\n  {\n    "code": "invalid_type"</tool_use_error>';
+		const refused = stepResult('mcp__rpcn__rpcn_run', {}, refusal, false);
+		assert.strictEqual(refused, stepResult('Bash', {}, refusal, false));
+		assert.ok(refused.startsWith('MCP error -32602: Input validation error') && !refused.includes('<tool_use_error>'), refused);
+		assert.strictEqual(stepResult('Write', {}, '<tool_use_error>File has not been read yet.</tool_use_error>', false), 'File has not been read yet.');
+	});
+
 	test('init names the model; subagent turns (SUBAGENT) and other messages give none', () => {
 		const mapper = new StreamMapper(ctx);
 		assert.deepStrictEqual(mapper.map({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }), [{ type: 'progress', text: 'Started (claude-opus-5-5)' }]);

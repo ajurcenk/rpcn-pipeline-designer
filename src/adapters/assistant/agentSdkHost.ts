@@ -7,7 +7,9 @@
 //     reported as a `session` event from the init message; a request with `sessionId` resumes it, and a
 //     resume whose session is gone starts a new one once, with a "Started a new session" line;
 //   - `cwd` the workspace folder;
-//   - an in-process tool server, `rpcn`, with `alwaysLoad` (no tools yet: story 8.4 adds them);
+//   - an in-process tool server, `rpcn`, with `alwaysLoad`; story 8.4: its eight `rpcn_*` tools
+//     (`rpcnTools.ts`) run the run's skill's `rpcn_check.py` with the agent's environment, and the prompt
+//     tells the agent to prefer them to the shell form;
 //   - a PreToolUse hook and `canUseTool` over the same rules (`rules.ts`, `decide`); each
 //     `AskUserQuestion` becomes a `question` event and waits for `answer`, any other call that asks an
 //     `approval` event (with its session key) that waits for `approve`; story 8.5: a call whose session
@@ -38,6 +40,7 @@ import {
 	RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
 } from './host';
 import { isExecutable } from './runtime';
+import { basicMask, callRpcnTool, rpcnCheckScript, RPCN_TOOLS, type RpcnToolContext } from './rpcnTools';
 import { snapshotOf, SNAPSHOT_TOOLS } from './snapshot';
 import { approvalDetail, approvalSummary, canUseToolDecision, isInside, preToolUseDecision, type BoundaryContext } from './rules';
 
@@ -94,9 +97,13 @@ export const TOOL_SERVER = 'rpcn';
 export const MAX_TURNS = 80;
 const STDERR_CHARS = 300;
 
-/** The prompt one request runs with: the skill named, then the request as typed. */
+/** Story 8.4: the prompt's rule on the host's own rpcn tools. */
+export const PREFER_TOOLS_RULE = `The host offers mcp__${TOOL_SERVER}__rpcn_* tools that run the same rpcn_check checks on the user's own binary: `
+	+ 'prefer them to running rpcn_check.py through the shell.';
+
+/** The prompt one request runs with: the skill named, the tools rule (story 8.4), then the request as typed. */
 export function promptFor(request: AssistantRequest): string {
-	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request.\n\n${request.prompt}`;
+	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}\n\n${request.prompt}`;
 }
 
 /** The text of an error, without a stack. */
@@ -407,9 +414,25 @@ export class AgentSdkHost implements AssistantHost {
 						? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user denied this.' };
 			}
 		};
+		const env = buildAgentEnv({ ...this.config });
+		// Story 8.4: the tools run the run's skill's own script, in the workspace, with the agent's environment.
+		const toolCtx: RpcnToolContext = {
+			workspace: ctx.workspace, skillsDir: ctx.skillsDir, script: rpcnCheckScript(ctx.skillsDir, ctx.skill ?? 'rpcn-design'), env,
+			mask: this.config.mask ?? basicMask(this.config.apiKey, this.config.baseEnv.HOME),
+		};
+		const tools = RPCN_TOOLS.map((spec) => sdk.tool(
+			spec.name, spec.description, spec.shape,
+			(args, extra) => {
+				// The call stops with its own request or with the run (Stop).
+				const own = (extra as { signal?: AbortSignal } | undefined)?.signal;
+				const signal = own ? AbortSignal.any([own, abort.signal]) : abort.signal;
+				return callRpcnTool(spec, args as Record<string, unknown>, toolCtx, signal);
+			},
+			{ alwaysLoad: true },
+		));
 		return {
 			model: this.config.model,
-			env: buildAgentEnv({ ...this.config }),
+			env,
 			cwd: this.config.workspace,
 			plugins: [{ type: 'local', path: this.config.skillsDir }],
 			skills: [...RPCN_SKILLS],
@@ -422,7 +445,7 @@ export class AgentSdkHost implements AssistantHost {
 				PostToolUse: [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit', hooks: [postToolUse] }],
 			},
 			// alwaysLoad: the tools are in the model's tool list from the first turn, not behind tool search.
-			mcpServers: { [TOOL_SERVER]: sdk.createSdkMcpServer({ name: TOOL_SERVER, version: '0.0.1', tools: [], alwaysLoad: true }) },
+			mcpServers: { [TOOL_SERVER]: sdk.createSdkMcpServer({ name: TOOL_SERVER, version: '0.0.1', tools, alwaysLoad: true }) },
 			abortController: abort,
 			maxTurns: MAX_TURNS,
 			stderr: (data) => {

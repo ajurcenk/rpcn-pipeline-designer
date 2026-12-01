@@ -1,7 +1,7 @@
 // A local fake of the npm registry (story 8.2), in the `fakeCloud.ts` style: one HTTP server on 127.0.0.1
 // serving small fake tarballs of the assistant runtime, so the install runs end to end with no network.
 //   - `fakeRuntime(version, platform)`: a fake `@anthropic-ai/claude-agent-sdk` (a `sdk.mjs` that exports
-//     `query` and `createSdkMcpServer`) and a fake `@anthropic-ai/claude-agent-sdk-<platform>` (a `claude`
+//     `query`, `createSdkMcpServer` and, story 8.4, `tool`) and a fake `@anthropic-ai/claude-agent-sdk-<platform>` (a `claude`
 //     shell script, mode 0755), as npm packs them (gzip'd ustar, everything under `package/`);
 //   - `serve(version, platform)` adds them, and `manifest(...)` gives the runtime manifest pointed at this
 //     server, with each tarball's real sha512 integrity;
@@ -76,7 +76,7 @@ export function paxPath(name: string): TarEntry {
 	return { name: 'PaxHeader', type: 'x', content: body(len) };
 }
 
-export const FAKE_SDK_MJS = 'export const query = () => { throw new Error("fake SDK"); };\nexport const createSdkMcpServer = () => ({});\n';
+export const FAKE_SDK_MJS = 'export const query = () => { throw new Error("fake SDK"); };\nexport const createSdkMcpServer = () => ({});\nexport const tool = () => ({});\n';
 export const FAKE_CLAUDE = '#!/bin/sh\necho fake-claude\n';
 
 /** The fake runtime's two tarballs for `version` and `platform`. */
