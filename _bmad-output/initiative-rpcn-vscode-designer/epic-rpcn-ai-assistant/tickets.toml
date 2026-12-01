@@ -143,11 +143,11 @@ title = "Start from an existing pipeline, and describe it"
 description = "Ask RPCN Assistant on an open pipeline (editor title, Explorer context menu, the graph) opens the chat with that pipeline attached; the stage strip comes from its files (pipeline, note, test report), so a hand-written pipeline shows Author done and no note; start chips (Describe this pipeline, Change it…, Explain it, Test it); Describe runs `rpcn-design`'s describe mode and writes `<name>.design.md` for what the pipeline does today, its questions shown as cards, the pipeline shown unchanged; Explain answers from the files with no write."
 verify = "Fake-host tests for each entry point, the attached pipeline, the stage from files for a pipeline with no note, and the describe turn ending with a note and an unchanged pipeline; a fake-model test of describe; one real run in the user's manual check."
 covers = ["R11", "R1", "R3"]
-after = [12, 6]
+after = [12, 6, 16]
 hitl = false
 risk = "medium"
 references = ["https://claude.ai/artifact/AMTmvbHVtSS3wKBZudoWtq#artboard-ExistingDescribe", "rpcn-skills-change-requests/describe-an-existing-pipeline.md"]
-unknown = "Waits for the rpcn-skills release with rpcn-design's describe mode; the bundled copy's pin moves to it."
+unknown = "rpcn-skills 3b66fdb has rpcn-design's describe mode (`references/describe.md`); confirm it meets the change request after entry 16 moves the bundled pin."
 
 [[entry]]
 id = 14
@@ -160,15 +160,38 @@ after = [13, 7]
 hitl = false
 risk = "high"
 references = ["https://claude.ai/artifact/AMTmvbHVtSS3wKBZudoWtq#artboard-ExistingChange", "rpcn-skills-change-requests/change-an-existing-pipeline.md"]
-unknown = "Waits for the rpcn-skills release with rpcn-author's change mode."
+unknown = "rpcn-skills 3b66fdb has rpcn-author's change mode (`<name>.change.md`); confirm it meets the change request after entry 16 moves the bundled pin."
+
+[[entry]]
+id = 16
+type = "story"
+title = "Bump the bundled rpcn-skills to 3b66fdb"
+description = "Re-sync `assets/rpcn-skills` with `scripts/sync-rpcn-skills.mjs` to rpcn-skills `3b66fdb` (the commit the links integration doc pins), so `rpcn_check.py links`, rpcn-design's describe mode and rpcn-author's change mode ship in the VSIX; update `PIN`, check-vsix's expectations, and any assistant test that depends on the bundled copy's behaviour."
+verify = "check-vsix passes on the new pin; the full stable suite twice and multi-root pass; one real design run on the bundled copy in the user's manual check."
+covers = ["R9"]
+after = [10]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 15
+type = "story"
+title = "Design links in the editor"
+description = "For each Redpanda Connect pipeline YAML, run the active skills copy's `rpcn_check.py links` (read-only, no binary, no network) and show: a CodeLens on line 1 per hand-off file (design note, test report, change proposal) with its state, opening the file; hovers with the open Deviations, the Design check rows and staleness; Problems diagnostics for `mismatch` rows and a report older than the pipeline; reverse lenses on each hand-off file back to its pipeline; an 'In line with the design' summary under the doc's rule. Refresh on open and on changes to the pipeline or its siblings (300 ms debounce, cancel older runs, cached last data). Degrade quietly with no uv, no skills copy or an unexpected exit. Never parse hand-off files and never write them."
+verify = "Mapping unit tests from fixed `links` JSON for every case in the doc (in line, stale report, mismatch, not_ready, malformed with line, ready proposal, all missing); process tests with a fake command (exit 0, exit 2, non-JSON, no uv); an end-to-end test on a workspace with a note, a report and a proposal; one manual check."
+covers = ["R11"]
+after = [16, 4, 10]
+hitl = false
+risk = "medium"
+references = ["../../../rpcn-skills/docs/integrations/vscode-links-visualization.md (pinned to rpcn-skills 3b66fdb)"]
 
 [[entry]]
 id = 11
 type = "story"
 title = "Refactor sweep"
-description = "Cleanup only, its scope set when it starts from the epic's build records and the review findings deferred during it."
+description = "Cleanup only, its scope set when it starts from the epic's build records and the review findings deferred during it; includes moving the note card, the Build hint and the report card from the extension's own Markdown parsing (8.6, 8.7, 8.9) to `rpcn_check.py links` data where it has the fields, with change requests for any it lacks (the user, 2026-12-01)."
 verify = "The full stable suite passes twice and the multi-root suite once, with no test's expected values changed."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16]
 hitl = false
 risk = "low"
