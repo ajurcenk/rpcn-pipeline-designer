@@ -3,7 +3,7 @@ title: 'Test hand-off'
 type: 'feature'
 ticket: '9'
 created: '2026-12-01'
-status: 'built'
+status: done
 baseline_revision: '076d7c22732a7456948f21ae1fe2fd79a2185c62'
 route: 'full'
 route_source: 'auto'
