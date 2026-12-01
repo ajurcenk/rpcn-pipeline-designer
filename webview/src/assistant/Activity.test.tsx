@@ -15,7 +15,7 @@ let host: HTMLDivElement;
 let root: Root;
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders', skill: 'rpcn-design', model: 'claude-opus-5-5', steps: [], reply: '', files: [], review: 'none', note: null, notePreview: null,
-	actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null,
+	actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null, reportPreview: null,
 };
 const started = { id: 'p1', label: 'Started (claude-opus-5-5)', mark: 'info' as const, result: '' };
 const render = async (turn: AssistantTurnView, live: boolean | null = null) => {

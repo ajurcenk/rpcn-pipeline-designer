@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	agentFolders, buildAgentEnv, deleteSession, isSessionId, keyVariable, PASS_THROUGH, recordSession, SESSION_RECORD_MAX_AGE_MS, sessionFiles, sessionRecords, staleSessions,
+	agentFolders, agentTmpDir, buildAgentEnv, removeStaleAgentTmps, resetAgentTmp, deleteSession, isSessionId, keyVariable, PASS_THROUGH, recordSession, SESSION_RECORD_MAX_AGE_MS, sessionFiles, sessionRecords, staleSessions,
 } from '../../../adapters/assistant/env';
 
 // Story 8.1 (AD-26): the agent's whole environment, and nothing else of the extension host's.
@@ -37,6 +37,7 @@ suite('assistant environment (story 8.1)', () => {
 			XDG_DATA_HOME: path.join(root, 'xdg-data'),
 			XDG_STATE_HOME: path.join(root, 'xdg-state'),
 			XDG_CACHE_HOME: path.join(root, 'xdg-cache'),
+			TMPDIR: path.join(root, 'tmp', String(process.pid)),
 			NO_COLOR: '1',
 		});
 		assert.ok(!('ANTHROPIC_API_KEY' in env), 'the host\'s own key does not pass through');
@@ -51,7 +52,7 @@ suite('assistant environment (story 8.1)', () => {
 		assert.strictEqual(keyVariable('x-api-key'), 'ANTHROPIC_API_KEY');
 	});
 
-	test('review 6: the proxy, CA and temp variables pass through when set, either case; unset ones are absent', () => {
+	test('review 6: the proxy and CA variables pass through when set, either case; unset ones are absent. Story 9: TMPDIR is the agent\'s own', () => {
 		const env = buildAgentEnv({ ...input, baseEnv: {
 			...base, HTTPS_PROXY: 'http://proxy:3128', http_proxy: 'http://proxy:3128', no_proxy: 'localhost', NODE_EXTRA_CA_CERTS: '/etc/ca.pem',
 			SSL_CERT_FILE: '/etc/ssl.pem', TMPDIR: '/var/tmp', HTTP_PROXY: '',
@@ -61,10 +62,40 @@ suite('assistant environment (story 8.1)', () => {
 		assert.strictEqual(env.no_proxy, 'localhost');
 		assert.strictEqual(env.NODE_EXTRA_CA_CERTS, '/etc/ca.pem');
 		assert.strictEqual(env.SSL_CERT_FILE, '/etc/ssl.pem');
-		assert.strictEqual(env.TMPDIR, '/var/tmp');
+		assert.strictEqual(env.TMPDIR, path.join('/gs', 'assistant', 'tmp', String(process.pid)), 'the agent\'s own temporary folder, not the host\'s');
 		assert.ok(!('HTTP_PROXY' in env) && !('NO_PROXY' in env) && !('https_proxy' in env));
 		for (const name of PASS_THROUGH) {
 			assert.ok(!(name in buildAgentEnv(input)), name);
+		}
+		assert.ok(!(PASS_THROUGH as readonly string[]).includes('TMPDIR'));
+	});
+
+	test('story 9: each window\'s temporary folder (tmp/<pid>) is emptied at its own run start; another window\'s is left alone; gone windows\' are removed', () => {
+		const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-tmpdir-'));
+		try {
+			const dir = agentTmpDir(storage);
+			assert.strictEqual(dir, path.join(storage, 'assistant', 'tmp', String(process.pid)));
+			assert.strictEqual(dir, agentFolders(storage).TMPDIR);
+			assert.strictEqual(agentTmpDir(storage, 42), path.join(storage, 'assistant', 'tmp', '42'));
+			fs.mkdirSync(path.join(dir, 'rpcn-test-1'), { recursive: true });
+			fs.writeFileSync(path.join(dir, 'rpcn-test-1', 'x.yaml'), 'a');
+			const other = agentTmpDir(storage, 42);
+			fs.mkdirSync(other, { recursive: true });
+			fs.writeFileSync(path.join(other, 'keep'), 'b');
+			resetAgentTmp(storage);
+			assert.deepStrictEqual(fs.readdirSync(dir), []);
+			assert.ok(fs.existsSync(path.join(other, 'keep')), 'another window\'s files stay');
+			// Window start: the folders of gone windows (and stray entries) go; live ones stay.
+			fs.writeFileSync(path.join(storage, 'assistant', 'tmp', 'stray'), 'x');
+			const gone = agentTmpDir(storage, 43);
+			fs.mkdirSync(gone, { recursive: true });
+			assert.deepStrictEqual(removeStaleAgentTmps(storage, (pid) => pid === process.pid || pid === 42), ['43', 'stray']);
+			assert.ok(fs.existsSync(other) && fs.existsSync(dir) && !fs.existsSync(gone));
+			assert.deepStrictEqual(removeStaleAgentTmps(path.join(storage, 'none')), []);
+			resetAgentTmp(path.join(storage, 'new'));
+			assert.ok(fs.statSync(agentTmpDir(path.join(storage, 'new'))).isDirectory());
+		} finally {
+			fs.rmSync(storage, { recursive: true, force: true });
 		}
 	});
 

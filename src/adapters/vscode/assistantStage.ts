@@ -6,13 +6,15 @@
 //     files) belongs to, wins; otherwise the most recently modified note. Multi-root: the first folder that
 //     holds a note (the active editor's note may be in any).
 //   - The ticks: Design ✓ when the note's `status` is `ready` (`designNoteStatus`, the one parser), Author ✓
-//     when its `<name>.yaml` exists beside it, Test ✓ when its `<name>.test-report.md` does.
+//     when its `<name>.yaml` exists beside it, Test ✓ when its `<name>.test-report.md` does (story 9: and its
+//     verdict is `pass`, `testReportOf`, the one parser).
 // The rule itself (`chooseStageNote`, `noteOfFile`, `stageOfNote`) is pure; `findStageNote` is the glue.
 
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { designNoteStatus, isDesignNote } from '../../core/designNote';
+import { testReportOf } from '../../core/testReport';
 import type { AssistantStageView } from '../../shared/assistantProtocol';
 import { isInside } from '../assistant/rules';
 
@@ -76,7 +78,7 @@ export function chooseStageNote(folders: readonly FolderNotes[], active: string 
 	return [...first.notes].sort((a, b) => b.mtimeMs - a.mtimeMs || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))[0].file;
 }
 
-/** The ticks a note gives: Design (its status `ready`), Author (its `.yaml`), Test (its test report). */
+/** The ticks a note gives: Design (its status `ready`), Author (its `.yaml`), Test (story 9: its test report's verdict `pass`). */
 export function stageOfNote(note: string, read: (file: string) => string | null, exists: (file: string) => boolean = fs.existsSync): AssistantStageView {
 	const text = read(note);
 	if (text === null) {
@@ -87,8 +89,14 @@ export function stageOfNote(note: string, read: (file: string) => string | null,
 	return {
 		design: designNoteStatus(text) === 'ready',
 		author: exists(path.join(dir, `${name}.yaml`)),
-		test: exists(path.join(dir, `${name}.test-report.md`)),
+		test: testPassed(path.join(dir, `${name}.test-report.md`), read),
 	};
+}
+
+/** Story 9: whether the report on disk says `**Verdict:** pass` (none, or another verdict: no). */
+function testPassed(report: string, read: (file: string) => string | null): boolean {
+	const text = read(report);
+	return text !== null && testReportOf(text).verdict === 'pass';
 }
 
 function mtimeOf(file: string): number {

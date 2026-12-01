@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import * as path from 'path';
 import { chooseStageNote, noteName, noteOfFile, stageOfNote } from '../../../adapters/vscode/assistantStage';
+import { testReport } from '../../helpers/fakeAssistantHost';
 
 // Story 6 (the Design stage, complete): the stage from the files: which note sets it, and its ticks.
 suite('assistant stage from the files (story 6)', () => {
@@ -42,13 +43,19 @@ suite('assistant stage from the files (story 6)', () => {
 		assert.strictEqual(noteName(note), 'orders');
 	});
 
-	test('the ticks: Design when ready, Author when its .yaml exists, Test when its test report does', () => {
+	test('the ticks: Design when ready, Author when its .yaml exists, Test (story 9) when its test report\'s verdict is pass', () => {
 		const note = path.join(A, 'orders.design.md');
+		const report = path.join(A, 'orders.test-report.md');
 		const ready = '---\nstatus: ready\n---\n';
+		const draft = '---\nstatus: draft\n---\n';
+		const read = (verdict: string | null) => (file: string) => (file === note ? draft : file === report && verdict !== null ? testReport(verdict, [], 'ready', 'orders') : null);
 		assert.deepStrictEqual(stageOfNote(note, () => ready, exists), { design: true, author: false, test: false });
 		files.add(path.join(A, 'orders.yaml'));
-		files.add(path.join(A, 'orders.test-report.md'));
-		assert.deepStrictEqual(stageOfNote(note, () => '---\nstatus: draft\n---\n', exists), { design: false, author: true, test: true });
+		files.add(report);
+		assert.deepStrictEqual(stageOfNote(note, read('pass'), exists), { design: false, author: true, test: true });
+		assert.deepStrictEqual(stageOfNote(note, read('fail'), exists), { design: false, author: true, test: false }, 'a failing report: no Test ✓');
+		assert.deepStrictEqual(stageOfNote(note, (file) => (file === note ? draft : '# no verdict\n'), exists), { design: false, author: true, test: false }, 'no verdict');
+		assert.deepStrictEqual(stageOfNote(note, read(null), exists).test, false, 'no report');
 		assert.deepStrictEqual(stageOfNote(note, () => null, exists), { design: false, author: false, test: false }, 'no note: nothing');
 	});
 });

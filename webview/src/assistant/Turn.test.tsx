@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	APPLY_WITH_BUILD_TEXT, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { CopyContext } from './CopyButton';
 import { COPY_REPLY_LABEL, SETTLE_ARM_MS, splitCommand, Turn, TURN_MODEL_TITLE } from './Turn';
@@ -26,9 +26,9 @@ const DONE_TURN: AssistantTurnView = {
 	actions: [{ id: 'openNote', label: OPEN_NOTE_LABEL, enabled: true, hint: null }],
 	chips: [
 		{ label: '/build', command: 'build', enabled: false, hint: 'A blocking decision is open: answer it first' },
-		{ label: '/test', command: 'test', enabled: false, hint: 'Arrives with the Test hand-off' },
+		{ label: '/test', command: 'test', enabled: false, hint: 'Build the pipeline first (/build)' },
 	],
-	outcome: 'done', notice: null, elapsedMs: 65_000, waitingMs: 500, approvals: [], lintRounds: 0, lintFailing: null,
+	outcome: 'done', notice: null, elapsedMs: 65_000, waitingMs: 500, approvals: [], lintRounds: 0, lintFailing: null, reportPreview: null,
 };
 const render = async (turn: AssistantTurnView, latest = true) => {
 	await act(async () => {
@@ -96,12 +96,18 @@ describe('Turn', () => {
 		expect(chip.title).toBe('A blocking decision is open: answer it first');
 		await click(chip);
 		expect(posted.length).toBe(4);
-		// Story 8.7: an enabled /build chip sends /build; another chip puts its command in the composer.
+		// Story 8.7: an enabled /build chip sends /build (story 9: /test too, for that turn); a disabled one does nothing.
 		await render({ ...DONE_TURN, chips: [{ ...DONE_TURN.chips[0], enabled: true, hint: null }, { ...DONE_TURN.chips[1], enabled: true, hint: null }] });
 		await click(button('/build')!);
 		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'build', request: '/build', turn: 't1' });
 		await click(button('/test')!);
-		expect(inserted).toEqual(['test']);
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'test', request: '/test', turn: 't1' });
+		const before = posted.length;
+		await render(DONE_TURN);
+		expect(button('/test')!.disabled).toBe(true);
+		expect(button('/test')!.title).toBe('Build the pipeline first (/build)');
+		await click(button('/test')!);
+		expect([posted.length, inserted]).toEqual([before, []]);
 	});
 
 	it('KEEP: no buttons, the rows still open their diff (story 6) until their copy goes; UNDO: "Undone", rows as text; while running: no Keep, Undo or chips', async () => {
@@ -218,6 +224,49 @@ describe('Turn', () => {
 		// Running: no line yet.
 		await render({ ...author, outcome: 'running', review: 'none' });
 		expect(host.querySelector('.rpcn-assistant-lint-failing')).toBeNull();
+	});
+
+	it('story 9 ACTION: a clean build turn\'s Test the pipeline posts its action', async () => {
+		await render({
+			...DONE_TURN, command: 'build', text: '/build', skill: 'rpcn-author', chips: [], lintRounds: 1,
+			actions: [{ id: 'openNote', label: OPEN_NOTE_LABEL, enabled: true, hint: null }, { id: TEST_PIPELINE_ACTION, label: TEST_PIPELINE_LABEL, enabled: true, hint: null }],
+		});
+		await click(button(TEST_PIPELINE_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'testPipeline' }]);
+	});
+
+	it('story 9 PASS, FAIL, NO_VERDICT: a test turn\'s report card: the file opens the report; the verdict badge; the count; on a fail, Apply them with /build', async () => {
+		const tested: AssistantTurnView = {
+			...DONE_TURN, command: 'test', text: '/test', skill: 'rpcn-test', chips: [], note: null, notePreview: null,
+			files: [{ path: 'x.test-report.md', added: 20, removed: 0, created: true, tooLarge: false, viewable: true }],
+			actions: [{ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null }],
+			reportPreview: { file: 'x.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0 },
+		};
+		await render(tested);
+		const card = host.querySelector('.rpcn-assistant-report-card')!;
+		expect(card.getAttribute('aria-label')).toBe('Test report x.test-report.md');
+		expect(card.querySelector('.rpcn-assistant-verdict')?.textContent).toBe('pass');
+		expect(card.querySelector('.rpcn-assistant-verdict-pass')).not.toBeNull();
+		expect(card.querySelector('.rpcn-assistant-report-status')?.textContent).toBe('ready');
+		expect(card.querySelector('.rpcn-assistant-report-changes')?.textContent).toBe('No changes proposed');
+		expect(card.querySelector('.rpcn-assistant-report-apply')).toBeNull();
+		await click(card.querySelector('.rpcn-assistant-note-card-file')!);
+		await click(button(OPEN_REPORT_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'openReport' }, { type: 'turnAction', turn: 't1', action: 'openReport' }]);
+		// The card sits under the reply, before the file rows.
+		const order = ['.rpcn-assistant-reply', '.rpcn-assistant-report-card', '.rpcn-assistant-files'].map((sel) => host.querySelector(sel));
+		expect(order.every((el, i) => i === 0 || (order[i - 1]!.compareDocumentPosition(el!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)).toBe(true);
+		await render({ ...tested, reportPreview: { file: 'x.test-report.md', verdict: 'fail', status: 'ready', proposedChanges: 2 } });
+		expect(host.querySelector('.rpcn-assistant-verdict-fail')?.textContent).toBe('fail');
+		expect(host.querySelector('.rpcn-assistant-report-changes')?.textContent).toBe('2 proposed changes in the report');
+		expect(host.querySelector('.rpcn-assistant-report-apply')?.textContent).toBe(APPLY_WITH_BUILD_TEXT);
+		expect(APPLY_WITH_BUILD_TEXT).toBe('Apply them with /build');
+		expect(proposedChangesText(1)).toBe('1 proposed change in the report');
+		await render({ ...tested, reportPreview: { file: 'x.test-report.md', verdict: null, status: null, proposedChanges: 0 } });
+		expect(host.querySelector('.rpcn-assistant-verdict-unknown')?.textContent).toBe('Verdict unknown');
+		expect(host.querySelector('.rpcn-assistant-report-status')).toBeNull();
+		// No diff-apply button anywhere on the card.
+		expect([...host.querySelectorAll('.rpcn-assistant-report-card button')].map((b) => b.textContent)).toEqual(['x.test-report.md']);
 	});
 
 	it('PLAIN: a message with no command shows as typed, nothing highlighted', async () => {

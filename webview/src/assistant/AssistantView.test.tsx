@@ -28,13 +28,13 @@ let posted: AssistantWebviewMessage[];
 
 const IDLE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, status: 'idle',
-	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', questions: null, error: null,
+	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', testHint: 'Build the pipeline first (/build)', questions: null, error: null,
 	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
 };
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders to an API', skill: 'rpcn-design', model: 'claude-sonnet-4-6',
 	steps: [{ id: 's1', label: 'Running the rpcn-design skill', mark: 'ok', result: '' }, { id: 's2', label: 'Checking with rpcn_check binary', mark: 'running', result: '' }],
-	reply: '', files: [], review: 'none', note: null, notePreview: null, actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null,
+	reply: '', files: [], review: 'none', note: null, notePreview: null, actions: [], chips: [], outcome: 'running', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null, reportPreview: null,
 };
 const QUESTIONS: AssistantStateMessage = {
 	...IDLE, status: 'question', turns: [TURN],
@@ -529,6 +529,16 @@ describe('assistantProtocol', () => {
 		expect(parseAssistantHostMessage({ ...IDLE, stage: { design: 'yes', author: false, test: false } })).toBeUndefined();
 		expect(parseAssistantHostMessage({ ...IDLE, stage: undefined })).toBeUndefined();
 		expect(parseAssistantHostMessage({ ...IDLE, buildHint: 3 })).toBeUndefined();
+		// Story 9: the test hint and the report card.
+		expect(parseAssistantHostMessage({ ...IDLE, testHint: 3 })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, testHint: undefined })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, testHint: null })).toEqual({ ...IDLE, testHint: null });
+		const report = { file: 'x.test-report.md', verdict: 'fail', status: 'ready', proposedChanges: 2 };
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, reportPreview: { ...report, extra: 1 } }] })).toEqual({ ...IDLE, turns: [{ ...TURN, reportPreview: report }] });
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, reportPreview: { ...report, verdict: null, status: null } }] })?.turns[0].reportPreview).toEqual({ ...report, verdict: null, status: null });
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, reportPreview: { ...report, verdict: 'maybe' } }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, reportPreview: { ...report, proposedChanges: -1 } }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, reportPreview: undefined }] })).toBeUndefined();
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, notePreview: { file: 'a', status: null, decisions: [{ blocking: 'no', text: 'x', pick: null }] } }] })).toBeUndefined();
 		const card = { id: 'a', summary: 'run `ls`', detail: null, sessionKey: 'ls', stepId: 's1', write: false };
 		expect(parseAssistantHostMessage({ ...IDLE, turns: [{ ...TURN, approvals: [{ ...card, extra: 1 }] }] })).toEqual({ ...IDLE, turns: [{ ...TURN, approvals: [card] }] });

@@ -6,7 +6,8 @@
 // While a run goes the composer stays, and Send becomes Stop. The text is the parent's (a chip sets it).
 // Story 8.3: the bottom row's left holds the model chip (`<model> ▾`), which posts `chooseModelRequested`
 // (the host's quick pick of the endpoint's models). Story 6: `/build`'s hint is the state's (why it is
-// off: a blocking decision open, or the Author stage not here yet).
+// off: a blocking decision open, or the Author stage not here yet). Story 9: `/test`'s hint is the state's too
+// (no pipeline: "Build the pipeline first (/build)"), and `/test` alone sends (the stage's pipeline).
 
 import { useState, type KeyboardEvent } from 'react';
 import {
@@ -25,18 +26,20 @@ export function commandsFor(text: string): AssistantCommand[] | undefined {
 	return m ? ASSISTANT_COMMANDS.filter((c) => c.startsWith(m[1])) : undefined;
 }
 
-/** What Send would post for `text`, or why not (`hint`: the command is off). Story 8.7: `/build` alone sends (it builds the stage's note). */
+/** What Send would post for `text`, or why not (`hint`: the command is off). Story 8.7: `/build` alone sends (it builds the stage's note; story 9: `/test`, its pipeline). */
 export function sendable(text: string, hints: Readonly<Record<AssistantCommand, string | null>> = COMMAND_HINTS): { readonly command: AssistantCommand; readonly ok: boolean; readonly hint: string | null } {
 	const parsed = parseCommand(text);
 	const command = parsed.command ?? 'design';
 	const hint = hints[command];
-	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build'), hint };
+	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test'), hint };
 }
 
-export function Composer({ text, setText, busy, model, buildHint, post }: {
+export function Composer({ text, setText, busy, model, buildHint, testHint, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
 	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly buildHint?: string | null;
+	/** Story 9: why `/test` is off, as the state gives it (`undefined`: the command's own hint). */
+	readonly testHint?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
 	readonly model?: string;
 	readonly post: (m: AssistantWebviewMessage) => void;
@@ -46,7 +49,7 @@ export function Composer({ text, setText, busy, model, buildHint, post }: {
 	const offered = closed ? undefined : commandsFor(text);
 	const list = offered && offered.length > 0 ? offered : undefined;
 	const at = list ? Math.min(index, list.length - 1) : 0;
-	const hints = commandHints(buildHint);
+	const hints = commandHints(buildHint, testHint);
 	const send = sendable(text, hints);
 
 	const change = (value: string) => {

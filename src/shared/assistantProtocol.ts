@@ -96,14 +96,26 @@ export const MAX_DEVIATIONS = 50;
 /** Story 6: the most open decisions a card lists. */
 export const MAX_DECISIONS = 50;
 
-/** Story 6: the stage strip's ticks, from the note on disk (or this conversation's): Design (`ready`), Author (its `.yaml`), Test (its test report). */
+/**
+ * Story 9: the report card, in a test turn that wrote `<name>.test-report.md`: its file (a click opens it),
+ * its verdict (`null`: no `**Verdict:**` line, "Verdict unknown"), its header `status`, and how many changes
+ * its Proposed changes section proposes (every text masked). The proposed diffs are never applied from the view.
+ */
+export interface AssistantReportPreviewView {
+	readonly file: string;
+	readonly verdict: 'pass' | 'fail' | null;
+	readonly status: string | null;
+	readonly proposedChanges: number;
+}
+
+/** Story 6: the stage strip's ticks, from the note on disk (or this conversation's): Design (`ready`), Author (its `.yaml`), Test (story 9: its test report's verdict `pass`). */
 export interface AssistantStageView {
 	readonly design: boolean;
 	readonly author: boolean;
 	readonly test: boolean;
 }
 
-/** Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; `test` arrives with its stage). */
+/** Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; story 9: `test` runs `rpcn-test`). */
 export type AssistantCommand = 'design' | 'build' | 'test';
 export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test'];
 
@@ -277,6 +289,8 @@ export interface AssistantTurnView {
 	 * revisions: that round's first error (masked; `''`: none given); `null`: not so.
 	 */
 	readonly lintFailing: string | null;
+	/** Story 9: a test turn's report card (the report it wrote, read from disk), or `null`: none. */
+	readonly reportPreview: AssistantReportPreviewView | null;
 }
 
 export interface AssistantStateMessage {
@@ -308,6 +322,11 @@ export interface AssistantStateMessage {
 	 * not `ready`; story 8.7: `NO_NOTE_BUILD_HINT` with no note); `null`: it runs (a ready note, no blocking decision).
 	 */
 	readonly buildHint: string | null;
+	/**
+	 * Story 9: why `/test` is off (`NO_PIPELINE_TEST_HINT` with no pipeline, `PIPELINE_OUTSIDE_HINT` when it is
+	 * outside the folder the assistant works in); `null`: it runs (the stage's pipeline, or the active editor's).
+	 */
+	readonly testHint: string | null;
 	/** The current run's open question, shown in the current turn. */
 	readonly questions: AssistantQuestionsView | null;
 	/** The error line (masked) of the last run. */
@@ -329,7 +348,7 @@ export type AssistantHostMessage = AssistantStateMessage;
 export type AssistantWebviewMessage =
 	| { readonly type: 'ready' }
 	/** Story 8.12: the message as typed, and its command (no slash command: `design`). */
-	/** Story 8.7: `turn`, a design turn's `/build` chip: build that turn's note (not the stage's). */
+	/** Story 8.7: `turn`, a design turn's `/build` chip: build that turn's note (not the stage's). Story 9: a `/test` from a turn tests that turn's pipeline. */
 	| { readonly type: 'runRequested'; readonly command: AssistantCommand; readonly request: string; readonly turn?: string }
 	/** The open question's answers, one per card in the cards' order (review 20: by index, never by text). */
 	| { readonly type: 'answered'; readonly id: string; readonly answers: readonly string[] }
@@ -463,6 +482,22 @@ export const SHOW_PROBLEMS_ACTION = 'showProblems';
 export const SHOW_PROBLEMS_LABEL = 'Show problems';
 export const OPEN_GRAPH_ACTION = 'openGraph';
 export const OPEN_GRAPH_LABEL = 'Open graph';
+/** Story 9: a clean build turn's Test the pipeline (a test turn on that turn's pipeline), and the report card's Open report. */
+export const TEST_PIPELINE_ACTION = 'testPipeline';
+export const TEST_PIPELINE_LABEL = 'Test the pipeline';
+export const OPEN_REPORT_ACTION = 'openReport';
+export const OPEN_REPORT_LABEL = 'Open report';
+/** Story 9: the report card's texts. */
+export const VERDICT_PASS_TEXT = 'pass';
+export const VERDICT_FAIL_TEXT = 'fail';
+export const VERDICT_UNKNOWN_TEXT = 'Verdict unknown';
+export const NO_CHANGES_PROPOSED_TEXT = 'No changes proposed';
+/** Story 9: a failing report's hint: rpcn-author applies a report's Proposed changes. */
+export const APPLY_WITH_BUILD_TEXT = 'Apply them with /build';
+/** Story 9: the report card's count line ("2 proposed changes in the report"; none: "No changes proposed"). */
+export function proposedChangesText(n: number): string {
+	return n === 0 ? NO_CHANGES_PROPOSED_TEXT : `${n} proposed change${n === 1 ? '' : 's'} in the report`;
+}
 /** Story 8.7: the most revisions after the first lint round (rpcn-author's Step 6). */
 export const MAX_LINT_REVISIONS = 3;
 /** Story 8.7: an Author turn's lint step row (`file`: the pipeline it lints, workspace-relative). */
@@ -483,7 +518,7 @@ export const STAGES = ['Design', 'Author', 'Test'] as const;
 export const COMMAND_HINTS: Readonly<Record<AssistantCommand, string | null>> = {
 	design: null,
 	build: null,
-	test: 'Arrives with the Test hand-off',
+	test: null,
 };
 /** Story 6: `/build`'s hint while the latest note has a `[blocking]` decision or is not `ready`. */
 export const BUILD_BLOCKED_HINT = 'A blocking decision is open: answer it first';
@@ -491,12 +526,20 @@ export const BUILD_BLOCKED_HINT = 'A blocking decision is open: answer it first'
 export const NO_NOTE_BUILD_HINT = 'Design a pipeline first (/design)';
 /** Story 8.7: `/build`'s hint when the note is outside the folder the assistant works in (multi-root). */
 export const NOTE_OUTSIDE_HINT = 'The note is outside the folder the assistant works in.';
+/** Story 9: `/test`'s hint with no pipeline to test. */
+export const NO_PIPELINE_TEST_HINT = 'Build the pipeline first (/build)';
+/** Story 9: `/test`'s hint when the pipeline is outside the folder the assistant works in (multi-root; 8.7's text, for the pipeline). */
+export const PIPELINE_OUTSIDE_HINT = 'The pipeline is outside the folder the assistant works in.';
 /**
- * Story 6: the commands' hints with `/build`'s as the state gives it. A command off by its own hint stays
- * off whatever the state says.
+ * Story 6: the commands' hints with `/build`'s (story 9: and `/test`'s) as the state gives it. A command off
+ * by its own hint stays off whatever the state says.
  */
-export function commandHints(buildHint: string | null | undefined): Readonly<Record<AssistantCommand, string | null>> {
-	return buildHint === undefined || buildHint === null ? COMMAND_HINTS : { ...COMMAND_HINTS, build: buildHint };
+export function commandHints(buildHint: string | null | undefined, testHint?: string | null): Readonly<Record<AssistantCommand, string | null>> {
+	return {
+		...COMMAND_HINTS,
+		...(buildHint === undefined || buildHint === null ? {} : { build: buildHint }),
+		...(testHint === undefined || testHint === null ? {} : { test: testHint }),
+	};
 }
 /** Story 6: the note preview card. */
 export const OPEN_DECISIONS_TITLE = 'Open decisions';
@@ -746,6 +789,14 @@ function parseNotePreview(v: unknown): AssistantNotePreviewView | null | undefin
 	return decisions && deviations !== undefined ? { file: v.file, status: v.status, decisions, canComparePrevious: v.canComparePrevious, deviations } : undefined;
 }
 
+function parseReportPreview(v: unknown): AssistantReportPreviewView | null | undefined {
+	if (v === null) {
+		return null;
+	}
+	return isObject(v) && isString(v.file) && (v.verdict === null || v.verdict === 'pass' || v.verdict === 'fail') && isNullableString(v.status) && isCount(v.proposedChanges)
+		? { file: v.file, verdict: v.verdict, status: v.status, proposedChanges: v.proposedChanges } : undefined;
+}
+
 function parseStage(v: unknown): AssistantStageView | undefined {
 	return isObject(v) && typeof v.design === 'boolean' && typeof v.author === 'boolean' && typeof v.test === 'boolean'
 		? { design: v.design, author: v.author, test: v.test } : undefined;
@@ -764,20 +815,21 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 	const note = parseNote(v.note);
 	const approvals = parseList(v.approvals, parseApproval);
 	const notePreview = parseNotePreview(v.notePreview);
-	if (!steps || !files || !actions || !chips || note === undefined || !approvals || notePreview === undefined) {
+	const reportPreview = parseReportPreview(v.reportPreview);
+	if (!steps || !files || !actions || !chips || note === undefined || !approvals || notePreview === undefined || reportPreview === undefined) {
 		return undefined;
 	}
 	return {
 		id: v.id, command: v.command, text: v.text, skill: v.skill, model: v.model, steps, reply: v.reply, files, review: v.review as AssistantReview, note, notePreview,
 		actions, chips, outcome: v.outcome as AssistantOutcome, notice: v.notice, elapsedMs: v.elapsedMs, waitingMs: v.waitingMs, approvals,
-		lintRounds: v.lintRounds, lintFailing: v.lintFailing,
+		lintRounds: v.lintRounds, lintFailing: v.lintFailing, reportPreview,
 	};
 }
 
 /** A host message, copied with only its own fields, or `undefined` for anything malformed. */
 export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | undefined {
 	if (!isObject(v) || v.type !== 'state' || !isString(v.access) || !ACCESS.includes(v.access) || !isString(v.status) || !STATUS.includes(v.status)
-		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint)
+		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint) || !isNullableString(v.testHint)
 		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== null)
 		|| !(v.skillsProblem === null || (isString(v.skillsProblem) && Object.hasOwn(BAD_SKILLS_PATH_TEXTS, v.skillsProblem)))
 		|| !isString(v.model) || !isNullableString(v.modelNotAllowed) || !isNullableString(v.host) || !isNullableString(v.accessMessage)
@@ -793,7 +845,7 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 	}
 	return {
 		type: 'state', access: v.access as AssistantAccess, platform: v.platform, runtime, skills: v.skills, skillsProblem: v.skillsProblem as SkillsPathProblem | null,
-		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, questions, error: v.error,
+		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, testHint: v.testHint, questions, error: v.error,
 		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin,
 	};
 }

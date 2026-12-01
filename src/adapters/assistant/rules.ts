@@ -16,6 +16,13 @@
 //     other write asks, with the tool's name as its session key (under `.git/` or `.vscode/`, or to
 //     `.envrc` or `.env*` but an author's `.env.example`: with none). Story 8.7: an author's Write over an
 //     existing pipeline file (`.yaml`, `.yml`, `.blobl`) is denied: it never writes over a pipeline.
+//     Story 9, for `rpcn-test` (`<name>` the tested pipeline's, never another's): a Write or Edit of
+//     `<name>.test-report.md` and a Write of a new `<name>_benthos_test.yaml`/`.yml` or `<name>.samples.json`
+//     need no card (an Edit of an existing test cases file asks; another pipeline's files ask, as in 8.5); any write of the pipeline, its resources or a `.blobl` is denied (`NO_PIPELINE_EDIT_TEXT`);
+//     a `<name>.samples.json` in the Bloblang test panel's format (`{version, mappings: [...]}`) is never
+//     written (`PANEL_SAMPLES_TEXT`), one in `samples@1` may be edited with no card.
+//   - Story 9: writes (and reads) inside the agent's own temporary folder (its `TMPDIR`, in the extension's
+//     storage) need no card: the only place outside the workspace a write is allowed.
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
@@ -49,6 +56,11 @@ export interface BoundaryContext {
 	 * on writing and editing its own new pipeline files with no card (lint's fix-and-relint loop).
 	 */
 	readonly createdFiles?: ReadonlySet<string>;
+	/**
+	 * Story 9: the agent's own temporary folder (its `TMPDIR`, under the extension's storage, emptied as each
+	 * run starts): writes and reads inside it need no card. Absent: none.
+	 */
+	readonly agentTmpDir?: string;
 }
 
 const RPCN_CHECK = /^uv run (\S+\/rpcn_check\.py) [a-z][a-z-]*(?:\s|$)/;
@@ -86,8 +98,11 @@ export function isInside(root: string, p: string): boolean {
 	return real === top || real.startsWith(top + path.sep);
 }
 
-/** Whether `command` is the skills' own `rpcn_check` call (the one shell rule). */
-export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string): boolean {
+/**
+ * Whether `command` is the skills' own `rpcn_check` call (the one shell rule). Story 9: a path argument
+ * may also be inside `tmpDir`, the agent's own temporary folder (rpcn-test's checks of its fixed copies).
+ */
+export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string, tmpDir?: string): boolean {
 	if (typeof command !== 'string') {
 		return false;
 	}
@@ -120,7 +135,7 @@ export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string
 			return true;
 		}
 		const abs = path.resolve(cwd, value);
-		return isInside(cwd, abs) || isInside(skillsDir, abs);
+		return isInside(cwd, abs) || isInside(skillsDir, abs) || (tmpDir !== undefined && isInside(tmpDir, abs));
 	});
 }
 
@@ -133,13 +148,33 @@ const pathOf = (input: Record<string, unknown>): unknown => input.file_path ?? i
  * (`<name>.resources.yaml`/`.yml`) and mappings (`<name>.<label>.blobl`); `.env.example` (that exact
  * name); and Edits of the note (its Deviations rows).
  */
-export const STAGE_ARTIFACTS: Readonly<Record<string, readonly { readonly tools: ReadonlySet<string>; readonly name: RegExp; readonly newOnly?: boolean; readonly noDotFolder?: boolean }[]>> = {
+/** A stage artifact's file name: a pattern, or (story 9) one made from the run's pipeline name (no pipeline: no match). */
+type ArtifactName = RegExp | ((pipeline: string) => RegExp);
+
+/** Whether `name` matches `pattern` for the run's `pipeline`. */
+function nameMatches(pattern: ArtifactName, name: string, pipeline: string | undefined): boolean {
+	return typeof pattern === 'function' ? pipeline !== undefined && pipeline !== '' && pattern(pipeline).test(name) : pattern.test(name);
+}
+
+/** Story 9: rpcn-test's own files, for the tested pipeline only. */
+const TEST_REPORT_NAME = (p: string) => new RegExp(`^${escapeRe(p)}\\.test-report\\.md$`);
+const TEST_CASES_NAME = (p: string) => new RegExp(`^${escapeRe(p)}_benthos_test\\.ya?ml$`);
+const TEST_SAMPLES_NAME = (p: string) => new RegExp(`^${escapeRe(p)}\\.samples\\.json$`);
+
+export const STAGE_ARTIFACTS: Readonly<Record<string, readonly { readonly tools: ReadonlySet<string>; readonly name: ArtifactName; readonly newOnly?: boolean; readonly noDotFolder?: boolean }[]>> = {
 	'rpcn-design': [{ tools: new Set(['Write', 'Edit', 'MultiEdit']), name: /\.design\.md$/ }],
 	'rpcn-author': [
 		{ tools: new Set(['Write']), name: /^[^.].*\.ya?ml$/, newOnly: true, noDotFolder: true },
 		{ tools: new Set(['Write']), name: /^[^.][^.]*\.[^.]+\.blobl$/, newOnly: true, noDotFolder: true },
 		{ tools: new Set(['Write', 'Edit']), name: /^\.env\.example$/, noDotFolder: true },
 		{ tools: new Set(['Edit', 'MultiEdit']), name: /\.design\.md$/ },
+	],
+	// Story 9: the tested pipeline's report (written again on each run), a new test cases file, a new samples
+	// file (an existing `samples@1` one: its Edit, in `decide`).
+	'rpcn-test': [
+		{ tools: new Set(['Write', 'Edit']), name: TEST_REPORT_NAME, noDotFolder: true },
+		{ tools: new Set(['Write']), name: TEST_CASES_NAME, newOnly: true, noDotFolder: true },
+		{ tools: new Set(['Write']), name: TEST_SAMPLES_NAME, newOnly: true, noDotFolder: true },
 	],
 };
 
@@ -165,17 +200,47 @@ function isOwnPipelineFile(workspace: string, p: string, pipeline: string | unde
 
 /** Story 8.7: the run's own new pipeline files (created by it, outside dot-folders), which it writes and edits with no card. */
 const RUN_CREATED_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit']);
-const RUN_CREATED_NAMES = [/^[^.].*\.ya?ml$/, /^[^.][^.]*\.[^.]+\.blobl$/, /^\.env\.example$/];
+/** Story 8.7, by skill (story 9: rpcn-test's own files). */
+const RUN_CREATED_NAMES: Readonly<Record<string, readonly ArtifactName[]>> = {
+	'rpcn-author': [/^[^.].*\.ya?ml$/, /^[^.][^.]*\.[^.]+\.blobl$/, /^\.env\.example$/],
+	'rpcn-test': [TEST_REPORT_NAME, TEST_CASES_NAME, TEST_SAMPLES_NAME],
+};
 /** Story 8.7: the deny of an author's Write over an existing pipeline file. */
 export const NO_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline; the skill asks for a new name.';
+/** Story 9: the deny of any rpcn-test write of the pipeline, its resources or a `.blobl`. */
+export const NO_PIPELINE_EDIT_TEXT = 'rpcn-test never changes the pipeline; its fixes are in the report.';
+/** Story 9: the deny of an rpcn-test write of a samples file in the Bloblang test panel's format. */
+export const PANEL_SAMPLES_TEXT = 'This file holds the Bloblang test panel\'s samples.';
+
+/**
+ * Story 9: what an existing `<name>.samples.json` holds: the Bloblang test panel's samples (`{version,
+ * mappings: [...]}`, `src/core/samples.ts`), rpcn-test's `samples@1` (`{format: "samples@1", …}`), or
+ * neither (unreadable, or another shape).
+ */
+export function samplesFileKind(file: string): 'panel' | 'samples@1' | 'other' {
+	let value: unknown;
+	try {
+		value = JSON.parse(fs.readFileSync(file, 'utf8'));
+	} catch {
+		return 'other';
+	}
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return 'other';
+	}
+	const v = value as Record<string, unknown>;
+	if (v.version !== undefined && Array.isArray(v.mappings)) {
+		return 'panel';
+	}
+	return v.format === 'samples@1' ? 'samples@1' : 'other';
+}
 
 /**
  * Whether `p` (an absolute workspace path) is the running stage's own artifact for `tool`. Story 8.7: a
  * `newOnly` one only while it does not exist, and never under a hidden folder (`.github/workflows/…`).
  */
-function isStageArtifact(tool: string, p: string, skill: string | undefined, workspace: string): boolean {
+function isStageArtifact(tool: string, p: string, skill: string | undefined, workspace: string, pipeline: string | undefined): boolean {
 	const name = path.basename(p);
-	return (STAGE_ARTIFACTS[skill ?? ''] ?? []).some((a) => a.tools.has(tool) && a.name.test(name)
+	return (STAGE_ARTIFACTS[skill ?? ''] ?? []).some((a) => a.tools.has(tool) && nameMatches(a.name, name, pipeline)
 		&& !(a.newOnly && fs.existsSync(p)) && !(a.noDotFolder && inDotFolder(workspace, p)));
 }
 
@@ -222,7 +287,7 @@ function globBase(pattern: string): string {
 function readStaysInside(tool: string, input: Record<string, unknown>, ctx: BoundaryContext): boolean {
 	const projects = ctx.agentConfigDir !== undefined ? path.join(ctx.agentConfigDir, 'projects') : undefined;
 	const inside = (p: string) => isInside(ctx.workspace, p) || isInside(ctx.skillsDir, path.resolve(ctx.workspace, p))
-		|| (projects !== undefined && path.isAbsolute(p) && isInside(projects, p));
+		|| (projects !== undefined && path.isAbsolute(p) && isInside(projects, p)) || inAgentTmp(ctx, p);
 	const targets: unknown[] = tool === 'Read' ? [input.file_path] : [input.path ?? ctx.workspace];
 	if (tool === 'Glob' && typeof input.pattern === 'string') {
 		const base = globBase(expandHome(input.pattern));
@@ -231,6 +296,11 @@ function readStaysInside(tool: string, input: Record<string, unknown>, ctx: Boun
 		}
 	}
 	return targets.every((t) => typeof t === 'string' && t !== '' && inside(expandHome(t)));
+}
+
+/** Story 9: whether `p` (absolute only) is inside the agent's own temporary folder. */
+function inAgentTmp(ctx: BoundaryContext, p: string): boolean {
+	return ctx.agentTmpDir !== undefined && path.isAbsolute(p) && isInside(ctx.agentTmpDir, p);
 }
 
 /** `~` or a leading `~/` as the real home folder (nothing else). */
@@ -243,21 +313,36 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		return { kind: 'question' };
 	}
 	if (tool === 'Bash') {
-		return isRpcnCheckCall(input.command, ctx.workspace, ctx.skillsDir)
+		return isRpcnCheckCall(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir)
 			? { kind: 'allow', reason: 'the skills\' own rpcn_check call' }
 			: { kind: 'ask', sessionKey: typeof input.command === 'string' ? shellKey(input.command, ctx.workspace, ctx.skillsDir) : null };
 	}
 	if (WRITE_TOOLS.has(tool)) {
 		const p = pathOf(input);
+		// Story 9: the agent's own temporary folder, the one place outside the workspace it may write.
+		if (typeof p === 'string' && inAgentTmp(ctx, p)) {
+			return { kind: 'allow', reason: 'the agent\'s own temporary folder' };
+		}
 		if (typeof p !== 'string' || !isInside(ctx.workspace, p)) {
 			return { kind: 'deny', message: 'Writes stay inside the workspace folder.' };
 		}
 		const abs = path.resolve(ctx.workspace, p);
-		// Story 8.7: the run's own new files: written and edited again with no card (lint revisions).
-		const created = ctx.skill === 'rpcn-author' && ctx.createdFiles?.has(abs) === true && RUN_CREATED_TOOLS.has(tool)
-			&& RUN_CREATED_NAMES.some((n) => n.test(path.basename(abs))) && !inDotFolder(ctx.workspace, abs);
+		// Story 9: rpcn-test never changes the pipeline, its resources or a mapping, nor the test panel's samples.
+		if (ctx.skill === 'rpcn-test' && isOwnPipelineFile(ctx.workspace, abs, ctx.pipeline)) {
+			return { kind: 'deny', message: NO_PIPELINE_EDIT_TEXT };
+		}
+		const samples = ctx.skill === 'rpcn-test' && /\.samples\.json$/.test(path.basename(abs)) && fs.existsSync(abs) ? samplesFileKind(abs) : undefined;
+		if (samples === 'panel') {
+			return { kind: 'deny', message: PANEL_SAMPLES_TEXT };
+		}
+		// Story 8.7: the run's own new files: written and edited again with no card (lint revisions; story 9: rpcn-test's own).
+		const created = ctx.createdFiles?.has(abs) === true && RUN_CREATED_TOOLS.has(tool)
+			&& (RUN_CREATED_NAMES[ctx.skill ?? ''] ?? []).some((n) => nameMatches(n, path.basename(abs), ctx.pipeline)) && !inDotFolder(ctx.workspace, abs);
 		if (created) {
 			return { kind: 'allow', reason: 'a file this run created' };
+		}
+		if (samples === 'samples@1' && (tool === 'Edit' || tool === 'MultiEdit') && nameMatches(TEST_SAMPLES_NAME, path.basename(abs), ctx.pipeline) && !inDotFolder(ctx.workspace, abs)) {
+			return { kind: 'allow', reason: 'rpcn-test\'s own samples file' };
 		}
 		// Story 8.7: rpcn-author never writes over its pipeline, resources or a mapping that existed before the run.
 		if (ctx.skill === 'rpcn-author' && tool === 'Write' && isOwnPipelineFile(ctx.workspace, abs, ctx.pipeline) && fs.existsSync(abs)) {
@@ -266,7 +351,7 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		if (isRiskyWrite(ctx.workspace, p, ctx.skill === 'rpcn-author' && (tool === 'Write' || tool === 'Edit'))) {
 			return { kind: 'ask', sessionKey: null };
 		}
-		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
+		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace, ctx.pipeline) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
 	}
 	if (tool.startsWith(OWN_TOOL_PREFIX)) {
 		return { kind: 'allow', reason: 'the extension\'s own tools' };

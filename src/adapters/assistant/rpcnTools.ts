@@ -7,7 +7,8 @@
 //     array), in the workspace, with the agent's own environment; the script's own timeout plus 15 s, then
 //     it is killed (SIGTERM, which uv passes on to the script, then SIGKILL);
 //   - the path check: every path argument resolves against the workspace and stays inside it or the skills
-//     copy (`isInside`), else a usage envelope and nothing runs;
+//     copy (`isInside`; story 9: or the agent's own temporary folder, where rpcn-test checks its fixed
+//     copies), else a usage envelope and nothing runs;
 //   - the usage envelope (the script's shape) for a refusal, a timeout, or a script that printed no JSON;
 //   - `rpcnSummary`: a step row's short result from the envelope.
 // No tool writes a file. No `vscode` or SDK import.
@@ -270,6 +271,8 @@ export interface RpcnToolContext {
 	readonly timeoutMs?: number;
 	/** A test's seam: what runs the script (default `runRpcnCheck`). */
 	readonly run?: typeof runRpcnCheck;
+	/** Story 9: the agent's own temporary folder (its `TMPDIR`): paths inside it may be used too. */
+	readonly tmpDir?: string;
 }
 
 /** A tool result as the MCP server returns it. */
@@ -292,7 +295,7 @@ function refusal(p: string, ctx: RpcnToolContext): string | undefined {
 		return `${p} is not a file path`;
 	}
 	const abs = path.resolve(ctx.workspace, p);
-	return isInside(ctx.workspace, abs) || isInside(ctx.skillsDir, abs) ? undefined : `${p} is outside the workspace`;
+	return isInside(ctx.workspace, abs) || isInside(ctx.skillsDir, abs) || (ctx.tmpDir !== undefined && isInside(ctx.tmpDir, abs)) ? undefined : `${p} is outside the workspace`;
 }
 
 /** The tail of a text, at most `max` characters. */

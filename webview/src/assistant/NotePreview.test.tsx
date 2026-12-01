@@ -20,7 +20,7 @@ let posted: AssistantWebviewMessage[];
 
 const IDLE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, status: 'idle',
-	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', questions: null, error: null,
+	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', testHint: 'Build the pipeline first (/build)', questions: null, error: null,
 	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
 };
 const DRAFT: AssistantNotePreviewView = {
@@ -35,7 +35,7 @@ const DRAFT: AssistantNotePreviewView = {
 };
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders to an API', skill: 'rpcn-design', model: 'm', steps: [], reply: 'The note is a draft.', files: [], review: 'none',
-	note: { file: 'orders.design.md', status: 'draft' }, notePreview: DRAFT, actions: [], chips: [], outcome: 'done', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null,
+	note: { file: 'orders.design.md', status: 'draft' }, notePreview: DRAFT, actions: [], chips: [], outcome: 'done', notice: null, elapsedMs: 0, waitingMs: 0, approvals: [], lintRounds: 0, lintFailing: null, reportPreview: null,
 };
 const EXISTING: AssistantQuestionsView = {
 	id: 'q9',

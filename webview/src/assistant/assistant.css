@@ -933,3 +933,34 @@ button.rpcn-assistant-link {
 .rpcn-assistant-lint-failing {
 	overflow-wrap: anywhere;
 }
+/* Story 9: a test turn's report card (the note card's frame), its verdict badge. */
+.rpcn-assistant-report-card .rpcn-assistant-note-card-head {
+	flex-wrap: wrap;
+}
+.rpcn-assistant-verdict {
+	font-size: 0.85em;
+	padding: 0 8px;
+	border-radius: 9px;
+	background: transparent;
+	border: 1px solid currentColor;
+}
+.rpcn-assistant-verdict-pass {
+	color: var(--vscode-testing-iconPassed, var(--vscode-foreground));
+}
+.rpcn-assistant-verdict-fail {
+	color: var(--vscode-errorForeground);
+}
+.rpcn-assistant-verdict-unknown {
+	color: var(--vscode-descriptionForeground);
+}
+.rpcn-assistant-report-status {
+	color: var(--vscode-descriptionForeground);
+	font-size: 0.9em;
+}
+.rpcn-assistant-report-changes {
+	margin: 0;
+}
+.rpcn-assistant-report-apply {
+	margin: 4px 0 0;
+	color: var(--vscode-descriptionForeground);
+}

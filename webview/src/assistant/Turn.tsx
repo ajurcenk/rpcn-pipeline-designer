@@ -5,7 +5,9 @@
 // buttons and the chips. Story 6: the note preview card under the reply (`NotePreview.tsx`); the
 // activity line's Stop after a long wait. Story 8.7: an enabled `/build` chip sends `/build` at once (the
 // other chips put their command in the composer); an Author turn whose lint still fails after 3 revisions
-// shows that line (its first error) above its buttons (Open pipeline, Show problems).
+// shows that line (its first error) above its buttons (Open pipeline, Show problems). Story 9: a test turn's
+// report card under the reply (`ReportPreview.tsx`); an enabled `/test` chip sends `/test` at once (that turn's
+// pipeline), and a clean build turn's Test the pipeline is one of its buttons (the host runs the test turn).
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -16,6 +18,7 @@ import { CopyButton } from './CopyButton';
 import { FileRows } from './FileRows';
 import { Markdown } from './Markdown';
 import { NotePreview } from './NotePreview';
+import { ReportPreview } from './ReportPreview';
 import { StepRows } from './StepRows';
 
 export const FAILED_TURN_TEXT = 'This run failed.';
@@ -126,6 +129,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 					</div>
 				) : null}
 				{turn.notePreview ? <NotePreview turn={turn.id} preview={turn.notePreview} post={post} fill={fill} /> : null}
+				{turn.reportPreview ? <ReportPreview turn={turn.id} preview={turn.reportPreview} post={post} /> : null}
 				{turn.outcome === 'stopped' ? <p className="rpcn-assistant-stopped" role="status">{stoppedText(turn.elapsedMs)}</p> : null}
 				{turn.outcome === 'error' ? (
 					latest && error ? <p className="rpcn-assistant-error" role="alert">{error}</p> : <p className="rpcn-assistant-stopped">{FAILED_TURN_TEXT}</p>
@@ -168,7 +172,8 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 								disabled={!c.enabled}
 								title={c.hint ?? undefined}
 								aria-description={c.hint ?? undefined}
-								onClick={() => (c.command === 'build' && c.enabled ? post({ type: 'runRequested', command: 'build', request: '/build', turn: turn.id }) : insert(c.command))}
+								onClick={() => ((c.command === 'build' || c.command === 'test') && c.enabled
+									? post({ type: 'runRequested', command: c.command, request: `/${c.command}`, turn: turn.id }) : insert(c.command))}
 							>
 								{c.label}
 							</button>

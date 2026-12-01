@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor } from '../../../adapters/assistant/agentSdkHost';
+import { idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -51,5 +51,14 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: '', note: 'flows/x.design.md' }), `${lead}Build the pipeline from \`flows/x.design.md\`.`);
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: ' with a DLQ ', note: 'x.design.md' }), `${lead}Build the pipeline from \`x.design.md\`.\n\nwith a DLQ`);
 		assert.ok(promptFor({ skill: 'rpcn-design', prompt: 'orders to an API' }).endsWith(`${PREFER_TOOLS_RULE}\n\norders to an API`));
+	});
+
+	test('story 9: a test\'s prompt begins "Test the pipeline `<file>`.", then the text; its temporary files rule names the agent\'s TMPDIR', () => {
+		const lead = `Use the rpcn-test skill (rpcn-skills:rpcn-test) for this request. ${PREFER_TOOLS_RULE}`;
+		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'flows/x.yaml' }), `${lead}\n\nTest the pipeline \`flows/x.yaml\`.`);
+		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: ' with 3 messages ', pipeline: 'x.yaml' }, '/gs/assistant/tmp'),
+			`${lead} ${tmpDirRule('/gs/assistant/tmp')}\n\nTest the pipeline \`x.yaml\`.\n\nwith 3 messages`);
+		assert.ok(tmpDirRule('/t').includes('`/t`') && tmpDirRule('/t').includes('/tmp'));
+		assert.ok(!promptFor({ skill: 'rpcn-design', prompt: 'x' }, '/t').includes('/t`'), 'only a test run gets the rule');
 	});
 });

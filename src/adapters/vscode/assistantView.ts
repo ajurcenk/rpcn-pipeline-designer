@@ -63,6 +63,15 @@
 // wrote opens it in the editor, then its graph beside it (`redpandaConnect.showGraph`), unless the user hid
 // that file's graph: then Open graph. The view itself never writes a file.
 //
+// Story 9 (the Test hand-off): `/test` (and a clean build turn's Test the pipeline, which tests that turn's
+// pipeline) runs `rpcn-test` on the stage's pipeline: the active editor's pipeline, else the `<name>.yaml`/
+// `.yml` beside the stage's note, inside the folder the assistant works in (otherwise it is off, with the
+// state's `testHint`); the prompt names it. A test turn that wrote `<name>.test-report.md` shows its report
+// card (`testReportOf`, the one parser): the file (a click opens it), the verdict, the status, how many
+// changes it proposes (not those it already applied to its own files; on a fail with some, "Apply them with /build"). The proposed diffs are never
+// applied from the view. The stage strip's Test ✓ is the report's verdict `pass`. The stage is looked up again
+// 300 ms after the active editor changes, while the view shows.
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -74,15 +83,18 @@ import * as vscode from 'vscode';
 import {
 	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText, lintRoundLabel, MAX_DEVIATIONS, MAX_LINT_REVISIONS, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, OPEN_GRAPH_ACTION, OPEN_GRAPH_LABEL, OPEN_PIPELINE_ACTION, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_ACTION, SHOW_PROBLEMS_LABEL,
-	type AssistantActionView,
+	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
+	type AssistantActionView, type AssistantReportPreviewView,
 	type AssistantAccess as AccessState, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantChipView, type AssistantCommand, type AssistantFileView, type AssistantOutcome, type AssistantReview, type AssistantStepView, type AssistantStepApproval,
 	type AssistantTurnView, type SkillsPathProblem, type AssistantHostMessage, type AssistantNoteView, type AssistantNotePreviewView, type AssistantStageView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantStatus,
 } from '../../shared/assistantProtocol';
 import { lineDiff } from '../../shared/lineDiff';
 import { errorText } from '../../shared/errorText';
 import { addedDeviations, designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions, type DeviationRow, type OpenDecision } from '../../core/designNote';
-import { deleteSession, recordSession, staleSessions } from '../assistant/env';
-import { findStageNote, NO_STAGE, stageOfNote } from './assistantStage';
+import { isRedpandaConnectConfig } from '../../core/detection';
+import { testReportOf, type TestReportSummary } from '../../core/testReport';
+import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
+import { findStageNote, noteName, NO_STAGE, stageOfNote } from './assistantStage';
 import { RPCN_SKILLS, SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
 import { SHOW_GRAPH_COMMAND } from '../graphPanel/panels';
 import type { RuntimeView } from './assistantRuntime';
@@ -111,6 +123,9 @@ export type AssistantUndoOutcome = 'undone' | 'cancelled' | 'none';
 export const MAX_KEPT_COPY_BYTES = 20 * 1024 * 1024;
 /** Story 6 (manual check): the `rpcn-assistant-before:` path segment of a kept turn's copy from after it. */
 const AFTER_SEGMENT = 'after';
+
+/** Story 9: how long after the last active-editor change the stage is looked up again. */
+export const STAGE_REFRESH_MS = 300;
 
 /** Story 8.7: Show problems' command (the Problems view). */
 export const SHOW_PROBLEMS_COMMAND = 'workbench.actions.view.problems';
@@ -269,6 +284,22 @@ function readText(file: string): string | null {
 	}
 }
 
+/** Story 9: a pipeline's file name: `.yaml`/`.yml`, not a test cases (`_benthos_test`) or resources file. */
+export function isPipelineFileName(name: string): boolean {
+	return /^[^.].*\.ya?ml$/.test(name) && !/_benthos_test\.ya?ml$/.test(name) && !/\.resources\.ya?ml$/.test(name);
+}
+
+/** Story 9: a pipeline's test report (`<dir>/<name>.test-report.md` for `<dir>/<name>.yaml`/`.yml`). */
+export function reportOfPipeline(pipeline: string): string {
+	return path.join(path.dirname(path.resolve(pipeline)), `${path.basename(pipeline).replace(/\.ya?ml$/, '')}.test-report.md`);
+}
+
+/** Story 9: the pipeline beside a note (`<name>.yaml`, else `<name>.yml`), when one exists. */
+export function pipelineOfNote(note: string): string | undefined {
+	const base = path.join(path.dirname(note), noteName(note));
+	return [`${base}.yaml`, `${base}.yml`].find((f) => fs.existsSync(f));
+}
+
 /** Manual check (8.3): the id of a turn's "N earlier steps not shown" line. */
 const DROPPED_STEP_ID = 'dropped';
 
@@ -337,6 +368,13 @@ interface Turn {
 	lintFailing: string | null;
 	/** Story 8.7: the pipeline's graph was not opened because the user hid it (the turn offers Open graph). */
 	graphHidden: boolean;
+	/** Story 9: an Author turn's last lint round was clean (with `lintFailing` `null`: Test the pipeline). */
+	lintClean: boolean;
+	/** Story 9: the pipeline a test turn tests (absolute). */
+	testPipeline: string | undefined;
+	/** Story 9: the test report a test turn wrote (absolute), and what it says, read from disk (`null`: none, or gone). */
+	reportFile: string | undefined;
+	report: TestReportSummary | null;
 	outcome: AssistantOutcome;
 	notice: string | null;
 	/** The masked view (without its times), until the turn changes. */
@@ -505,8 +543,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	private diskNote: string | undefined;
 	private stageLookedUp = false;
 	/** Story 6: the stage as last computed (`computeStage`). */
-	private stageCache: { readonly stage: AssistantStageView; readonly buildHint: string | null; readonly folder: string | undefined } = {
-		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, folder: undefined,
+	private stageCache: { readonly stage: AssistantStageView; readonly buildHint: string | null; readonly testHint: string | null; readonly folder: string | undefined } = {
+		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint: NO_PIPELINE_TEST_HINT, folder: undefined,
 	};
 	private stageSeq = 0;
 
@@ -514,6 +552,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.factory = options.hostFactory;
 		// Story 6: a window that starts deletes the sessions of the windows that have gone (never resumed).
 		this.deleteStaleSessions();
+		// Story 9: and their agent temporary folders (`tmp/<pid>`).
+		try {
+			removeStaleAgentTmps(options.storageDir);
+		} catch (err) {
+			options.log(`Assistant: could not remove old temporary folders: ${this.mask(errorText(err))}`);
+		}
 		this.subscriptions.push(
 			this.changed,
 			this.beforeChanged,
@@ -529,6 +573,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			}),
 			options.onBinaryChange(() => this.post()),
 			vscode.workspace.onDidChangeWorkspaceFolders(() => this.post()),
+			// Story 9: the active editor's pipeline is `/test`'s: the stage is looked up again (debounced, only while the view shows).
+			vscode.window.onDidChangeActiveTextEditor(() => this.scheduleStageRefresh()),
 		);
 	}
 
@@ -549,6 +595,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	}
 
 	dispose(): void {
+		if (this.stageTimer) {
+			clearTimeout(this.stageTimer);
+			this.stageTimer = undefined;
+		}
 		this.host?.cancel();
 		// Story 6: the window goes: its conversation's session goes with it. The record stays: the cancelled
 		// agent may still write the transcript, and the next window start deletes what it wrote.
@@ -721,7 +771,15 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	/** Story 8.12: a turn as posted (masked; kept until the turn changes; its times and story 8.5's open approvals always as of now). */
 	private turnView(t: Turn): AssistantTurnView {
 		const view = this.maskedTurn(t);
-		return { ...view, ...this.times(t), approvals: this.approvalsOf(t) };
+		// Story 9: Test the pipeline's state as of now, from the pipeline the run would test (`turnPipeline`).
+		const actions = view.actions.some((a) => a.id === TEST_PIPELINE_ACTION) ? view.actions.map((a) => {
+			if (a.id !== TEST_PIPELINE_ACTION) {
+				return a;
+			}
+			const hint = this.testHintOf(this.turnPipeline(t.id));
+			return { ...a, enabled: hint === null, hint: hint === null ? null : this.mask(hint) };
+		}) : view.actions;
+		return { ...view, actions, ...this.times(t), approvals: this.approvalsOf(t) };
 	}
 
 	/** Story 8.5: the turn's open approvals, oldest first, masked. */
@@ -747,7 +805,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const ended = t.outcome !== 'running';
 		const note = t.note && t.review !== 'undone' ? t.note : null;
 		// Story 6: `/build` says why it is off while this turn's note has a blocking decision or is not ready (story 8.7: on for a ready one).
-		const hints = { ...COMMAND_HINTS, build: note ? AssistantView.buildHintOf(note.status, t.noteBlocking) : NO_NOTE_BUILD_HINT };
+		// Story 9: `/test` tests this turn's note's pipeline.
+		const hints = {
+			...COMMAND_HINTS, build: note ? AssistantView.buildHintOf(note.status, t.noteBlocking) : NO_NOTE_BUILD_HINT,
+			test: ended && t.command === 'design' && note ? this.testHintOf(t.noteFile ? pipelineOfNote(t.noteFile) : undefined) : COMMAND_HINTS.test,
+		};
 		const chips: AssistantChipView[] = ended && t.command === 'design' && note
 			? (['build', 'test'] as const).map((command) => ({ label: `/${command}`, command, enabled: hints[command] === null, hint: hints[command] }))
 			: [];
@@ -775,6 +837,22 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			} else if (t.graphHidden) {
 				actions.push({ id: OPEN_GRAPH_ACTION, label: OPEN_GRAPH_LABEL, enabled: true, hint: null });
 			}
+			// Story 9: a clean build: Test the pipeline (a test turn on this turn's pipeline).
+			// Its enabled state and hint are set as the turn is posted (`turnView`).
+			if (t.command === 'build' && t.outcome === 'done' && t.lintFailing === null && t.lintClean) {
+				actions.push({ id: TEST_PIPELINE_ACTION, label: TEST_PIPELINE_LABEL, enabled: true, hint: null });
+			}
+		}
+		// Story 9: a test turn's report card, and Open report.
+		const report = t.command === 'test' && t.review !== 'undone' && t.reportFile && t.report ? t.report : null;
+		const reportPreview: AssistantReportPreviewView | null = report && t.reportFile ? {
+			file: this.mask(path.relative(t.workspace, t.reportFile).split(path.sep).join('/')),
+			verdict: report.verdict,
+			status: report.status === null ? null : capQa(this.mask(report.status)),
+			proposedChanges: report.proposedChanges,
+		} : null;
+		if (ended && reportPreview) {
+			actions.push({ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null });
 		}
 		const view = {
 			id: t.id,
@@ -806,6 +884,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			notice: t.notice === null ? null : this.mask(t.notice),
 			lintRounds: t.lintRounds.length,
 			lintFailing: t.lintFailing === null ? null : capQa(this.mask(t.lintFailing)),
+			reportPreview,
 		};
 		t.view = view;
 		return view;
@@ -839,17 +918,58 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	}
 
 	/**
-	 * Story 6: the stage strip's note, ticks, folder and `/build` hint, read from disk (the note, its
-	 * pipeline's files) only when it is looked up again (`refreshStage`), never on each post.
+	 * Story 9: `/test`'s hint for a pipeline on disk: none to test ("Build the pipeline first (/build)"),
+	 * outside the folder the assistant works in, else none (it runs).
+	 */
+	private testHintOf(pipeline: string | undefined): string | null {
+		if (!pipeline || !fs.existsSync(pipeline)) {
+			return NO_PIPELINE_TEST_HINT;
+		}
+		const workspace = this.workspaceFolder();
+		return workspace && isInside(workspace, pipeline) ? null : PIPELINE_OUTSIDE_HINT;
+	}
+
+	/**
+	 * Story 9: the pipeline `/test` tests: the active editor's pipeline (a `.yaml`/`.yml` file holding a
+	 * Redpanda Connect config, not a test cases or resources file), else the `<name>.yaml`/`.yml` beside the
+	 * stage's note.
+	 */
+	private stagePipeline(): string | undefined {
+		const doc = vscode.window.activeTextEditor?.document;
+		if (doc && doc.uri.scheme === 'file' && isPipelineFileName(path.basename(doc.uri.fsPath)) && isRedpandaConnectConfig(doc.getText())) {
+			return doc.uri.fsPath;
+		}
+		const note = this.stageNote();
+		return note ? pipelineOfNote(note) : undefined;
+	}
+
+	/**
+	 * Story 9: a turn's pipeline, while the turn is not undone: a build's (the one it linted), a test's (the
+	 * one it tested), else the one beside its note.
+	 */
+	private turnPipeline(turnId: string): string | undefined {
+		const t = this.turn(turnId);
+		if (!t || t.review === 'undone') {
+			return undefined;
+		}
+		const file = t.pipelineFile ?? t.testPipeline ?? (t.noteFile ? pipelineOfNote(t.noteFile) : undefined);
+		return file && fs.existsSync(file) ? file : undefined;
+	}
+
+	/**
+	 * Story 6: the stage strip's note, ticks, folder and `/build` hint (story 9: and `/test`'s), read from disk
+	 * (the note, its pipeline's files) only when it is looked up again (`refreshStage`), never on each post.
 	 */
 	private computeStage(): void {
 		const note = this.stageNote();
 		const text = note ? readText(note) : null;
+		const testHint = this.testHintOf(this.stagePipeline());
 		this.stageCache = note && text !== null ? {
-			stage: stageOfNote(note, () => text),
+			stage: stageOfNote(note, (file) => (file === note ? text : readText(file))),
 			buildHint: this.noteBuildHint(note),
+			testHint,
 			folder: path.dirname(note),
-		} : { stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, folder: undefined };
+		} : { stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint, folder: undefined };
 	}
 
 	/** Story 6: the note that sets the stage: this conversation's latest (not undone, still on disk), else the workspace's. */
@@ -867,7 +987,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	 * Story 6: looks the workspace's note up again (its files, the active editor), then posts. Called on the
 	 * view's first state, after each turn ends, after Undo and New conversation (a test's seam too: the
 	 * view reopening). A lookup overtaken by a newer one changes nothing. Until the view is resolved it does
-	 * nothing (no `findFiles`, no reads); there is no tracking of editors, files or documents.
+	 * nothing (no `findFiles`, no reads); there is no tracking of files or documents (story 9: the active editor, debounced, while the view shows).
 	 */
 	async refreshStage(): Promise<void> {
 		// Nothing before the view is resolved: an assistant never opened costs no file search (the first post after it is, looks up).
@@ -891,6 +1011,27 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 	}
 
+	private stageTimer: ReturnType<typeof setTimeout> | undefined;
+
+	/**
+	 * Story 9: the stage looked up again `STAGE_REFRESH_MS` after the last active-editor change, only while the
+	 * view is resolved and visible (no work while hidden; it shows again: once).
+	 */
+	private scheduleStageRefresh(): void {
+		if (!this.view?.visible) {
+			return;
+		}
+		if (this.stageTimer) {
+			clearTimeout(this.stageTimer);
+		}
+		this.stageTimer = setTimeout(() => {
+			this.stageTimer = undefined;
+			if (this.view?.visible) {
+				void this.refreshStage();
+			}
+		}, STAGE_REFRESH_MS);
+	}
+
 	/** The state as posted (masked). */
 	state(): AssistantStateMessage {
 		const first = [...this.openQuestions][0];
@@ -907,7 +1048,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const access = this.access();
 		const folder = this.workspaceFolder();
 		// Story 6: the stage from the latest note (this conversation's, else the workspace's), its folder the strip's (as last looked up).
-		const { stage, buildHint } = this.stageCache;
+		const { stage, buildHint, testHint } = this.stageCache;
 		const strip = this.stageCache.folder ?? folder;
 		const settings = this.options.access.settings();
 		const failure = this.options.access.failure;
@@ -933,6 +1074,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			folder: strip ? this.mask(path.basename(strip)) : null,
 			stage,
 			buildHint: buildHint === null ? null : this.mask(buildHint),
+			testHint: testHint === null ? null : this.mask(testHint),
 			questions,
 			error: this.error === null ? null : this.mask(this.error),
 			model: this.mask(settings.model),
@@ -958,6 +1100,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 					this.ready = false;
 				} else {
 					this.lookUp();
+					// Story 9: an editor change while hidden is looked up once it shows again.
+					this.scheduleStageRefresh();
 				}
 				this.changed.fire();
 			}),
@@ -1063,7 +1207,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const text = request.trim();
 		const parsed = parseCommand(text);
 		const cmd = parsed.command ?? command;
-		if (!parsed.rest && cmd !== 'build') {
+		if (!parsed.rest && cmd !== 'build' && cmd !== 'test') {
 			return Promise.resolve('empty');
 		}
 		if (COMMAND_HINTS[cmd] !== null) {
@@ -1077,6 +1221,20 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			} else {
 				this.computeStage();
 				hint = this.stageCache.buildHint;
+			}
+			if (hint !== null) {
+				this.post();
+				return Promise.resolve('disabled');
+			}
+		}
+		// Story 9: the state's test hint, from the stage's pipeline as it is on disk now (a turn's: its own pipeline).
+		if (cmd === 'test') {
+			let hint: string | null;
+			if (fromTurn !== undefined) {
+				hint = this.testHintOf(this.turnPipeline(fromTurn));
+			} else {
+				this.computeStage();
+				hint = this.stageCache.testHint;
 			}
 			if (hint !== null) {
 				this.post();
@@ -1117,11 +1275,19 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			this.post();
 			return 'disabled';
 		}
+		// Story 9: a test runs on the stage's pipeline (a turn's: its own), in the workspace folder the agent writes in.
+		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : undefined;
+		if (command === 'test' && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
+			this.options.log('Assistant: /test has no pipeline in the workspace folder to test.');
+			this.post();
+			return 'disabled';
+		}
 		const settings = this.options.access.settings();
 		const turn = this.addTurn(command, text, workspace, settings.model);
 		if (note) {
 			turn.noteFile = note;
 		}
+		turn.testPipeline = pipeline;
 		// Story 8.3: an unreachable endpoint is not sticky: a new run tries again.
 		this.options.access.runStarting();
 		this.closeOpen();
@@ -1167,9 +1333,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const skill = COMMAND_SKILLS[command];
 		const started = `Assistant: a ${command} run started (${skill}, ${settings.model}${skills.kind === 'local' ? ', the local skills copy' : ''}).`;
 		const noteRel = note ? path.relative(workspace, note).split(path.sep).join('/') : undefined;
+		const pipelineRel = pipeline ? path.relative(workspace, pipeline).split(path.sep).join('/') : undefined;
 		try {
-			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note.
-			await host.start({ prompt, skill, ...(noteRel !== undefined ? { note: noteRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}) }, (event) => {
+			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
+			await host.start({
+				prompt, skill, ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+			}, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
 						accepted = true;
@@ -1216,7 +1385,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			id: `t${++this.turnSeq}`, command, text, skill: COMMAND_SKILLS[command], model, workspace, steps: [], reply: '', snapshots: new Map(), written: new Set(), createdFolders: new Set(), decisions: new Map(),
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
 			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
-			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false,
+			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, reportFile: undefined, report: null,
 		};
 		this.turns.push(turn);
 		if (this.turns.length > MAX_TURNS) {
@@ -1242,6 +1411,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (turn.command === 'build') {
 			this.endBuild(turn, outcome);
 		}
+		this.readReport(turn);
 		turn.review = turn.files.some((f) => !f.tooLarge) ? 'pending' : 'none';
 		turn.copiesKept = turn.review === 'pending';
 		if (turn.review === 'none') {
@@ -1267,6 +1437,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const last = turn.lintRounds.at(-1);
 		turn.pipelineFile = last && last.file !== '' && isInside(turn.workspace, last.file) && fs.existsSync(last.file) ? last.file : undefined;
 		const failed = last !== undefined && (last.outcome === undefined || last.outcome.errors > 0);
+		turn.lintClean = last !== undefined && last.outcome?.errors === 0;
 		turn.lintFailing = failed && outcome === 'done' && turn.lintRounds.length > MAX_LINT_REVISIONS ? (last.outcome?.first ?? '') : null;
 		if (turn.lintFailing !== null) {
 			this.options.log(`Assistant: lint still fails after ${MAX_LINT_REVISIONS} revisions: ${this.mask(turn.lintFailing)}`);
@@ -1357,8 +1528,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				this.addStep(turn, { id: `p${++this.stepSeq}`, label: event.text, mark: 'info', result: '' });
 				break;
 			case 'step': {
-				// Story 8.7: a build runs from its own note: a Read of another note does not replace it.
-				if (turn.command !== 'build') {
+				// Story 8.7: a build runs from its own note: a Read of another note does not replace it (story 9: nor a test's Read).
+				if (turn.command === 'design') {
 					this.foundNote(turn, event.readPath);
 				}
 				turn.stepStarts.set(event.id, this.now());
@@ -1435,6 +1606,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				if (isDesignNote(path.basename(event.path)) && isInside(turn.workspace, event.path)) {
 					turn.noteFile = event.path;
 					this.readNote(turn);
+				}
+				// Story 9: the tested pipeline's report a test turn wrote: its card (another pipeline's report: none).
+				if (turn.command === 'test' && turn.testPipeline && path.resolve(event.path) === reportOfPipeline(turn.testPipeline) && isInside(turn.workspace, event.path)) {
+					turn.reportFile = event.path;
+					this.readReport(turn);
 				}
 				break;
 			case 'result':
@@ -1636,6 +1812,16 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		turn.view = undefined;
 	}
 
+	/** Story 9: the report a test turn wrote, read from disk (gone: none). */
+	private readReport(turn: Turn): void {
+		if (!turn.reportFile) {
+			return;
+		}
+		const text = readText(turn.reportFile);
+		turn.report = text === null ? null : testReportOf(text);
+		turn.view = undefined;
+	}
+
 	/**
 	 * Story 6: a Read of a design note in the workspace (the tool's own `file_path`, never the step's label)
 	 * is the note the turn found, unless it wrote one (the existing-note question's run): its card shows it.
@@ -1770,6 +1956,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		turn.notice = failed.length > 0 ? `Could not undo ${failed.join('; ')}.` : null;
 		this.settleReview(turn, 'undone');
 		this.readNote(turn);
+		this.readReport(turn);
 		this.options.log(failed.length > 0 ? `Assistant: the turn was undone, except: ${this.mask(failed.join('; '))}` : 'Assistant: the turn was undone.');
 		this.post();
 		await this.refreshStage();
@@ -1847,7 +2034,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 	}
 
-	/** Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph). */
+	/** Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph; story 9: Test the pipeline, Open report). */
 	async turnAction(turnId: string, action: string): Promise<void> {
 		const turn = this.turn(turnId);
 		if (!turn || turn.review === 'undone') {
@@ -1864,6 +2051,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			turn.graphHidden = this.options.graphHidden?.(vscode.Uri.file(turn.pipelineFile)) === true;
 			turn.view = undefined;
 			this.post();
+		} else if (action === TEST_PIPELINE_ACTION && turn.command === 'build') {
+			// Story 9: a test turn on this build turn's pipeline.
+			await this.run('/test', 'test', turn.id);
+		} else if (action === OPEN_REPORT_ACTION && turn.reportFile && fs.existsSync(turn.reportFile)) {
+			await vscode.window.showTextDocument(vscode.Uri.file(turn.reportFile), { preview: false });
 		}
 	}
 

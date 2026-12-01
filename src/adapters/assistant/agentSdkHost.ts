@@ -20,6 +20,8 @@
 //   - story 8.12: each top-level tool call a `step` and its result a `stepDone`, the model's text `reply`;
 //     before a run's first write to a path in the workspace (the PreToolUse hook, unless denied), that
 //     file's content as a `fileChanging` (its snapshot, in memory only);
+//   - story 9: a `/test` request names its pipeline (`Test the pipeline \`<file>\`.`); the agent's `TMPDIR` is
+//     its own folder in the extension's storage, emptied as each run starts, where writes need no card;
 //   - a refusal by the endpoint (401, 403), which Claude Code retries for about three minutes, ends the
 //     run at its first `api_retry` with an error (the other retries are progress lines).
 // The SDK is ESM only: loaded with a dynamic `import()` on the first run (it is external to the bundle).
@@ -34,7 +36,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import type { CanUseTool, HookCallback, Options, PermissionResult } from '@anthropic-ai/claude-agent-sdk' with { 'resolution-mode': 'import' };
-import { agentFolders, buildAgentEnv } from './env';
+import { agentFolders, agentTmpDir, buildAgentEnv, resetAgentTmp } from './env';
 import { isNoConversation, NEW_SESSION_TEXT, resultEventOf, retryOf, StreamMapper } from './events';
 import {
 	RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
@@ -106,13 +108,26 @@ export function buildFromNoteText(note: string): string {
 	return `Build the pipeline from \`${note}\`.`;
 }
 
+/** Story 9: the line of a test run's prompt that names the pipeline it tests. */
+export function testPipelineText(pipeline: string): string {
+	return `Test the pipeline \`${pipeline}\`.`;
+}
+
+/** Story 9: the test run's rule on temporary files (the agent's own `TMPDIR`; writes under `/tmp` are denied). */
+export function tmpDirRule(tmpDir: string): string {
+	return `Put temporary files (the dry run's and the fix checks' copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
+}
+
 /**
  * The prompt one request runs with: the skill named, the tools rule (story 8.4), then the request as typed.
- * Story 8.7: with a note (`/build`), the line naming it first, then the user's text if any.
+ * Story 8.7: with a note (`/build`), the line naming it first, then the user's text if any. Story 9: with a
+ * pipeline (`/test`), "Test the pipeline `<file>`." first, and (`tmpDir`) the temporary files rule.
  */
-export function promptFor(request: AssistantRequest): string {
-	const text = request.note !== undefined ? [buildFromNoteText(request.note), request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
-	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}\n\n${text}`;
+export function promptFor(request: AssistantRequest, tmpDir?: string): string {
+	const lead = request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
+	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
+	const tmp = request.skill === 'rpcn-test' && tmpDir !== undefined ? ` ${tmpDirRule(tmpDir)}` : '';
+	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}${tmp}\n\n${text}`;
 }
 
 /** The text of an error, without a stack. */
@@ -155,10 +170,12 @@ export class AgentSdkHost implements AssistantHost {
 			listener(event);
 		};
 		// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as it snapshots them).
-		const pipeline = request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
+		// Story 9: a test's, its pipeline file's name; the agent's own temporary folder.
+		const pipeline = request.pipeline !== undefined ? path.basename(request.pipeline).replace(/\.ya?ml$/, '')
+			: request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
 		const ctx: BoundaryContext = {
 			workspace: this.config.workspace, skillsDir: this.config.skillsDir, skill: request.skill, agentConfigDir: agentFolders(this.config.storageDir).CLAUDE_CONFIG_DIR,
-			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(),
+			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(), agentTmpDir: agentTmpDir(this.config.storageDir),
 		};
 		const idleMs = this.config.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
 		this.onIdle = () => {
@@ -170,6 +187,8 @@ export class AgentSdkHost implements AssistantHost {
 			for (const dir of Object.values(agentFolders(this.config.storageDir))) {
 				fs.mkdirSync(dir, { recursive: true });
 			}
+			// Story 9: the agent's temporary folder starts empty on each run.
+			resetAgentTmp(this.config.storageDir);
 			let sdk: Sdk;
 			try {
 				sdk = await loadSdk(() => importSdkFrom(runtime.sdk), runtime.sdk);
@@ -229,7 +248,7 @@ export class AgentSdkHost implements AssistantHost {
 		// Only a resume whose session is gone ("No conversation found") starts a new session; any other error is the run's.
 		const gone = (text: string) => resume !== undefined && !progressed && !finished && !abort.signal.aborted && (isNoConversation(text) || stderr.some(isNoConversation));
 		try {
-			for await (const message of sdk.query({ prompt: promptFor(request), options })) {
+			for await (const message of sdk.query({ prompt: promptFor(request, ctx.agentTmpDir), options })) {
 				if (abort.signal.aborted) {
 					break;
 				}
@@ -435,6 +454,7 @@ export class AgentSdkHost implements AssistantHost {
 		const toolCtx: RpcnToolContext = {
 			workspace: ctx.workspace, skillsDir: ctx.skillsDir, script: rpcnCheckScript(ctx.skillsDir, ctx.skill ?? 'rpcn-design'), env,
 			mask: this.config.mask ?? basicMask(this.config.apiKey, this.config.baseEnv.HOME),
+			...(ctx.agentTmpDir !== undefined ? { tmpDir: ctx.agentTmpDir } : {}),
 		};
 		const tools = RPCN_TOOLS.map((spec) => sdk.tool(
 			spec.name, spec.description, spec.shape,

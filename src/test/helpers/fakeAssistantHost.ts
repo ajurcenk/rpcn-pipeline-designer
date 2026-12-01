@@ -10,7 +10,8 @@
 //                    key (`isRemembered`): then a `remembered` event, and no wait;
 //   { delayMs }      waits that long.
 // Story 8.7: `authorScript()` plays rpcn-author building a pipeline from a ready note, with its lint rounds
-// (`lintRound`) and an optional Deviations row.
+// (`lintRound`) and an optional Deviations row. Story 9: `testScript(verdict)` plays rpcn-test writing its
+// test cases file and `<name>.test-report.md` (`testReport`) with that verdict.
 // Story 6: each run first sends its `session` (the request's `sessionId`, else a new id), as the SDK host
 // does from its init message.
 // A script that ends without a `result` or `error` gets `{ result, stopped: false }`. `cancel` stops the
@@ -144,6 +145,41 @@ export function authorScript(options: {
 	(options.rounds ?? [0]).forEach((errors, i) => out.push(...lintRound(`l${i + 1}`, abs(`${name}.yaml`), errors)));
 	out.push(reply(`Built **${at(`${name}.yaml`)}** from the note.`), { emit: { type: 'result', stopped: false, text: 'Built.' } });
 	return out;
+}
+
+/**
+ * Story 9: a test report as rpcn-test writes one (`test-report@2`; the sections shortened): `verdict` on
+ * the Summary's `**Verdict:**` line (`null`: no such line), one numbered Proposed changes item per entry
+ * of `changes` (each with its cause and a `diff` block), the header's `status`.
+ */
+export function testReport(verdict: string | null, changes: readonly string[] = [], status = 'ready', pipeline = 'x'): string {
+	const items = changes.length === 0 ? 'None.' : changes.map((c, i) => `${i + 1}. ${c}\n   Cause: it fails.\n\n\`\`\`diff\n--- a/${pipeline}.yaml\n+++ b/${pipeline}.yaml\n@@ -1,1 +1,1 @@\n-1. not an item\n+2. not an item\n\`\`\``).join('\n\n');
+	return `---\nartifact: test-report\nformat: test-report@2\npipeline: ${pipeline}\nstatus: ${status}\nproduced_by: rpcn-test@0.1.0\nrpcn_version: 4.112.0\ninputs:\n  - file: ${pipeline}.yaml\n    sha256: 0000\nupdated: 2026-12-01\n---\n\n# ${pipeline}: test report\n\n## Summary\n\n${verdict === null ? '' : `**Verdict:** ${verdict}\n`}\n- Lint: 0 errors\n- Proposed changes: ${changes.length}\n\n## Lint\n\n0 errors.\n\n## Proposed changes\n\n${items}\n`;
+}
+
+/** Story 9: two proposed changes, as a failing report lists them. */
+export const FAIL_CHANGES: readonly string[] = ['Fix the total in x.shape.blobl (Bloblang samples).', 'Key DLQ messages by customer_id (Design check: Delivery and ordering).'];
+
+/**
+ * Story 9: rpcn-test testing `<pipeline>.yaml`: the skill, a lint round, the test cases file and the report
+ * (its verdict; a `fail` with `FAIL_CHANGES`) written beside the pipeline (`dir`, workspace-relative), the
+ * reply, and the run done.
+ */
+export function testScript(verdict: 'pass' | 'fail' | null, options: { readonly pipeline?: string; readonly dir?: string; readonly report?: string } = {}): FakeAssistantStep[] {
+	const name = options.pipeline ?? 'x';
+	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
+	return [
+		step('t1', 'Running the rpcn-test skill'),
+		stepDone('t1'),
+		step('t2', `Writing ${at(`${name}_benthos_test.yaml`)}`),
+		{ write: { file: at(`${name}_benthos_test.yaml`), content: 'tests: []\n' } },
+		stepDone('t2', true, 'written'),
+		step('t3', `Writing ${at(`${name}.test-report.md`)}`),
+		{ write: { file: at(`${name}.test-report.md`), content: options.report ?? testReport(verdict, verdict === 'fail' ? FAIL_CHANGES : [], 'ready', name) } },
+		stepDone('t3', true, 'written'),
+		reply(`The verdict is **${verdict ?? 'unknown'}**: see ${at(`${name}.test-report.md`)}.`),
+		{ emit: { type: 'result', stopped: false, text: 'Tested.' } },
+	];
 }
 
 let sessions = 0;

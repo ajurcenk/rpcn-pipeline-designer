@@ -96,6 +96,11 @@ export interface ConnectScriptOptions {
 	/** Shell body run for `blobl …` (the `--file` mapping is the last argument, `$last`). Default: exit 0 (it parses). */
 	readonly blobl?: string;
 	/**
+	 * Story 9: shell body run for `test …` (`rpk connect test`, the target is `$last`). Default: the target's
+	 * cases pass (`Test '<target>' succeeded`, exit 0).
+	 */
+	readonly test?: string;
+	/**
 	 * Ticket 30: each `lint`, `run` and `blobl` appends `<command> NAME=<value or <unset>> …` for these
 	 * variables of its environment to `file`, before its body.
 	 */
@@ -107,7 +112,7 @@ export function envCaptureLine(command: 'lint' | 'run' | 'blobl', values: Readon
 	return [command, ...Object.entries(values).map(([name, value]) => `${name}=${value ?? '<unset>'}`)].join(' ');
 }
 
-/** A fake `redpanda-connect` answering `--version` and `list --format jsonschema|json-full`, only with NO_COLOR=1. */
+/** A fake `redpanda-connect` answering `--version` and `list --format jsonschema|json-full` (and `lint`, `run`, `blobl`, story 9: `test`), only with NO_COLOR=1. */
 export function connectScript(options: ConnectScriptOptions): string {
 	const count = (what: string) => (options.counterFile ? `echo ${what} >> '${options.counterFile}'` : ':');
 	const sleep = options.listSleepSeconds ? `sleep ${options.listSleepSeconds}` : ':';
@@ -149,6 +154,11 @@ export function connectScript(options: ConnectScriptOptions): string {
 		env('blobl'),
 		'for last in "$@"; do :; done',
 		options.blobl ?? 'exit 0',
+		';;',
+		'"test "*)',
+		count('test'),
+		'for last in "$@"; do :; done',
+		options.test ?? 'echo "Test \'$last\' succeeded"; exit 0',
 		';;',
 		'*) echo "unexpected args: $*" >&2; exit 2 ;;',
 		'esac',

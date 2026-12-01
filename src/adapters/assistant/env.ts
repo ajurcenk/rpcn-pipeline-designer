@@ -12,8 +12,12 @@
 //   - `RPCN_BINARY`, the binary AD-9 resolved;
 //   - `CLAUDE_CONFIG_DIR`, `uv`'s and the XDG folders under the extension's global storage, so the
 //     agent writes nothing under the user's home;
-//   - review 6: when set, the network and temp variables a proxy or a private CA needs
-//     (`PASS_THROUGH`), as they are.
+//   - review 6: when set, the network variables a proxy or a private CA needs (`PASS_THROUGH`), as they are;
+//   - story 9: `TMPDIR`, the agent's own temporary folder under the extension's storage, one per window
+//     (`agentTmpDir`: `tmp/<extension host pid>`, as global storage is shared by every window), emptied as
+//     that window's runs start (`resetAgentTmp`); a window that starts removes the folders of windows that
+//     have gone (`removeStaleAgentTmps`). rpcn-test's dry run and fix checks write their copies there, never
+//     under `/tmp` or the user's home (the host's own `TMPDIR` no longer passes through).
 // Story 6: a conversation's session (its transcript) is kept under `CLAUDE_CONFIG_DIR` (`projects/<cwd>/
 // <id>.jsonl`, and the folders Claude Code names after the id), found by `sessionFiles` for deletion; each
 // session is recorded with the extension host's process id (`recordSession`), so a window that starts
@@ -36,7 +40,7 @@ export interface AgentEnvInput {
 
 /** Passed through when set (either case for the proxy ones): an endpoint behind a proxy or a private CA. */
 export const PASS_THROUGH = [
-	'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'TMPDIR',
+	'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE',
 ] as const;
 
 /** The folder under global storage the agent's own files go to. */
@@ -48,7 +52,7 @@ export function keyVariable(auth: AssistantAuth): 'ANTHROPIC_AUTH_TOKEN' | 'ANTH
 }
 
 /** The folders the agent's environment points under `storageDir` (created by the adapter before a run). */
-export function agentFolders(storageDir: string): Readonly<Record<string, string>> {
+export function agentFolders(storageDir: string, pid: number = process.pid): Readonly<Record<string, string>> {
 	const root = path.join(storageDir, AGENT_STORAGE);
 	return {
 		CLAUDE_CONFIG_DIR: path.join(root, 'claude-config'),
@@ -59,7 +63,47 @@ export function agentFolders(storageDir: string): Readonly<Record<string, string
 		XDG_DATA_HOME: path.join(root, 'xdg-data'),
 		XDG_STATE_HOME: path.join(root, 'xdg-state'),
 		XDG_CACHE_HOME: path.join(root, 'xdg-cache'),
+		TMPDIR: agentTmpDir(storageDir, pid),
 	};
+}
+
+/** Story 9: the folder that holds each window's temporary folder. */
+export function agentTmpRoot(storageDir: string): string {
+	return path.join(storageDir, AGENT_STORAGE, 'tmp');
+}
+
+/** Story 9: this window's agent temporary folder (its `TMPDIR`): `tmp/<pid>`, `pid` the extension host's. */
+export function agentTmpDir(storageDir: string, pid: number = process.pid): string {
+	return path.join(agentTmpRoot(storageDir), String(pid));
+}
+
+/** Story 9: this window's agent temporary folder emptied and made again (as each of its runs starts); other windows' are left alone. */
+export function resetAgentTmp(storageDir: string, pid: number = process.pid): void {
+	const dir = agentTmpDir(storageDir, pid);
+	fs.rmSync(dir, { recursive: true, force: true });
+	fs.mkdirSync(dir, { recursive: true });
+}
+
+/**
+ * Story 9: removes the temporary folders of windows that have gone (a `tmp/<pid>` whose process no longer
+ * runs, as for the sessions; anything else in `tmp/` too); the ones it removed.
+ */
+export function removeStaleAgentTmps(storageDir: string, alive: (pid: number) => boolean = processAlive): string[] {
+	const root = agentTmpRoot(storageDir);
+	const out: string[] = [];
+	for (const e of entries(root)) {
+		const pid = /^\d+$/.test(e.name) ? Number(e.name) : NaN;
+		if (e.isDirectory() && !e.isSymbolicLink() && alive(pid)) {
+			continue;
+		}
+		try {
+			fs.rmSync(path.join(root, e.name), { recursive: true, force: true });
+			out.push(e.name);
+		} catch {
+			// left for the next window start
+		}
+	}
+	return out.sort();
 }
 
 /** The agent's environment: only these variables, nothing else from `baseEnv`. */

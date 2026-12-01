@@ -1,25 +1,25 @@
 // @vitest-environment happy-dom
 // Story 8.12: the composer: Enter sends, Shift+Enter does not; `/` opens the command list (SLASH: ↓ then
-// Enter inserts `/build `, and the list closes), Tab picks too, Escape closes it; `/test` cannot be sent (story 8.7: `/build` can, alone too),
-// with its hint; while busy Send becomes Stop.
+// Enter inserts `/build `, and the list closes), Tab picks too, Escape closes it; story 9: `/test` is off with the
+// state's hint and sends alone when on (story 8.7: `/build` can, alone too); while busy Send becomes Stop.
 
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { COMMAND_HINTS, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
+import { COMMAND_HINTS, commandHints, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
 import { commandsFor, Composer, MODEL_CHIP_LABEL, SEND_LABEL, sendable, STOP_LABEL } from './Composer';
 
 let host: HTMLDivElement;
 let root: Root;
 let posted: AssistantWebviewMessage[];
 
-function Harness({ busy, model }: { readonly busy: boolean; readonly model?: string }) {
+function Harness({ busy, model, testHint }: { readonly busy: boolean; readonly model?: string; readonly testHint?: string | null }) {
 	const [text, setText] = useState('');
-	return <Composer text={text} setText={setText} busy={busy} model={model} post={(m) => posted.push(m)} />;
+	return <Composer text={text} setText={setText} busy={busy} model={model} testHint={testHint} post={(m) => posted.push(m)} />;
 }
-const render = async (busy = false, model?: string) => {
+const render = async (busy = false, model?: string, testHint?: string | null) => {
 	await act(async () => {
-		root.render(<Harness busy={busy} model={model} />);
+		root.render(<Harness busy={busy} model={model} testHint={testHint} />);
 	});
 };
 const area = () => host.querySelector('textarea') as HTMLTextAreaElement;
@@ -90,14 +90,29 @@ describe('Composer', () => {
 		expect(options()).toEqual([]);
 	});
 
-	it('a disabled /test: its hint shows and nothing is sent', async () => {
-		await render();
+	it('story 9 TEST_OFF: /test with no pipeline: the state\'s hint shows and nothing is sent', async () => {
+		expect(COMMAND_HINTS.test).toBeNull();
+		await render(false, undefined, NO_PIPELINE_TEST_HINT);
 		await type('/test the pipeline');
-		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(COMMAND_HINTS.test);
-		expect(COMMAND_HINTS.test).toBe('Arrives with the Test hand-off');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe('Build the pipeline first (/build)');
 		expect(button(SEND_LABEL)?.disabled).toBe(true);
 		await key('Enter');
 		expect(posted).toEqual([]);
+		expect(commandHints(null, PIPELINE_OUTSIDE_HINT).test).toBe(PIPELINE_OUTSIDE_HINT);
+		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null });
+	});
+
+	it('story 9 TEST_ON: /test alone sends, and with text', async () => {
+		await render(false, undefined, null);
+		await type('/test');
+		await key('Enter');
+		expect(area().value).toBe('/test ');
+		expect(host.querySelector('.rpcn-assistant-hint')).toBeNull();
+		await key('Enter');
+		expect(posted).toEqual([{ type: 'runRequested', command: 'test', request: '/test' }]);
+		await type('/test with 3 messages');
+		await key('Enter');
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'test', request: '/test with 3 messages' });
 	});
 
 	it('story 8.7 BUILD_ON: /build is on by its own hint; /build alone sends (the stage\'s note), and with text', async () => {
@@ -116,7 +131,8 @@ describe('Composer', () => {
 		await type('/build with a DLQ');
 		await key('Enter');
 		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'build', request: '/build with a DLQ' });
-		expect(sendable('/test x')).toEqual({ command: 'test', ok: false, hint: 'Arrives with the Test hand-off' });
+		expect(sendable('/test x')).toEqual({ command: 'test', ok: true, hint: null });
+		expect(sendable('/test', commandHints(null, NO_PIPELINE_TEST_HINT))).toEqual({ command: 'test', ok: false, hint: NO_PIPELINE_TEST_HINT });
 		expect(commandsFor('/design x')).toBeUndefined();
 	});
 
@@ -131,7 +147,7 @@ describe('Composer', () => {
 	});
 
 	it('story 8.3: the model chip: left of the hint, `<model> ▾`; it posts chooseModelRequested, even while busy; none without a model', async () => {
-		await render(false, 'claude-opus-5-5');
+		await render(false, 'claude-opus-5-5', NO_PIPELINE_TEST_HINT);
 		await type('/test x');
 		const left = host.querySelector('.rpcn-assistant-composer-left')!;
 		expect([...left.children].map((c) => c.className)).toEqual(['rpcn-assistant-model-chip', 'rpcn-assistant-hint']);
@@ -140,7 +156,7 @@ describe('Composer', () => {
 		expect(chip.title).toBe(MODEL_CHIP_LABEL);
 		await act(async () => chip.click());
 		expect(posted).toEqual([{ type: 'chooseModelRequested' }]);
-		await render(true, 'claude-opus-5-5');
+		await render(true, 'claude-opus-5-5', NO_PIPELINE_TEST_HINT);
 		await act(async () => (host.querySelector('.rpcn-assistant-model-chip') as HTMLButtonElement).click());
 		expect(posted).toHaveLength(2);
 		await render(false);

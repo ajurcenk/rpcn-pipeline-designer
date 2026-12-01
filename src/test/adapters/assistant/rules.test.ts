@@ -2,7 +2,9 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { approvalDetail, approvalSummary, canUseToolDecision, decide, isInside, isRpcnCheckCall, NO_OVERWRITE_TEXT, preToolUseDecision, shellKey } from '../../../adapters/assistant/rules';
+import {
+	approvalDetail, approvalSummary, canUseToolDecision, decide, isInside, isRpcnCheckCall, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, samplesFileKind, shellKey,
+} from '../../../adapters/assistant/rules';
 
 // Story 8.1 (AD-26): the assistant's boundaries, ported from spike 65: the one shell rule, reads inside
 // the bundled skills, writes outside the workspace denied, the note written without asking, the rest asks.
@@ -230,6 +232,80 @@ suite('assistant rules (story 8.1)', () => {
 		// The design stage is unchanged: a yaml asks there, existing or not.
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'new.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('story 9: rpcn-test writes its report, a new test cases file and new samples with no card; never the pipeline; the panel\'s samples are denied', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp');
+		fs.mkdirSync(tmp, { recursive: true });
+		const tester = { workspace: ws, skillsDir: skills, skill: 'rpcn-test', pipeline: 'x', agentTmpDir: tmp };
+		const dir = path.join(ws, 'test-9');
+		fs.mkdirSync(dir, { recursive: true });
+		const kindOf = (tool: string, p: string, c: Parameters<typeof decide>[2] = tester) => decide(tool, { file_path: path.join(dir, p), content: 'x' }, c);
+		// The report: Write or Edit, existing or not.
+		assert.strictEqual(kindOf('Write', 'x.test-report.md').kind, 'allow');
+		fs.writeFileSync(path.join(dir, 'x.test-report.md'), 'old');
+		assert.strictEqual(kindOf('Write', 'x.test-report.md').kind, 'allow');
+		assert.strictEqual(kindOf('Edit', 'x.test-report.md').kind, 'allow');
+		assert.strictEqual(kindOf('Write', '.github/x.test-report.md').kind, 'ask', 'not in a dot-folder');
+		// Only the tested pipeline's own files: another pipeline's report, test cases or samples ask, as in 8.5.
+		fs.writeFileSync(path.join(dir, 'orders.test-report.md'), 'old');
+		for (const tool of ['Write', 'Edit']) {
+			assert.deepStrictEqual(kindOf(tool, 'orders.test-report.md'), { kind: 'ask', sessionKey: tool }, `${tool} another pipeline's report`);
+		}
+		assert.deepStrictEqual(kindOf('Write', 'orders_benthos_test.yaml'), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(kindOf('Write', 'orders.samples.json'), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(kindOf('Write', 'xx.test-report.md'), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(kindOf('Edit', 'orders.test-report.md', { ...tester, createdFiles: new Set([path.join(dir, 'orders.test-report.md')]) }), { kind: 'ask', sessionKey: 'Edit' }, 'created, but not its own');
+		assert.deepStrictEqual(kindOf('Write', 'x.test-report.md', { ...tester, pipeline: undefined }), { kind: 'ask', sessionKey: 'Write' }, 'no pipeline: none of its own');
+		assert.strictEqual(kindOf('Write', 'x_benthos_test.yml').kind, 'allow');
+		// TEST_FILE: a new test cases file has no card; an Edit of an existing one asks.
+		assert.strictEqual(kindOf('Write', 'x_benthos_test.yaml').kind, 'allow');
+		fs.writeFileSync(path.join(dir, 'x_benthos_test.yaml'), 'tests: []\n');
+		assert.deepStrictEqual(kindOf('Edit', 'x_benthos_test.yaml'), { kind: 'ask', sessionKey: 'Edit' });
+		assert.deepStrictEqual(kindOf('Write', 'x_benthos_test.yaml'), { kind: 'ask', sessionKey: 'Write' });
+		// Files this run created: written and edited again with no card.
+		const created = { ...tester, createdFiles: new Set([path.join(dir, 'x_benthos_test.yaml')]) };
+		assert.strictEqual(kindOf('Edit', 'x_benthos_test.yaml', created).kind, 'allow');
+		// NO_PIPELINE_EDIT: the pipeline, its resources and its mappings, new or existing, any write tool.
+		for (const p of ['x.yaml', 'x.yml', 'x.resources.yaml', 'x.shape.blobl']) {
+			for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+				assert.deepStrictEqual(kindOf(tool, p), { kind: 'deny', message: NO_PIPELINE_EDIT_TEXT }, `${tool} ${p}`);
+				assert.deepStrictEqual(kindOf(tool, p, { ...tester, createdFiles: new Set([path.join(dir, p)]) }), { kind: 'deny', message: NO_PIPELINE_EDIT_TEXT }, `${tool} ${p} (created)`);
+			}
+		}
+		assert.strictEqual(NO_PIPELINE_EDIT_TEXT, 'rpcn-test never changes the pipeline; its fixes are in the report.');
+		assert.deepStrictEqual(kindOf('Write', 'other.yaml'), { kind: 'ask', sessionKey: 'Write' }, 'another YAML asks, as in 8.5');
+		// SAMPLES_NEW: no card. SAMPLES_PANEL: the test panel's file is denied, Write or Edit. samples@1: Edit with no card.
+		assert.strictEqual(kindOf('Write', 'x.samples.json').kind, 'allow');
+		fs.writeFileSync(path.join(dir, 'x.samples.json'), JSON.stringify({ version: 1, mappings: [{ label: 'shape', selected: null, samples: [] }] }));
+		assert.strictEqual(samplesFileKind(path.join(dir, 'x.samples.json')), 'panel');
+		for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+			assert.deepStrictEqual(kindOf(tool, 'x.samples.json'), { kind: 'deny', message: PANEL_SAMPLES_TEXT }, tool);
+			assert.deepStrictEqual(kindOf(tool, 'x.samples.json', { ...tester, createdFiles: new Set([path.join(dir, 'x.samples.json')]) }), { kind: 'deny', message: PANEL_SAMPLES_TEXT }, `${tool} (created)`);
+		}
+		assert.strictEqual(PANEL_SAMPLES_TEXT, 'This file holds the Bloblang test panel\'s samples.');
+		fs.writeFileSync(path.join(dir, 'x.samples.json'), JSON.stringify({ format: 'samples@1', pipeline: 'x', mappings: {} }));
+		assert.strictEqual(samplesFileKind(path.join(dir, 'x.samples.json')), 'samples@1');
+		assert.strictEqual(kindOf('Edit', 'x.samples.json').kind, 'allow');
+		assert.deepStrictEqual(kindOf('Write', 'x.samples.json'), { kind: 'ask', sessionKey: 'Write' });
+		fs.writeFileSync(path.join(dir, 'x.samples.json'), 'not json');
+		assert.strictEqual(samplesFileKind(path.join(dir, 'x.samples.json')), 'other');
+		assert.deepStrictEqual(kindOf('Edit', 'x.samples.json'), { kind: 'ask', sessionKey: 'Edit' });
+		// The design stage keeps its rules: the test panel's file is no artifact there, but not denied.
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
+		// TEMP: writes and reads inside the agent's temporary folder need no card; OUTSIDE_TMP: /tmp is still denied.
+		for (const tool of ['Write', 'Edit']) {
+			assert.strictEqual(decide(tool, { file_path: path.join(tmp, 'rpcn-test-1', 'x.yaml') }, tester).kind, 'allow', tool);
+		}
+		assert.strictEqual(decide('Read', { file_path: path.join(tmp, 'rpcn-test-1', 'x.yaml') }, tester).kind, 'allow');
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(os.tmpdir(), 'x') }, tester), { kind: 'deny', message: 'Writes stay inside the workspace folder.' });
+		assert.deepStrictEqual(decide('Write', { file_path: '/tmp/x' }, tester), { kind: 'deny', message: 'Writes stay inside the workspace folder.' });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(tmp, '..', 'claude-config', 'x') }, tester), { kind: 'deny', message: 'Writes stay inside the workspace folder.' });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(tmp, 'x') }, ctx()), { kind: 'deny', message: 'Writes stay inside the workspace folder.' }, 'no folder given: denied');
+		// The shell rule takes a path inside it too.
+		assert.ok(isRpcnCheckCall(`uv run ${script} lint ${path.join(tmp, 'x.yaml')}`, ws, skills, tmp));
+		assert.ok(!isRpcnCheckCall(`uv run ${script} lint ${path.join(tmp, 'x.yaml')}`, ws, skills));
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 

@@ -110,10 +110,12 @@ export type AssistantListener = (event: AssistantEvent) => void;
 export interface AssistantRequest {
 	/** The user's request, as typed (the text after its slash command; story 8.7: may be empty for `/build`). */
 	readonly prompt: string;
-	/** The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`). */
+	/** The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`; story 9: `rpcn-test` for `/test`). */
 	readonly skill: RpcnSkill;
 	/** Story 8.7: the ready design note a build runs from (workspace-relative, `/`-separated); absent: none. */
 	readonly note?: string;
+	/** Story 9: the pipeline a test run tests (`<name>.yaml`/`.yml`, workspace-relative, `/`-separated); absent: none. */
+	readonly pipeline?: string;
 	/**
 	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the
 	 * conversation's first request, a new session.
