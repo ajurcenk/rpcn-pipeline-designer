@@ -3,7 +3,7 @@ title: 'The Author stage: build the pipeline from a ready note'
 type: 'feature'
 ticket: '7'
 created: '2026-11-30'
-status: 'built'
+status: done
 baseline_revision: 'f5f88f4cfa91b7dfd5ab988884919f976a6c430f'
 route: 'full'
 route_source: 'auto'
