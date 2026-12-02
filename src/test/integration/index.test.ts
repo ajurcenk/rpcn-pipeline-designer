@@ -20,6 +20,7 @@ import './suites/85-graph-keyboard';
 import './suites/86-graph-interactions';
 import './suites/90-bloblang-panel';
 import './suites/91-bloblang-diagnostics';
+import './suites/92-design-links';
 import './suites/95-environment-view';
 import './suites/96-cloud';
 import './suites/97-logs';

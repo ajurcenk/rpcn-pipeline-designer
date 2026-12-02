@@ -15,8 +15,11 @@ import {
 
 export const EXTENSION_ID = 'ajurcenk.rpcn-pipeline-designer';
 
-/** Output lines without the schema store's (`Schema…`), which interleave with binary resolution. */
-export const binaryLines = (api: ExtensionApi) => api.outputLines().filter((l) => !l.startsWith('Schema'));
+/**
+ * Output lines without the schema store's (`Schema…`) and the design links' (`Design links:…`, story 15: a
+ * test's PATH without uv), which interleave with binary resolution.
+ */
+export const binaryLines = (api: ExtensionApi) => api.outputLines().filter((l) => !l.startsWith('Schema') && !l.startsWith('Design links:'));
 
 export async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;

@@ -140,6 +140,17 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$",
           "scope": "application",
           "markdownDescription": "The GitHub repository (`owner/name`) **Try the latest skills…** downloads from: the newest commit of its default branch. Nothing is downloaded until you run it, and no GitHub credentials are used."
+        },
+        "redpandaConnect.designLinks.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show a pipeline's design links: lenses on line 1 to its design note, test report and change proposal (`<name>.design.md`, `<name>.test-report.md`, `<name>.change.md`), their detail on hover, Design check mismatches in the Problems panel, \"In line with the design\" when its tested pipeline follows its design, and a lens back to the pipeline on each of those files. They come from `rpcn_check.py links` in the RPCN AI Assistant's skills copy, run with `uv` on each open pipeline (no Redpanda Connect binary, no network). Off: nothing runs and nothing is shown."
+        },
+        "redpandaConnect.designLinks.scriptPath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "Another `rpcn_check.py` for the design links, such as a workspace's `.claude/skills/rpcn-author/scripts/rpcn_check.py`: an absolute path (a leading `~/` is the home directory). Empty: the copy in the RPCN AI Assistant's skills (`#redpandaConnect.assistant.skillsSource#`). **The script runs without asking on each open pipeline.**"
         }
       }
     },

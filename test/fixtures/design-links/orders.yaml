@@ -1,0 +1,9 @@
+input:
+  stdin: {}
+pipeline:
+  processors:
+    - mapping: root = this
+output:
+  http_client:
+    url: http://localhost:8080/orders
+    max_in_flight: 8

@@ -211,6 +211,12 @@ What you allow for the session is kept in memory only: it stays through **New co
 
 The reply is shown as Markdown without any HTML. Its links open only when they are `http(s)` links (in your browser) or files in the workspace folder (in the editor). Every text in the view is masked: the assistant's key, any other credential-looking value and your home folder.
 
+## Design links
+
+A pipeline built with the RPCN AI Assistant's skills has hand-off files beside it: its design note `<name>.design.md`, its test report `<name>.test-report.md` and a change proposal `<name>.change.md`. Line 1 of the pipeline shows a lens for each one there, such as `Design: ready · 1 open deviation`, `Test: pass · current` (or `changed since tested` once the pipeline changed after the test) and `Change: proposal ready` (or `stale`); a file that is `not ready` or `malformed` says so, and a missing one has no lens. Clicking a lens opens its file (a malformed one at the line its header breaks). When the note is ready and the report is ready, current and `pass` with no Design check mismatch, a last lens says **In line with the design**, with the count of open deviations the design accepted. A mark in the gutter of line 1 sums it up: green when in line with the design; yellow when something needs a look (the report or proposal is stale, a file is not ready, a note has no report yet, or the report failed); red for a Design check mismatch or a malformed file; none when the pipeline has no hand-off file. While such a pipeline is the active editor, the status bar says so too (`Design: in line`, `stale`, `not ready`, `mismatch`, `malformed`, …); its tooltip has the detail (the note's open Deviations rows, the report's Design check rows, and why a file is not ready), and clicking it lists the note, report and proposal there, with their state, to open one. The Problems panel gets a Warning for each Design check `mismatch` and an Information when the pipeline changed since it was tested. Each hand-off file has a lens back to its pipeline, `Pipeline: <name>.yaml`.
+
+The links come from `rpcn_check.py links` in the assistant's skills copy (the bundled one, the latest or your checkout; `redpandaConnect.designLinks.scriptPath` names another), run with `uv` on each open pipeline when it opens and when it or one of its hand-off files is saved, created, changed or deleted. It needs no Redpanda Connect binary and no network, and it never writes a file or adds anything to your YAML. With no `uv` on `PATH` or no script, nothing is shown, and the output channel says why once. `redpandaConnect.designLinks.enabled: false` turns it all off.
+
 ## Requirements
 
 - VS Code 1.100 or newer.
@@ -228,6 +234,8 @@ The reply is shown as Markdown without any HTML. Its links open only when they a
 | `redpandaConnect.envFile` | `""` | Environment file passed to lint, run and the Bloblang checks (`--env-file`). Can be set per folder. `~` expands to the home directory (on Linux and macOS, `~user` to that user's); a relative path resolves against the folder whose settings set it, else the first workspace folder. |
 | `redpandaConnect.env` | `{}` | Environment variables for lint, run and the Bloblang checks, as `"NAME": "value"` pairs (what `${NAME}` and `env("NAME")` read). They win over `envFile` and over the environment VS Code was started with. User, workspace and folder values merge by name, the most specific winning. See below. |
 | `redpandaConnect.secretEnv` | `[]` | Names of secret environment variables (safe to commit); their values are kept in VS Code's secret storage on this machine, per workspace folder, and set with **Redpanda Connect: Set secret variable**. User, workspace and folder lists do not merge: the most specific list is used. See below. |
+| `redpandaConnect.designLinks.enabled` | `true` | Show a pipeline's design links (see **Design links**). Off: nothing runs and nothing is shown. |
+| `redpandaConnect.designLinks.scriptPath` | `""` | Another `rpcn_check.py` for the design links, as an absolute path (or `~/…`), such as a workspace's `.claude/skills/rpcn-author/scripts/rpcn_check.py`. Empty: the assistant's skills copy. The script runs without asking. |
 
 ### Environment variables
 

@@ -48,6 +48,8 @@ import { AssistantView, maskHome } from './adapters/vscode/assistantView';
 import { AssistantRuntime } from './adapters/vscode/assistantRuntime';
 import { AssistantSkills } from './adapters/vscode/assistantSkills';
 import { agentSdkHost } from './adapters/assistant/agentSdkHost';
+import { agentFolders } from './adapters/assistant/env';
+import { DesignLinks, DesignLinksLensProvider, DesignLinksMarks, DesignLinksStatus, HandoffLensProvider, OPEN_LINK_COMMAND, openLink } from './adapters/vscode/designLinks';
 
 const OUTPUT_CHANNEL_NAME = 'Redpanda Connect';
 export const REFRESH_SCHEMA_COMMAND = 'redpandaConnect.refreshSchema';
@@ -94,6 +96,8 @@ export interface ExtensionApi {
 	readonly bloblangPanels: BloblangPanels;
 	/** The "▷ Test mapping" CodeLens (4.2); tests hear its refreshes (4.16). */
 	readonly bloblangLens: Pick<BloblangLensProvider, 'onDidChangeCodeLenses'>;
+	/** The design links (story 15): a pipeline's last `links` data, the runs started and going, and each update. */
+	readonly designLinks: Pick<DesignLinks, 'dataFor' | 'runCount' | 'inFlight' | 'onDidUpdate'> & Pick<DesignLinksMarks, 'markFor'> & Pick<DesignLinksStatus, 'statusFor' | 'pickItems'>;
 	/** The Red Hat YAML schema contributor's callbacks (AD-11). */
 	readonly schemaContributor: SchemaContributor;
 	/** Resolves with whether the `rpcn-schema` contributor was registered with Red Hat YAML. Never rejects. */
@@ -523,6 +527,33 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 	context.subscriptions.push(assistantAccess, ...assistantAccess.register(), assistantRuntime, ...assistantRuntime.register(), assistantSkills, ...assistantSkills.register(),
 		assistantView, ...assistantView.register());
 
+	// Design links (story 15): a pipeline's design note, test report and change proposal, from the assistant's
+	// active skills copy's `rpcn_check.py links`, as line-1 lenses, a gutter mark, a status bar item with the detail,
+	// diagnostics in their own collection, and a reverse lens on each hand-off file.
+	const designLinks = new DesignLinks({
+		detection,
+		skillsDir: () => {
+			const copy = assistantView.skills();
+			return copy.kind === 'bad' ? undefined : copy.dir;
+		},
+		skillsChanged: assistantSkills.onDidChange,
+		uvCacheDir: agentFolders(context.globalStorageUri.fsPath).UV_CACHE_DIR,
+		log,
+		mask: (text) => maskHome(text, [os.homedir(), process.env.HOME ?? '']),
+	});
+	// 8.15's manual check: an icon-only gutter mark on line 1, and a status bar item with the detail and a pick
+	// of the hand-off files (no line-1 hover provider).
+	const designLinkMarks = new DesignLinksMarks(designLinks, vscode.Uri.joinPath(context.extensionUri, 'media'));
+	const designLinkStatus = new DesignLinksStatus(designLinks);
+	context.subscriptions.push(
+		designLinks,
+		designLinkMarks,
+		designLinkStatus,
+		vscode.commands.registerCommand(OPEN_LINK_COMMAND, (file: string, line?: number) => openLink(file, line)),
+		vscode.languages.registerCodeLensProvider({ language: 'yaml' }, new DesignLinksLensProvider(designLinks)),
+		vscode.languages.registerCodeLensProvider(HandoffLensProvider.selector, new HandoffLensProvider(designLinks)),
+	);
+
 	return {
 		redpandaConnect,
 		activationResolved: redpandaConnect.refresh(),
@@ -534,6 +565,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		graphPanels,
 		bloblangPanels,
 		bloblangLens,
+		designLinks: Object.assign(designLinks, {
+			markFor: (uri: vscode.Uri) => designLinkMarks.markFor(uri),
+			statusFor: () => designLinkStatus.statusFor(),
+			pickItems: () => designLinkStatus.pickItems(),
+		}),
 		schemaContributor,
 		contributorRegistered,
 		...(testMode ? { secrets, environment, unsetVariables, cloud, logs: Object.assign(logsPanel, { checkClient }), metrics: Object.assign(metricsPanel, { feeds: metricsFeeds }),
