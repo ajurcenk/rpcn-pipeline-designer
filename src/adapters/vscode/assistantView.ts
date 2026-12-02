@@ -72,6 +72,12 @@
 // applied from the view. The stage strip's Test ✓ is the report's verdict `pass`. The stage is looked up again
 // 300 ms after the active editor changes, while the view shows.
 //
+// Story 10: `redpandaConnect.assistant.skillsSource` picks the copy: `bundled` (the default), `latest` (the copy
+// Try the latest skills… downloaded and the user confirmed, `assistantSkills.ts`; without a valid one,
+// `badSkillsPath` with `noDownload` and its Try button) or `path` (`skillsPath`, checked as above; an old setup
+// with only `skillsPath` set is `path`). The view says "Skills: latest (<sha>, <day>)" or "Skills: local copy",
+// and the start log names the copy. The source never changes while a run goes (the commands refuse).
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -95,10 +101,13 @@ import { isRedpandaConnectConfig } from '../../core/detection';
 import { testReportOf, type TestReportSummary } from '../../core/testReport';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
 import { findStageNote, noteName, NO_STAGE, stageOfNote } from './assistantStage';
-import { RPCN_SKILLS, SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
+import { SKILLS_CHECKOUT_FILES } from '../assistant/skillsDownload';
+import type { AssistantSkills } from './assistantSkills';
+import { SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
 import { SHOW_GRAPH_COMMAND } from '../graphPanel/panels';
 import type { RuntimeView } from './assistantRuntime';
 import { INSTALL_RUNTIME_COMMAND, UPDATE_RUNTIME_COMMAND, type AssistantRuntime } from './assistantRuntime';
+import { TRY_LATEST_SKILLS_COMMAND } from './assistantSkills';
 import { isInside } from '../assistant/rules';
 import type { BinaryState } from '../redpandaConnect/binary';
 import { findOnPath } from '../redpandaConnect/process';
@@ -399,6 +408,8 @@ export interface AssistantViewOptions {
 	readonly runtime: AssistantRuntime;
 	/** Story 8.7: whether the user hid a file's graph (Hide graph); absent: none hidden. */
 	readonly graphHidden?: (uri: vscode.Uri) => boolean;
+	/** Story 10: the downloaded skills (`skillsSource: latest`'s copy); absent: none is ever there. */
+	readonly skills?: Pick<AssistantSkills, 'latestCopy' | 'onDidChange' | 'recordUse'>;
 }
 
 /** Test seam: the access, plus the binary state and the workspace folder a request sees (`null`: back to the real one). */
@@ -409,20 +420,32 @@ export interface AssistantTestAccess extends AssistantAccessOverrides {
 	readonly uv?: boolean | null;
 }
 
-/** Story 8.2: the skills copy a run uses. */
-export interface SkillsCopy {
-	readonly kind: 'bundled' | 'local';
-	readonly dir: string;
-}
+/** Story 8.2: the skills copy a run uses. Story 10: or the latest copy downloaded from GitHub, with its commit. */
+export type SkillsCopy =
+	| { readonly kind: 'bundled' | 'local'; readonly dir: string }
+	| { readonly kind: 'latest'; readonly dir: string; readonly sha: string; readonly date: string };
 
 /** Story 8.2: what a `skillsPath` value gives: a copy, or why it is no checkout to use (`badSkillsPath`). */
 export type SkillsChoice = SkillsCopy | { readonly kind: 'bad'; readonly problem: SkillsPathProblem };
 
-/** The files a `skillsPath` folder must hold to count as an `rpcn-skills` checkout (review 7). */
-export const SKILLS_CHECKOUT_FILES: readonly string[] = [
-	path.join('.claude-plugin', 'plugin.json'),
-	...RPCN_SKILLS.map((skill) => path.join('skills', skill, 'SKILL.md')),
-];
+/** The files a `skillsPath` folder must hold to count as an `rpcn-skills` checkout (review 7; story 10: `skillsDownload.ts`'s). */
+export { SKILLS_CHECKOUT_FILES };
+
+/** Story 10: `redpandaConnect.assistant.skillsSource`. */
+export type SkillsSource = 'bundled' | 'latest' | 'path';
+
+/**
+ * Story 10: the skills source from the setting's user value (its `inspect`; an application setting: a workspace
+ * value is never read) and `skillsPath`: a value set wins (an unknown one is `bundled`); unset, a non-empty
+ * `skillsPath` is `path` (an old setup), else `bundled`.
+ */
+export function skillsSourceOf(inspected: { readonly globalValue?: unknown } | undefined, skillsPath: unknown): SkillsSource {
+	const set = inspected?.globalValue;
+	if (set === undefined) {
+		return typeof skillsPath === 'string' && skillsPath.trim() !== '' ? 'path' : 'bundled';
+	}
+	return set === 'latest' || set === 'path' ? set : 'bundled';
+}
 
 function isFile(file: string): boolean {
 	try {
@@ -439,7 +462,7 @@ function isFile(file: string): boolean {
  * workspace folder, nor inside it, nor contain it: the agent may write in the workspace, and the copy's
  * scripts run without asking.
  */
-export function skillsCopy(setting: unknown, bundled: string, workspaces: string | undefined | readonly string[], home: string = os.homedir()): SkillsChoice {
+export function skillsCopy(setting: unknown, bundled: string, workspaces: string | undefined | readonly string[], home: string = os.homedir()): Exclude<SkillsChoice, { kind: 'latest' }> {
 	const value = typeof setting === 'string' ? setting.trim() : '';
 	if (!value) {
 		return { kind: 'bundled', dir: bundled };
@@ -547,6 +570,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint: NO_PIPELINE_TEST_HINT, folder: undefined,
 	};
 	private stageSeq = 0;
+	/** Story 10: `skillsKey` of the last state posted. */
+	private postedSkills: string | undefined;
 
 	constructor(private readonly options: AssistantViewOptions) {
 		this.factory = options.hostFactory;
@@ -572,6 +597,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				this.post();
 			}),
 			options.onBinaryChange(() => this.post()),
+			// Story 10: a downloaded copy swapped in (or its record changed).
+			...(options.skills ? [options.skills.onDidChange(() => this.post())] : []),
 			vscode.workspace.onDidChangeWorkspaceFolders(() => this.post()),
 			// Story 9: the active editor's pipeline is `/test`'s: the stage is looked up again (debounced, only while the view shows).
 			vscode.window.onDidChangeActiveTextEditor(() => this.scheduleStageRefresh()),
@@ -668,9 +695,29 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		return this.hostRuntimeGone && view.kind === 'installed' ? { kind: 'missing', platform: view.platform } : view;
 	}
 
-	/** Story 8.2: the skills copy a run uses, or why `skillsPath` gives none. */
+	/**
+	 * Story 8.2: the skills copy a run uses, or why `skillsPath` gives none. Story 10: from `skillsSource`: the
+	 * bundled copy, the downloaded one (`noDownload` without a valid one), or `skillsPath`'s (empty: `notFound`).
+	 */
 	skills(): SkillsChoice {
-		return skillsCopy(vscode.workspace.getConfiguration('redpandaConnect.assistant').get<unknown>('skillsPath'), bundledSkillsDir(this.options.extensionUri), this.workspaceFolders());
+		const config = vscode.workspace.getConfiguration('redpandaConnect.assistant');
+		const skillsPath = config.get<unknown>('skillsPath');
+		const bundled = bundledSkillsDir(this.options.extensionUri);
+		switch (skillsSourceOf(config.inspect('skillsSource'), skillsPath)) {
+			case 'latest': {
+				const copy = this.options.skills?.latestCopy();
+				return copy ? { kind: 'latest', dir: copy.dir, sha: copy.sha, date: copy.date } : { kind: 'bad', problem: 'noDownload' };
+			}
+			case 'path':
+				return typeof skillsPath === 'string' && skillsPath.trim() !== '' ? skillsCopy(skillsPath, bundled, this.workspaceFolders()) : { kind: 'bad', problem: 'notFound' };
+			default:
+				return { kind: 'bundled', dir: bundled };
+		}
+	}
+
+	/** Story 10: the binary state a request sees (the test seam's too). */
+	currentBinary(): BinaryState {
+		return this.binary();
 	}
 
 	/** Whether a request can start now, and if not, why. */
@@ -1069,6 +1116,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			},
 			skills: access.skills.kind === 'bad' ? null : access.skills.kind,
 			skillsProblem: access.skills.kind === 'bad' ? access.skills.problem : null,
+			skillsLatest: access.skills.kind === 'latest' ? { sha: access.skills.sha.slice(0, 7), date: access.skills.date } : null,
 			status: this.status,
 			turns: this.turns.map((t) => this.turnView(t)),
 			folder: strip ? this.mask(path.basename(strip)) : null,
@@ -1100,6 +1148,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 					this.ready = false;
 				} else {
 					this.lookUp();
+					// Story 10: a downloaded copy deleted meanwhile.
+					this.recheckSkills();
 					// Story 9: an editor change while hidden is looked up once it shows again.
 					this.scheduleStageRefresh();
 				}
@@ -1157,6 +1207,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				break;
 			case 'updateRuntimeRequested':
 				await vscode.commands.executeCommand(UPDATE_RUNTIME_COMMAND);
+				break;
+			case 'tryLatestSkillsRequested':
+				await vscode.commands.executeCommand(TRY_LATEST_SKILLS_COMMAND);
 				break;
 			case 'openFileDiff':
 				await this.openFileDiff(m.turn, m.path);
@@ -1261,6 +1314,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const apiKey = await this.options.access.apiKey();
 		// Review 1, 3: looked up again, and the skills path checked against the workspace, at each run's start.
 		const runtime = this.lookUp();
+		// Story 10: the copy checked again (a deleted download is posted at once).
+		this.recheckSkills();
 		const { state: access, skills } = this.access();
 		const binary = this.binary();
 		const workspace = this.workspaceFolder();
@@ -1281,6 +1336,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			this.options.log('Assistant: /test has no pipeline in the workspace folder to test.');
 			this.post();
 			return 'disabled';
+		}
+		// Story 10: this window's runs use this downloaded copy (no other window's start removes it).
+		if (skills.kind === 'latest') {
+			this.options.skills?.recordUse(skills.sha);
 		}
 		const settings = this.options.access.settings();
 		const turn = this.addTurn(command, text, workspace, settings.model);
@@ -1331,7 +1390,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		// Review 3: "started" only once the host takes the run (its first event that is not `unavailable`).
 		let accepted = false;
 		const skill = COMMAND_SKILLS[command];
-		const started = `Assistant: a ${command} run started (${skill}, ${settings.model}${skills.kind === 'local' ? ', the local skills copy' : ''}).`;
+		const copyName = skills.kind === 'local' ? 'the local skills copy' : skills.kind === 'latest' ? `the latest skills ${skills.sha.slice(0, 7)}` : 'the bundled skills';
+		const started = `Assistant: a ${command} run started (${skill}, ${settings.model}, ${copyName}).`;
 		const noteRel = note ? path.relative(workspace, note).split(path.sep).join('/') : undefined;
 		const pipelineRel = pipeline ? path.relative(workspace, pipeline).split(path.sep).join('/') : undefined;
 		try {
@@ -2099,6 +2159,18 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		return start === undefined ? {} : { durationMs: Math.max(0, Math.round(now - start)) };
 	}
 
+	/** Story 10: the skills fields of a state (what `recheckSkills` compares). */
+	private static skillsKey(m: AssistantStateMessage): string {
+		return JSON.stringify([m.access, m.skills, m.skillsProblem, m.skillsLatest]);
+	}
+
+	/** Story 10: posts the state when the skills copy's check gives another result than the last one posted. */
+	recheckSkills(): void {
+		if (AssistantView.skillsKey(this.state()) !== this.postedSkills) {
+			this.post();
+		}
+	}
+
 	private post(): void {
 		// Story 6: the stage from the files, on the view's first state after activation (once the view is resolved).
 		if (!this.stageLookedUp && this.view) {
@@ -2106,6 +2178,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 		this.trackWaiting();
 		const message = this.state();
+		this.postedSkills = AssistantView.skillsKey(message);
 		this.posted.push(message);
 		if (this.posted.length > MAX_POSTED) {
 			this.posted.splice(0, this.posted.length - MAX_POSTED);

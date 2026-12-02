@@ -116,7 +116,30 @@
           "type": "string",
           "default": "",
           "scope": "application",
-          "markdownDescription": "A local `rpcn-skills` checkout the RPCN AI Assistant uses instead of its bundled copy: an absolute path (a leading `~` or `~/` is the home directory). It must hold `.claude-plugin/plugin.json` and the `rpcn-design`, `rpcn-author` and `rpcn-test` skills (`skills/<name>/SKILL.md`), and be outside the workspace folder (not the folder, inside it or around it); else the assistant does not start. **The checkout's `rpcn_check.py` scripts run without asking, and the assistant reads the folder without asking.** Empty: the bundled copy."
+          "markdownDescription": "A local `rpcn-skills` checkout the RPCN AI Assistant uses with `#redpandaConnect.assistant.skillsSource#` `path`: an absolute path (a leading `~` or `~/` is the home directory). It must hold `.claude-plugin/plugin.json` and the `rpcn-design`, `rpcn-author` and `rpcn-test` skills (`skills/<name>/SKILL.md`), and be outside the workspace folder (not the folder, inside it or around it); else the assistant does not start. **The checkout's `rpcn_check.py` scripts run without asking, and the assistant reads the folder without asking.** With `skillsSource` not set, a non-empty path is used as `path`."
+        },
+        "redpandaConnect.assistant.skillsSource": {
+          "type": "string",
+          "enum": [
+            "bundled",
+            "latest",
+            "path"
+          ],
+          "enumDescriptions": [
+            "The copy of rpcn-skills this extension carries.",
+            "The newest commit of the skills repository, downloaded by **Try the latest skills…** after you confirm it (not a reviewed release).",
+            "The local checkout in `#redpandaConnect.assistant.skillsPath#`."
+          ],
+          "default": "bundled",
+          "scope": "application",
+          "markdownDescription": "Which `rpcn-skills` copy the RPCN AI Assistant uses. **Try the latest skills…** downloads the newest commit of `#redpandaConnect.assistant.skillsRepository#`, shows its version and changes, and sets `latest` only when you confirm; **Use the bundled skills** sets `bundled` again. **The copy's `rpcn_check.py` scripts run without asking.** Not set: `path` when `#redpandaConnect.assistant.skillsPath#` is set, else `bundled`."
+        },
+        "redpandaConnect.assistant.skillsRepository": {
+          "type": "string",
+          "default": "ajurcenk/rpcn-skills",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$",
+          "scope": "application",
+          "markdownDescription": "The GitHub repository (`owner/name`) **Try the latest skills…** downloads from: the newest commit of its default branch. Nothing is downloaded until you run it, and no GitHub credentials are used."
         }
       }
     },
@@ -402,6 +425,16 @@
       {
         "command": "redpandaConnect.assistant.removeRuntime",
         "title": "Remove assistant runtime",
+        "category": "Redpanda Connect"
+      },
+      {
+        "command": "redpandaConnect.assistant.tryLatestSkills",
+        "title": "Try the latest skills…",
+        "category": "Redpanda Connect"
+      },
+      {
+        "command": "redpandaConnect.assistant.useBundledSkills",
+        "title": "Use the bundled skills",
         "category": "Redpanda Connect"
       }
     ],

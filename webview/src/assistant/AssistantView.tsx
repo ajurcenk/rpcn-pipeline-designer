@@ -1,7 +1,8 @@
 // The RPCN AI Assistant's view (story 8.1, AD-26; story 8.12: a chat, the prototype's option A): the
 // header with New conversation, the stage strip (Design › Author › Test, Design ✓ once this
 // conversation's note is `ready`; the target folder), the transcript (`Transcript.tsx`: the turns, and
-// before them the reason a request cannot start, with its button, and "Skills: local copy"), and the
+// before them the reason a request cannot start, with its button, and "Skills: local copy" or, story 10,
+// "Skills: latest (<sha>, <day>)"), and the
 // composer (`Composer.tsx`). The current turn holds the skill's questions as cards (the skill's pick
 // first and chosen until another is, an Other text answer); story 8.5: its approvals are cards too
 // (`ApprovalCard.tsx`, rendered by the turn). Story 8.3: the access states key refused (Set up assistant
@@ -13,7 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, unavailableText,
+	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, latestSkillsText, TRY_LATEST_SKILLS_LABEL, unavailableText,
 	INSTALL_RUNTIME_LABEL, RETRY_LABEL, RUNTIME_INSTALLING_TEXT, RUNTIME_MISSING_TEXT, runtimeFailedText, runtimeOutdatedText, UPDATE_RUNTIME_LABEL, NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_UV_TEXT, NO_WORKSPACE_TEXT, OPEN_SETTINGS_LABEL,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
 	existingNoteChoice, LEAVE_IT_LABEL, UPDATE_IT_LABEL, type AssistantStageView,
@@ -88,7 +89,11 @@ export function accessPanel(
 			button: { label: UPDATE_RUNTIME_LABEL, message: { type: 'updateRuntimeRequested' } },
 		};
 		case 'runtimeFailed': return { text: runtimeFailedText(runtime?.error ?? null), button: { label: RETRY_LABEL, message: install.message } };
-		case 'badSkillsPath': return { text: skillsProblem ? BAD_SKILLS_PATH_TEXTS[skillsProblem] : BAD_SKILLS_PATH_TEXT, button: openSettings };
+		case 'badSkillsPath': return {
+			text: skillsProblem ? BAD_SKILLS_PATH_TEXTS[skillsProblem] : BAD_SKILLS_PATH_TEXT,
+			// Story 10: no downloaded copy: Try the latest skills…; any other reason: the settings.
+			button: skillsProblem === 'noDownload' ? { label: TRY_LATEST_SKILLS_LABEL, message: { type: 'tryLatestSkillsRequested' } } : openSettings,
+		};
 		case 'noAccess': return { text: NO_ACCESS_TEXT, button: setUp };
 		case 'badBaseUrl': return { text: BAD_BASE_URL_TEXT, button: openSettings };
 		case 'baseUrlChanged': return { text: BASE_URL_CHANGED_TEXT, button: setUp };
@@ -277,6 +282,8 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 		<>
 			{!inTurn ? accessPanelOf(state) : null}
 			{state.skills === 'local' && state.access !== 'unavailable' ? <p className="rpcn-assistant-skills">{LOCAL_SKILLS_TEXT}</p> : null}
+			{state.skills === 'latest' && state.skillsLatest && state.access !== 'unavailable'
+				? <p className="rpcn-assistant-skills">{latestSkillsText(state.skillsLatest.sha, state.skillsLatest.date)}</p> : null}
 		</>
 	) : null;
 	const live = state?.questions ? <QuestionCards key={state.questions.id} questions={state.questions} post={post} /> : null;

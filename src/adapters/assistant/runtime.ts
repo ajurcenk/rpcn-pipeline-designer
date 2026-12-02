@@ -416,6 +416,10 @@ export interface DownloadOptions {
 	readonly onProgress?: DownloadProgress;
 	/** No data this long ends the download (default 60 s). */
 	readonly idleTimeoutMs?: number;
+	/** Story 10: more request headers (they win over the default `accept`). */
+	readonly headers?: Readonly<Record<string, string>>;
+	/** Story 10: what the errors call the server (default "the registry"). */
+	readonly server?: string;
 }
 
 export class RuntimeCancelled extends Error {
@@ -427,8 +431,25 @@ export class RuntimeCancelled extends Error {
 
 const MAX_REDIRECTS = 3;
 
+/**
+ * Story 10: a GET of `target` through `agent` (see `TunnelAgent`): through a tunnel, a `ClientRequest` of its
+ * own; otherwise `https.get`, which in VS Code keeps its own proxy resolution and certificates.
+ */
+function openGet(target: URL, agent: http.Agent | undefined, headers: Readonly<Record<string, string>>): http.ClientRequest {
+	if (agent instanceof TunnelAgent) {
+		const request = new http.ClientRequest({
+			protocol: 'https:', hostname: target.hostname.replace(/^\[|\]$/g, ''), port: target.port || 443, path: `${target.pathname}${target.search}`,
+			method: 'GET', headers, agent, _defaultAgent: https.globalAgent,
+		} as http.ClientRequestArgs);
+		request.end();
+		return request;
+	}
+	return (target.protocol === 'https:' ? https.get : http.get)(target, { ...(agent ? { agent } : {}), headers });
+}
+
 /** Downloads `url` into `file`; resolves with its `sha512-<base64>` integrity. */
 export function download(url: string, file: string, options: DownloadOptions, redirects = 0): Promise<string> {
+	const server = options.server ?? 'the registry';
 	return new Promise((resolve, reject) => {
 		if (options.signal.aborted) {
 			reject(new RuntimeCancelled());
@@ -449,25 +470,14 @@ export function download(url: string, file: string, options: DownloadOptions, re
 		if (agent instanceof TunnelAgent) {
 			agent.handshakeTimeoutMs = options.idleTimeoutMs ?? 60_000;
 		}
-		const headers = { accept: 'application/octet-stream' };
-		// Through a tunnel: a `ClientRequest` of its own (see `TunnelAgent`); otherwise `https.get`, which in VS Code
-		// keeps its own proxy resolution and certificates.
-		const request = agent instanceof TunnelAgent
-			? new http.ClientRequest({
-				protocol: 'https:', hostname: target.hostname.replace(/^\[|\]$/g, ''), port: target.port || 443, path: `${target.pathname}${target.search}`,
-				method: 'GET', headers, agent, _defaultAgent: https.globalAgent,
-			} as http.ClientRequestArgs)
-			: (target.protocol === 'https:' ? https.get : http.get)(target, { ...(agent ? { agent } : {}), headers });
-		if (agent instanceof TunnelAgent) {
-			request.end();
-		}
+		const request = openGet(target, agent, { accept: 'application/octet-stream', ...options.headers });
 		const onAbort = () => request.destroy(new RuntimeCancelled());
 		options.signal.addEventListener('abort', onAbort, { once: true });
 		const fail = (err: Error) => {
 			options.signal.removeEventListener('abort', onAbort);
 			reject(options.signal.aborted ? new RuntimeCancelled() : err);
 		};
-		request.setTimeout(options.idleTimeoutMs ?? 60_000, () => request.destroy(new Error('the registry did not answer in time')));
+		request.setTimeout(options.idleTimeoutMs ?? 60_000, () => request.destroy(new Error(`${server} did not answer in time`)));
 		request.once('error', fail);
 		request.once('response', (res) => {
 			const status = res.statusCode ?? 0;
@@ -475,7 +485,7 @@ export function download(url: string, file: string, options: DownloadOptions, re
 				res.resume();
 				options.signal.removeEventListener('abort', onAbort);
 				if (redirects >= MAX_REDIRECTS) {
-					reject(new Error('the registry redirected too many times'));
+					reject(new Error(`${server} redirected too many times`));
 					return;
 				}
 				download(new URL(res.headers.location, target).href, file, options, redirects + 1).then(resolve, reject);
@@ -483,7 +493,7 @@ export function download(url: string, file: string, options: DownloadOptions, re
 			}
 			if (status !== 200) {
 				res.resume();
-				fail(new Error(`the registry answered ${status} for ${target.pathname}`));
+				fail(new Error(`${server} answered ${status} for ${target.pathname}`));
 				return;
 			}
 			const total = Number(res.headers['content-length']) || undefined;
@@ -505,6 +515,93 @@ export function download(url: string, file: string, options: DownloadOptions, re
 					resolve(`sha512-${hash.digest('base64')}`);
 				}
 			}, fail);
+		});
+	});
+}
+
+/** Story 10: a JSON answer: its status, its headers, and its body parsed (`undefined`: not JSON). */
+export interface JsonAnswer {
+	readonly status: number;
+	readonly headers: http.IncomingHttpHeaders;
+	readonly body: unknown;
+}
+
+/** Story 10: the most bytes of a JSON answer `fetchJson` reads. */
+export const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Story 10: a GET of `url` for JSON, with the same rules, agent and timeouts as `download` (https, or http
+ * to a loopback host; redirects followed, at most 3). Resolves with any status (the caller reads it); rejects
+ * on the network, a timeout, a cancel, or an answer over `MAX_JSON_BYTES`.
+ */
+export function fetchJson(url: string, options: Omit<DownloadOptions, 'onProgress'>, redirects = 0): Promise<JsonAnswer> {
+	const server = options.server ?? 'the server';
+	return new Promise((resolve, reject) => {
+		if (options.signal.aborted) {
+			reject(new RuntimeCancelled());
+			return;
+		}
+		let target: URL;
+		try {
+			target = new URL(url);
+		} catch {
+			reject(new Error(`not a URL: ${url}`));
+			return;
+		}
+		if (!usableRegistry(target.origin)) {
+			reject(new Error(`${target.origin} is not an https:// server`));
+			return;
+		}
+		const agent = options.agentFor(target);
+		if (agent instanceof TunnelAgent) {
+			agent.handshakeTimeoutMs = options.idleTimeoutMs ?? 60_000;
+		}
+		const request = openGet(target, agent, { accept: 'application/json', ...options.headers });
+		const onAbort = () => request.destroy(new RuntimeCancelled());
+		options.signal.addEventListener('abort', onAbort, { once: true });
+		const fail = (err: Error) => {
+			options.signal.removeEventListener('abort', onAbort);
+			reject(options.signal.aborted ? new RuntimeCancelled() : err);
+		};
+		request.setTimeout(options.idleTimeoutMs ?? 60_000, () => request.destroy(new Error(`${server} did not answer in time`)));
+		request.once('error', fail);
+		request.once('response', (res) => {
+			const status = res.statusCode ?? 0;
+			if (status >= 300 && status < 400 && res.headers.location) {
+				res.resume();
+				options.signal.removeEventListener('abort', onAbort);
+				if (redirects >= MAX_REDIRECTS) {
+					reject(new Error(`${server} redirected too many times`));
+					return;
+				}
+				fetchJson(new URL(res.headers.location, target).href, options, redirects + 1).then(resolve, reject);
+				return;
+			}
+			const chunks: Buffer[] = [];
+			let bytes = 0;
+			res.on('data', (chunk: Buffer) => {
+				bytes += chunk.length;
+				if (bytes > MAX_JSON_BYTES) {
+					res.destroy(new Error(`${server} answered with too much data`));
+					return;
+				}
+				chunks.push(chunk);
+			});
+			res.once('error', fail);
+			res.once('end', () => {
+				options.signal.removeEventListener('abort', onAbort);
+				if (options.signal.aborted) {
+					reject(new RuntimeCancelled());
+					return;
+				}
+				let body: unknown;
+				try {
+					body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+				} catch {
+					body = undefined;
+				}
+				resolve({ status, headers: res.headers, body });
+			});
 		});
 	});
 }
@@ -647,7 +744,7 @@ class TarExtractor extends Writable {
 	private ended = false;
 	readonly files: string[] = [];
 
-	constructor(private readonly dest: string) {
+	constructor(private readonly dest: string, private readonly keep?: (rel: string) => boolean) {
 		super();
 	}
 
@@ -745,6 +842,11 @@ class TarExtractor extends Writable {
 		if (rel === undefined) {
 			return;
 		}
+		// Story 10: an entry the caller does not keep is skipped (its data read past), after the path checks and
+		// never for a link (refused wherever it is).
+		if (this.keep && !this.keep(rel) && header.type !== '1' && header.type !== '2') {
+			return;
+		}
 		const target = path.resolve(this.dest, rel);
 		if (!within(this.dest, target) || target === this.dest) {
 			throw new UnsafeArchive(name, 'is outside the target folder');
@@ -800,11 +902,14 @@ class TarExtractor extends Writable {
 	}
 }
 
-/** Unpacks a gzip'd tarball into `dest` (npm's first folder dropped), confined to it; resolves with the files written. */
-export async function extractTarball(file: string, dest: string, signal?: AbortSignal): Promise<string[]> {
+/**
+ * Unpacks a gzip'd tarball into `dest` (npm's first folder dropped), confined to it; resolves with the files
+ * written. Story 10: with `keep`, only the entries (paths relative to `dest`, `/`-separated) it keeps are written.
+ */
+export async function extractTarball(file: string, dest: string, signal?: AbortSignal, keep?: (rel: string) => boolean): Promise<string[]> {
 	fs.mkdirSync(dest, { recursive: true });
 	const real = fs.realpathSync(dest);
-	const extractor = new TarExtractor(real);
+	const extractor = new TarExtractor(real, keep);
 	await pipeline(fs.createReadStream(file), zlib.createGunzip(), extractor, ...(signal ? [{ signal }] as const : []));
 	return extractor.files;
 }
@@ -824,7 +929,7 @@ export interface InstallOptions extends Omit<DownloadOptions, 'onProgress'> {
 export const STALE_MS = 60 * 60_000;
 
 /** Removes what an earlier install left behind (`.tmp-*`, `.old-*`) and last changed more than `STALE_MS` ago. */
-function sweepStale(root: string, now = Date.now()): void {
+export function sweepStale(root: string, now = Date.now()): void {
 	let names: string[] = [];
 	try {
 		names = fs.readdirSync(root);

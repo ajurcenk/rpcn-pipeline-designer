@@ -11,11 +11,23 @@
 export type AssistantAccess = 'ready' | 'unavailable' | 'runtimeMissing' | 'runtimeInstalling' | 'runtimeOutdated' | 'runtimeFailed' | 'badSkillsPath' | 'noAccess' | 'badBaseUrl' | 'baseUrlChanged'
 	| 'keyRefused' | 'modelNotAllowed' | 'unreachable' | 'noBinary' | 'noUv' | 'noWorkspace';
 
-/** Story 8.2: the `rpcn-skills` copy in use: the bundled one, or the local checkout `skillsPath` names. */
-export type AssistantSkills = 'bundled' | 'local';
+/**
+ * Story 8.2: the `rpcn-skills` copy in use: the bundled one, or the local checkout `skillsPath` names. Story 10:
+ * or the latest copy downloaded from GitHub (`skillsSource: latest`).
+ */
+export type AssistantSkills = 'bundled' | 'local' | 'latest';
 
-/** Story 8.2: why `skillsPath` gives no copy to use (review 1, 7, 15). */
-export type SkillsPathProblem = 'notAbsolute' | 'notFound' | 'notCheckout' | 'inWorkspace';
+/**
+ * Story 8.2: why `skillsPath` gives no copy to use (review 1, 7, 15). Story 10: `noDownload`, `skillsSource:
+ * latest` with no valid downloaded copy.
+ */
+export type SkillsPathProblem = 'notAbsolute' | 'notFound' | 'notCheckout' | 'inWorkspace' | 'noDownload';
+
+/** Story 10: the downloaded copy in use: its short sha and its commit's date (ISO 8601, `''`: unknown). */
+export interface AssistantLatestSkillsView {
+	readonly sha: string;
+	readonly date: string;
+}
 
 /** Story 8.2: the assistant runtime (the Agent SDK and this platform's Claude Code binary, installed by the user). */
 export interface AssistantRuntimeView {
@@ -304,6 +316,8 @@ export interface AssistantStateMessage {
 	readonly skills: AssistantSkills | null;
 	/** Story 8.2: why, with `badSkillsPath`; else `null`. */
 	readonly skillsProblem: SkillsPathProblem | null;
+	/** Story 10: the downloaded copy, with `skills: latest`; else `null`. */
+	readonly skillsLatest: AssistantLatestSkillsView | null;
 	readonly status: AssistantStatus;
 	/** Story 8.12: the conversation, oldest first (at most `MAX_TURNS`); the last is the current or last run's. */
 	readonly turns: readonly AssistantTurnView[];
@@ -364,6 +378,8 @@ export type AssistantWebviewMessage =
 	| { readonly type: 'installRuntimeRequested' }
 	/** Story 8.2: Update assistant runtime…. */
 	| { readonly type: 'updateRuntimeRequested' }
+	/** Story 10: the no-download state's Try the latest skills…. */
+	| { readonly type: 'tryLatestSkillsRequested' }
 	/** Story 8.12: a file row clicked: its diff against the copy from before the turn. */
 	| { readonly type: 'openFileDiff'; readonly turn: string; readonly path: string }
 	| { readonly type: 'keepTurn'; readonly turn: string }
@@ -435,14 +451,33 @@ export function runtimeFailedText(reason: string | null): string {
 	const why = (reason ?? 'unknown error').trim().replace(/[.\s]+$/, '');
 	return `The assistant runtime couldn't be installed: ${why}.`;
 }
-const SKILLS_PATH_FIX = 'Fix redpandaConnect.assistant.skillsPath, or clear it to use the bundled copy.';
+const SKILLS_PATH_FIX = 'Fix redpandaConnect.assistant.skillsPath, or run Use the bundled skills.';
 /** Story 8.2 (review 15): each `badSkillsPath` reason's text. */
 export const BAD_SKILLS_PATH_TEXTS: Readonly<Record<SkillsPathProblem, string>> = {
 	notAbsolute: `The skills path must be absolute (a leading ~ is the home folder). ${SKILLS_PATH_FIX}`,
 	notFound: `The skills path is not a folder that exists. ${SKILLS_PATH_FIX}`,
 	notCheckout: `The skills path isn't an rpcn-skills checkout: it needs .claude-plugin/plugin.json and the rpcn-design, rpcn-author and rpcn-test skills. ${SKILLS_PATH_FIX}`,
 	inWorkspace: `The skills path is the workspace folder, inside it or around it; the assistant writes there, and the skills' scripts run without asking. Use a checkout outside the workspace. ${SKILLS_PATH_FIX}`,
+	noDownload: 'No downloaded skills: run Try the latest skills…',
 };
+/** Story 10: Try the latest skills… (the command's title, and the no-download state's button). */
+export const TRY_LATEST_SKILLS_LABEL = 'Try the latest skills…';
+export const USE_BUNDLED_SKILLS_LABEL = 'Use the bundled skills';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Story 10: an ISO date as `2 Dec` (UTC), or `2 Dec 2026` with the year; `''` for no date. */
+export function shortDate(iso: string, year = false): string {
+	const t = Date.parse(iso);
+	if (!iso || Number.isNaN(t)) {
+		return '';
+	}
+	const d = new Date(t);
+	return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ''}`;
+}
+/** Story 10: the view's line for the downloaded copy: `Skills: latest (abc1234, 2 Dec)`. */
+export function latestSkillsText(sha: string, date: string): string {
+	const day = shortDate(date);
+	return `Skills: latest (${sha.slice(0, 7)}${day ? `, ${day}` : ''})`;
+}
 /** The `badSkillsPath` text of a state with no reason given. */
 export const BAD_SKILLS_PATH_TEXT = BAD_SKILLS_PATH_TEXTS.notCheckout;
 export const LOCAL_SKILLS_TEXT = 'Skills: local copy';
@@ -830,7 +865,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | undefined {
 	if (!isObject(v) || v.type !== 'state' || !isString(v.access) || !ACCESS.includes(v.access) || !isString(v.status) || !STATUS.includes(v.status)
 		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint) || !isNullableString(v.testHint)
-		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== null)
+		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== 'latest' && v.skills !== null)
 		|| !(v.skillsProblem === null || (isString(v.skillsProblem) && Object.hasOwn(BAD_SKILLS_PATH_TEXTS, v.skillsProblem)))
 		|| !isString(v.model) || !isNullableString(v.modelNotAllowed) || !isNullableString(v.host) || !isNullableString(v.accessMessage)
 		|| !(v.accessOrigin === null || v.accessOrigin === 'run' || v.accessOrigin === 'test')) {
@@ -840,11 +875,15 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 	const turns = parseList(v.turns, parseTurn);
 	const runtime = parseRuntime(v.runtime);
 	const stage = parseStage(v.stage);
-	if (questions === undefined || turns === undefined || runtime === undefined || stage === undefined) {
+	const latest = v.skillsLatest;
+	// Story 10: the downloaded copy's commit with `latest`, and only then.
+	const skillsLatest = v.skills !== 'latest' ? (latest === null ? null : undefined)
+		: isObject(latest) && isString(latest.sha) && /^[0-9a-f]{7,40}$/.test(latest.sha) && isString(latest.date) ? { sha: latest.sha, date: latest.date } : undefined;
+	if (questions === undefined || turns === undefined || runtime === undefined || stage === undefined || skillsLatest === undefined) {
 		return undefined;
 	}
 	return {
-		type: 'state', access: v.access as AssistantAccess, platform: v.platform, runtime, skills: v.skills, skillsProblem: v.skillsProblem as SkillsPathProblem | null,
+		type: 'state', access: v.access as AssistantAccess, platform: v.platform, runtime, skills: v.skills, skillsProblem: v.skillsProblem as SkillsPathProblem | null, skillsLatest,
 		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, testHint: v.testHint, questions, error: v.error,
 		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin,
 	};
@@ -864,6 +903,7 @@ export function parseAssistantWebviewMessage(v: unknown): AssistantWebviewMessag
 		case 'openSettingsRequested':
 		case 'installRuntimeRequested':
 		case 'updateRuntimeRequested':
+		case 'tryLatestSkillsRequested':
 		case 'newConversation':
 			return { type: v.type };
 		case 'runRequested':

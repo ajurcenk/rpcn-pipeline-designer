@@ -13,7 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
 	INSTALL_RUNTIME_LABEL, RETRY_LABEL, RUNTIME_INSTALLING_TEXT, RUNTIME_MISSING_TEXT, runtimeFailedText, runtimeOutdatedText, UPDATE_RUNTIME_LABEL,
-	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, unavailableText, NO_UV_TEXT, OPEN_SETTINGS_LABEL,
+	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, latestSkillsText, shortDate, TRY_LATEST_SKILLS_LABEL, unavailableText, NO_UV_TEXT, OPEN_SETTINGS_LABEL,
 	NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_WORKSPACE_TEXT, orderOptions, stoppedText, parseAssistantHostMessage, parseAssistantWebviewMessage, SET_UP_ACCESS_LABEL, STOPPED_TEXT,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
 	NEW_CONVERSATION_LABEL, ALLOW_ONCE_LABEL, allowSessionLabel, ALWAYS_ASKS_TEXT, COPY_COMMAND_LABEL, COPY_PATH_LABEL, DENY_LABEL, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView, type AssistantWebviewMessage,
@@ -27,7 +27,7 @@ let root: Root;
 let posted: AssistantWebviewMessage[];
 
 const IDLE: AssistantStateMessage = {
-	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, status: 'idle',
+	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, skillsLatest: null, status: 'idle',
 	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', testHint: 'Build the pipeline first (/build)', questions: null, error: null,
 	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
 };
@@ -433,6 +433,31 @@ describe('AssistantView', () => {
 		}
 		expect(texts.size).toBe(4);
 		expect(BAD_SKILLS_PATH_TEXTS.inWorkspace).toMatch(/workspace/);
+	});
+
+	it('story 10 NO_COPY: no downloaded copy: its text and Try the latest skills…; REVERT: the latest line, then none for bundled', async () => {
+		await send({ ...IDLE, access: 'badSkillsPath', skills: null, skillsProblem: 'noDownload' });
+		expect(host.querySelector('.rpcn-assistant-state-body')?.textContent).toBe('No downloaded skills: run Try the latest skills…');
+		expect(button(OPEN_SETTINGS_LABEL)).toBeUndefined();
+		await click(button(TRY_LATEST_SKILLS_LABEL)!);
+		expect(posted.at(-1)).toEqual({ type: 'tryLatestSkillsRequested' });
+		await send({ ...IDLE, skills: 'latest', skillsLatest: { sha: 'abc1234', date: '2026-12-02T10:00:00Z' } });
+		expect(host.querySelector('.rpcn-assistant-skills')?.textContent).toBe('Skills: latest (abc1234, 2 Dec)');
+		await send(IDLE);
+		expect(host.querySelector('.rpcn-assistant-skills')).toBeNull();
+	});
+
+	it('story 10: the latest line\'s text; the state carries the commit with latest only', () => {
+		expect(latestSkillsText('abc1234def', '2026-12-02T23:59:00Z')).toBe('Skills: latest (abc1234, 2 Dec)');
+		expect(latestSkillsText('abc1234', '')).toBe('Skills: latest (abc1234)');
+		expect(shortDate('2026-01-31T00:00:00Z', true)).toBe('31 Jan 2026');
+		expect(shortDate('nope')).toBe('');
+		const latest = { ...IDLE, skills: 'latest', skillsLatest: { sha: 'abc1234', date: '2026-12-02T10:00:00Z' } };
+		expect(parseAssistantHostMessage(latest)).toEqual(latest);
+		expect(parseAssistantHostMessage({ ...latest, skillsLatest: { sha: 'ABC', date: '' } })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, skillsLatest: latest.skillsLatest })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...IDLE, access: 'badSkillsPath', skills: null, skillsProblem: 'noDownload' })?.skillsProblem).toBe('noDownload');
+		expect(parseAssistantWebviewMessage({ type: 'tryLatestSkillsRequested' })).toEqual({ type: 'tryLatestSkillsRequested' });
 	});
 
 	it('manual check 3: a copy with a selection in the view posts copyText (prevented); none: left alone; in the composer its selection', async () => {

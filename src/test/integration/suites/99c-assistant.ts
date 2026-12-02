@@ -24,7 +24,7 @@ import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMA
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
-	answerText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
+	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
 import { agentSdkHost } from '../../../adapters/assistant/agentSdkHost';
 import { hostPlatform } from '../../../adapters/assistant/platform';
@@ -42,7 +42,13 @@ import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi,
 import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
 import { RPCN_TOOL_NAMES } from '../../../adapters/assistant/rpcnTools';
-import { FakeProxy, FakeRegistry, fakeRuntime, SDK, tarball, tarballPath } from '../../helpers/fakeRegistry';
+import { FakeProxy, FakeRegistry, fakeRuntime, SDK, selfSignedCert, tarball, tarballPath } from '../../helpers/fakeRegistry';
+import { registryAgent } from '../../../adapters/assistant/runtime';
+import { FakeGitHub, randomSha, skillsTarball, type SkillsTarballOptions } from '../../helpers/fakeGitHub';
+import {
+	BAD_REPOSITORY_TEXT, RUNS_CODE_TEXT, SKILLS_BUSY_TEXT, SKILLS_TRYING_TEXT, TRY_LATEST_SKILLS_COMMAND, USE_BUNDLED_SKILLS_COMMAND, USE_THESE_SKILLS, type AssistantSkillsUi, type TrySkillsOutcome, type UseBundledOutcome,
+} from '../../../adapters/vscode/assistantSkills';
+import { notCopyText, SAME_SKILLS_TEXT } from '../../../adapters/assistant/skillsDownload';
 import { EXTENSION_ID, userFilesHolding, waitFor, waitForAsync } from '../helpers';
 
 // Not sk-, so only the key mask itself can catch it. Random-looking throughout: the leak scan looks for any
@@ -162,6 +168,10 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 	const setSkillsPath = async (value: string | undefined) => {
 		await vscode.workspace.getConfiguration('redpandaConnect.assistant').update('skillsPath', value, vscode.ConfigurationTarget.Global);
 	};
+	/** Story 10: `redpandaConnect.assistant.skillsSource` in the user settings (`undefined`: removed). */
+	const setSkillsSource = async (value: string | undefined) => {
+		await vscode.workspace.getConfiguration('redpandaConnect.assistant').update('skillsSource', value, vscode.ConfigurationTarget.Global);
+	};
 	/** Story 8.2: a local copy of the bundled skills (a checkout's layout: `.claude-plugin/` and `skills/`). */
 	const localSkills = (): string => {
 		const dir = path.join(root, 'local-rpcn-skills');
@@ -229,6 +239,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		view().forgetSessionForTest();
 		assistant().setHostFactory(undefined);
 		await setSkillsPath(undefined);
+		await setSkillsSource(undefined);
 		await assistant().setAccessForTest({ key: null, model: null, baseUrl: null, auth: null, binary: null, workspace: null, uv: null });
 		view().idleTimeoutMs = undefined;
 		view().ui = originalViewUi;
@@ -289,6 +300,12 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		const skillsPath = props['redpandaConnect.assistant.skillsPath'] as { default?: unknown; markdownDescription?: string };
 		assert.strictEqual(skillsPath.default, '');
 		assert.ok(skillsPath.markdownDescription?.includes('run without asking'), skillsPath.markdownDescription);
+		// Story 10: the skills source and repository; Try the latest skills… and Use the bundled skills.
+		assert.deepStrictEqual(props['redpandaConnect.assistant.skillsSource'].enum, ['bundled', 'latest', 'path']);
+		assert.strictEqual(props['redpandaConnect.assistant.skillsSource'].default, 'bundled');
+		assert.strictEqual(props['redpandaConnect.assistant.skillsRepository'].default, 'ajurcenk/rpcn-skills');
+		assert.deepStrictEqual([TRY_LATEST_SKILLS_COMMAND, USE_BUNDLED_SKILLS_COMMAND].map((id) => c.commands.find((x) => x.command === id)?.title),
+			['Try the latest skills…', 'Use the bundled skills']);
 	});
 
 	test('NO_KEY: no key: the view says access isn\'t set up and offers the set-up; nothing starts. Escape stores nothing; the set-up stores the key', async () => {
@@ -2217,6 +2234,403 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		});
 	});
 
+	// Story 10: Try the latest skills… and Use the bundled skills, against the local fake GitHub (every row of
+	// the plan's matrix but ACTIVE_RULE, which is in the fake model's suite).
+	suite('the latest skills (story 10)', () => {
+		const skills = () => assistant().skills;
+		let github: FakeGitHub;
+		let dlRoot: string;
+		let originalSkillsUi: AssistantSkillsUi;
+		/** The confirm's answer (`undefined`: Cancel), and what it was shown. */
+		let confirmWith: string | undefined = USE_THESE_SKILLS;
+		const confirms: { readonly message: string; readonly detail: string }[] = [];
+		const progressTitles: string[] = [];
+		const bundled = () => bundledSkillsDir(vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri);
+		const tryLatest = () => vscode.commands.executeCommand<TrySkillsOutcome>(TRY_LATEST_SKILLS_COMMAND);
+		const useBundled = () => vscode.commands.executeCommand<UseBundledOutcome>(USE_BUNDLED_SKILLS_COMMAND);
+		const source = () => vscode.workspace.getConfiguration('redpandaConnect.assistant').inspect('skillsSource')?.globalValue;
+		/** What `dlRoot` holds (sha folders and leftovers). */
+		const held = () => (fs.existsSync(dlRoot) ? fs.readdirSync(dlRoot).sort() : []);
+		/** A newer valid copy at a new sha on the fake GitHub, with `titles` since the bundled copy. */
+		const serveNewer = (options: SkillsTarballOptions = {}, titles: readonly string[] = ['feat: one', 'fix: two', 'docs: three']): string => {
+			const sha = randomSha();
+			github.head = { sha, date: '2026-12-02T10:20:30Z' };
+			github.tarballs.set(sha, skillsTarball(bundled(), sha, options));
+			github.compare.set(`${skills().bundledSha()}...${sha}`, { titles });
+			return sha;
+		};
+		/** Switches to a newer copy (TRY_OK's path); resolves with its sha. */
+		const switched = async (): Promise<string> => {
+			const sha = serveNewer();
+			assert.strictEqual(await tryLatest(), 'switched', shown.join('\n'));
+			return sha;
+		};
+
+		suiteSetup(async () => {
+			github = new FakeGitHub();
+			await github.start();
+			originalSkillsUi = skills().ui;
+			skills().ui = {
+				confirm: async (message, detail) => {
+					confirms.push({ message, detail });
+					return confirmWith;
+				},
+				progress: async (title, task) => {
+					progressTitles.push(title);
+					return task(() => undefined);
+				},
+				showInfo: async (m) => shown.push(m),
+				showError: async (m) => shown.push(m),
+			};
+		});
+		suiteTeardown(async () => {
+			skills().ui = originalSkillsUi;
+			await skills().setForTest({ endpoints: null, root: null, proxy: null, idleTimeoutMs: null, record: null });
+			await setSkillsSource(undefined);
+			await github?.stop();
+		});
+		setup(async () => {
+			github.reset();
+			dlRoot = path.join(root, 'rpcn-skills-downloads');
+			fs.rmSync(dlRoot, { recursive: true, force: true });
+			confirmWith = USE_THESE_SKILLS;
+			confirms.length = 0;
+			progressTitles.length = 0;
+			await setSkillsSource(undefined);
+			await skills().setForTest({ endpoints: github.endpoints, root: dlRoot, proxy: {}, idleTimeoutMs: null, agentFor: null, record: null });
+			await assistant().setAccessForTest({ key: KEY, binary });
+		});
+		teardown(async () => {
+			await setSkillsSource(undefined);
+			await setSkillsPath(undefined);
+		});
+
+		test('TRY_OK, CHANGES: the newer copy confirmed: in storage, skillsSource latest, the line names the sha; the next run uses it', async () => {
+			assert.strictEqual(state().skills, 'bundled');
+			const sha = serveNewer({ version: '0.2.0' });
+			assert.strictEqual(await tryLatest(), 'switched', shown.join('\n'));
+			assert.strictEqual(confirms.length, 1);
+			const { message, detail } = confirms[0];
+			assert.ok(message.includes(sha.slice(0, 7)) && message.includes('2 Dec 2026'), message);
+			for (const text of ['Version 0.2.0 (plugin.json)', sha.slice(0, 7), 'not a reviewed release', 'Changes since the bundled copy:', '  • docs: three', '  • fix: two', '  • feat: one', RUNS_CODE_TEXT]) {
+				assert.ok(detail.includes(text), `${text} in ${detail}`);
+			}
+			assert.ok(detail.indexOf('docs: three') < detail.indexOf('feat: one'), 'the newest change first');
+			assert.ok(!detail.includes('The body.'), 'titles only');
+			assert.deepStrictEqual(held(), [sha], 'the copy, and no staging left');
+			const copy = path.join(dlRoot, sha);
+			assert.ok(fs.existsSync(path.join(copy, 'skills', 'rpcn-design', 'scripts', 'rpcn_check.py')));
+			assert.deepStrictEqual(fs.readdirSync(copy).sort(), ['.claude-plugin', 'skills'], 'only skills/ and .claude-plugin/ kept');
+			assert.strictEqual(source(), 'latest');
+			assert.deepStrictEqual(skills().record(), { sha, date: '2026-12-02T10:20:30Z', version: '0.2.0' });
+			assert.ok(await waitFor(() => state().skills === 'latest', 5_000), JSON.stringify(state()));
+			assert.deepStrictEqual(state().skillsLatest, { sha: sha.slice(0, 7), date: '2026-12-02T10:20:30Z' });
+			assert.strictEqual(latestSkillsText(state().skillsLatest!.sha, state().skillsLatest!.date), `Skills: latest (${sha.slice(0, 7)}, 2 Dec)`);
+			// GitHub was asked as the plan says: the API's media type and the extension's name; no credentials.
+			assert.deepStrictEqual(github.requestsOf('head').length, 1);
+			assert.deepStrictEqual(github.requestsOf('tarball'), [`/ajurcenk/rpcn-skills/tar.gz/${sha}`]);
+			for (const r of github.requests) {
+				assert.strictEqual(r.headers['user-agent'], 'rpcn-pipeline-designer');
+				assert.strictEqual(r.headers.accept, 'application/vnd.github+json');
+				assert.strictEqual(r.headers.authorization, undefined);
+			}
+			const hosts = new FakeAssistantHosts(happyScript());
+			assistant().setHostFactory(hosts.factory);
+			const { done } = await startRun();
+			assert.ok(await waitFor(() => state().status === 'question', 10_000), JSON.stringify(state()));
+			await answerPicks();
+			assert.strictEqual(await done, 'done');
+			assert.strictEqual(hosts.last?.config.skillsDir, copy, 'the run\'s skills copy');
+			assert.ok(api().outputLines().some((l) => l.includes('a design run started') && l.includes(`the latest skills ${sha.slice(0, 7)}`)), 'the start log names the copy');
+			// A newer one again: the changes are since the copy in use; the older copy stays (this window's runs used it).
+			const next = randomSha();
+			github.head = { sha: next, date: '2026-12-03T00:00:00Z' };
+			github.tarballs.set(next, skillsTarball(bundled(), next));
+			github.compare.set(`${sha}...${next}`, { titles: Array.from({ length: 25 }, (_, i) => `change ${i + 1}`), total: 30 });
+			assert.strictEqual(await tryLatest(), 'switched');
+			const second = confirms[1].detail;
+			assert.ok(second.includes('Changes since the copy in use:') && second.includes('  • change 25') && !second.includes('  • change 5\n') && second.includes('  …and 10 more'), second);
+			assert.deepStrictEqual(held(), [`${sha}.${process.pid}`, next, sha].sort(), 'the older copy kept, with this window\'s record of it');
+		});
+
+		test('TRY_CANCEL: Cancel at the confirm: nothing changed; the staging removed', async () => {
+			serveNewer();
+			confirmWith = undefined;
+			assert.strictEqual(await tryLatest(), 'cancelled');
+			assert.strictEqual(confirms.length, 1, 'asked');
+			assert.deepStrictEqual(held(), [], 'no copy, no staging');
+			assert.strictEqual(source(), undefined);
+			assert.strictEqual(skills().record(), undefined);
+			assert.strictEqual(state().skills, 'bundled');
+		});
+
+		test('SAME: the latest sha is the one in use: "You already use the latest skills"; no download (the bundled copy\'s sha too)', async () => {
+			const sha = await switched();
+			github.requests.length = 0;
+			confirms.length = 0;
+			shown.length = 0;
+			assert.strictEqual(await tryLatest(), 'same');
+			assert.deepStrictEqual(shown, [SAME_SKILLS_TEXT]);
+			assert.strictEqual(SAME_SKILLS_TEXT, 'You already use the latest skills.');
+			assert.deepStrictEqual(github.requestsOf('tarball'), [], 'no download');
+			assert.strictEqual(confirms.length, 0, 'nothing asked');
+			assert.deepStrictEqual(held(), [sha]);
+			await useBundled();
+			github.head = { sha: skills().bundledSha()!, date: '2026-12-01T00:00:00Z' };
+			assert.strictEqual(await tryLatest(), 'same', 'the bundled copy is the newest commit');
+			assert.deepStrictEqual(github.requestsOf('tarball'), []);
+		});
+
+		test('NET_FAIL: a 500, a 403 rate limit, an unreachable GitHub and a timeout: a message; the current copy kept', async () => {
+			const sha = await switched();
+			const kept = () => {
+				assert.strictEqual(source(), 'latest');
+				assert.strictEqual(skills().record()?.sha, sha);
+				assert.deepStrictEqual(held(), [sha], 'the copy in use kept, no staging left');
+				assert.strictEqual(state().skills, 'latest');
+			};
+			serveNewer();
+			const failed = async (expected: RegExp) => {
+				shown.length = 0;
+				assert.strictEqual(await tryLatest(), 'failed');
+				assert.strictEqual(shown.length, 1, shown.join('\n'));
+				assert.match(shown[0], expected);
+				assert.ok(shown[0].endsWith('The skills in use are kept.'), shown[0]);
+				assert.ok(api().outputLines().some((l) => l.startsWith('Assistant: the latest skills were not used:')));
+				kept();
+			};
+			github.failStatus.set('head', 500);
+			await failed(/^GitHub answered 500\./);
+			github.failStatus.clear();
+			github.failStatus.set('tarball', 500);
+			await failed(/^GitHub answered 500 for the skills' archive\./);
+			github.failStatus.clear();
+			github.rateLimited = true;
+			await failed(/^GitHub's rate limit was reached; try again after \d\d:\d\d UTC\./);
+			github.rateLimited = false;
+			await skills().setForTest({ endpoints: { api: 'http://127.0.0.1:1', codeload: 'http://127.0.0.1:1' } });
+			await failed(/^Couldn't reach GitHub: .*ECONNREFUSED/);
+			await skills().setForTest({ endpoints: github.endpoints, idleTimeoutMs: 300 });
+			github.hang = true;
+			await failed(/^Couldn't reach GitHub: GitHub did not answer in time\./);
+		});
+
+		test('BAD_TAR: a link entry, or a .. path: refused; the current copy kept', async () => {
+			for (const extra of [
+				{ name: 'skills/rpcn-design/evil', type: '2', linkname: '/etc/passwd' },
+				{ name: 'README-link', type: '2', linkname: 'README.md' },
+				{ name: 'skills/../../escape.txt', content: 'x' },
+			]) {
+				serveNewer({ extra: [extra] });
+				shown.length = 0;
+				assert.strictEqual(await tryLatest(), 'failed', extra.name);
+				assert.match(shown[0], /^The download was refused: the archive is unsafe: /, shown[0]);
+				assert.deepStrictEqual(held(), [], 'nothing kept');
+				assert.strictEqual(source(), undefined);
+				assert.ok(!fs.existsSync(path.join(root, 'escape.txt')) && !fs.existsSync(path.join(dlRoot, 'escape.txt')));
+			}
+			assert.strictEqual(confirms.length, 0, 'nothing asked');
+		});
+
+		test('MISSING: the tarball lacks rpcn-test/SKILL.md (or a skill\'s rpcn_check.py): "The download is not a skills copy"; kept', async () => {
+			const sha = await switched();
+			for (const missing of ['skills/rpcn-test/SKILL.md', 'skills/rpcn-author/scripts/rpcn_check.py']) {
+				serveNewer({ omit: [missing] });
+				shown.length = 0;
+				assert.strictEqual(await tryLatest(), 'failed');
+				assert.strictEqual(shown[0], `${notCopyText(missing)} The skills in use are kept.`);
+				assert.ok(shown[0].startsWith('The download is not a skills copy'), shown[0]);
+				assert.deepStrictEqual(held(), [sha]);
+				assert.strictEqual(skills().record()?.sha, sha);
+			}
+		});
+
+		test('OLD_BINARY: MIN_VERSION_STR 4.130.0, binary 4.112.0: the needs-newer message; kept', async () => {
+			serveNewer({ minVersion: '4.130.0' });
+			assert.strictEqual(await tryLatest(), 'failed');
+			assert.strictEqual(shown.at(-1), 'These skills need Redpanda Connect ≥ 4.130.0; yours is 4.112.0. The skills in use are kept.');
+			assert.deepStrictEqual(held(), []);
+			assert.strictEqual(source(), undefined);
+			// 4.112.0 itself is enough.
+			serveNewer({ minVersion: '4.112.0' });
+			assert.strictEqual(await tryLatest(), 'switched');
+			assert.ok(confirms.at(-1)!.detail.includes('It needs Redpanda Connect 4.112.0 or newer.'));
+		});
+
+		test('REVERT: Use the bundled skills: skillsSource bundled; the line gone; the downloaded copy stays on disk', async () => {
+			const sha = await switched();
+			assert.ok(await waitFor(() => state().skills === 'latest', 5_000));
+			assert.strictEqual(await useBundled(), 'bundled');
+			assert.strictEqual(source(), 'bundled');
+			assert.ok(await waitFor(() => state().skills === 'bundled', 5_000), JSON.stringify(state()));
+			assert.strictEqual(state().skillsLatest, null);
+			assert.deepStrictEqual(held(), [sha], 'kept until the next Try');
+			const hosts = new FakeAssistantHosts(happyScript());
+			assistant().setHostFactory(hosts.factory);
+			const { done } = await startRun();
+			assert.ok(await waitFor(() => state().status === 'question', 10_000));
+			await answerPicks();
+			assert.strictEqual(await done, 'done');
+			assert.strictEqual(hosts.last?.config.skillsDir, bundled());
+		});
+
+		test('NO_COPY: skillsSource latest, the copy deleted (or never downloaded): badSkillsPath with the no-download text and its button', async () => {
+			const sha = await switched();
+			fs.rmSync(path.join(dlRoot, sha), { recursive: true, force: true });
+			assert.ok(await waitFor(() => state().access === 'badSkillsPath', 5_000), JSON.stringify(state()));
+			assert.strictEqual(state().skillsProblem, 'noDownload');
+			assert.strictEqual(state().skills, null);
+			assert.strictEqual(BAD_SKILLS_PATH_TEXTS.noDownload, 'No downloaded skills: run Try the latest skills…');
+			const hosts = new FakeAssistantHosts(happyScript());
+			assistant().setHostFactory(hosts.factory);
+			// `posted` is capped: the new messages are those after the last one before the run.
+			const mark = view().posted.at(-1);
+			assert.strictEqual(await view().run(REQUEST), 'badSkillsPath');
+			assert.strictEqual(hosts.made.length, 0, 'nothing starts');
+			// The webview is told: the copy is checked again before the run, and the state posted.
+			const posted = view().posted.slice(mark ? view().posted.lastIndexOf(mark) + 1 : 0);
+			assert.ok(posted.length > 0 && posted.every((m) => m.access === 'badSkillsPath' && m.skillsProblem === 'noDownload' && m.skills === null), JSON.stringify(posted.map((m) => [m.access, m.skillsProblem])));
+			// Its button runs Try the latest skills… (the same sha is no longer the one in use: downloaded again).
+			await view().receive({ type: 'tryLatestSkillsRequested' });
+			assert.deepStrictEqual(held(), [sha]);
+			assert.ok(await waitFor(() => state().access === 'ready', 5_000), JSON.stringify(state()));
+			// Never downloaded: the same state.
+			await skills().setForTest({ record: null });
+			assert.ok(await waitFor(() => state().skillsProblem === 'noDownload', 5_000), JSON.stringify(state()));
+		});
+
+		test('LEGACY_PATH: only skillsPath set: treated as path; skillsSource path with an empty skillsPath: badSkillsPath', async () => {
+			const local = localSkills();
+			await setSkillsPath(local);
+			assert.ok(await waitFor(() => state().skills === 'local', 5_000), JSON.stringify(state()));
+			await setSkillsSource('bundled');
+			assert.ok(await waitFor(() => state().skills === 'bundled', 5_000), 'skillsSource set wins');
+			await setSkillsSource('path');
+			assert.ok(await waitFor(() => state().skills === 'local', 5_000));
+			await setSkillsPath(undefined);
+			assert.ok(await waitFor(() => state().access === 'badSkillsPath', 5_000), JSON.stringify(state()));
+			assert.strictEqual(state().skillsProblem, 'notFound');
+		});
+
+		test('BUSY: Try or Use during a run: refused, with the wait text; nothing asked or downloaded', async () => {
+			serveNewer();
+			assistant().setHostFactory(new FakeAssistantHosts(happyScript()).factory);
+			const { done } = await startRun();
+			assert.ok(await waitFor(() => state().status === 'question', 10_000));
+			shown.length = 0;
+			assert.strictEqual(await tryLatest(), 'busy');
+			assert.strictEqual(await useBundled(), 'busy');
+			assert.deepStrictEqual(shown, [SKILLS_BUSY_TEXT, SKILLS_BUSY_TEXT]);
+			assert.strictEqual(SKILLS_BUSY_TEXT, 'Wait for the current request to finish.');
+			assert.deepStrictEqual(github.requests, []);
+			assert.strictEqual(source(), undefined);
+			await answerPicks();
+			assert.strictEqual(await done, 'done');
+			// A run that starts while the confirm is up: Use these skills is refused then; nothing changes.
+			const hosts = new FakeAssistantHosts(happyScript());
+			assistant().setHostFactory(hosts.factory);
+			let during: Promise<AssistantRunOutcome> | undefined;
+			const saved = skills().ui;
+			skills().ui = {
+				...saved,
+				confirm: async () => {
+					during = (await startRun()).done;
+					await waitFor(() => state().status === 'question', 10_000);
+					return USE_THESE_SKILLS;
+				},
+			};
+			try {
+				assert.strictEqual(await tryLatest(), 'busy');
+			} finally {
+				skills().ui = saved;
+			}
+			assert.deepStrictEqual(held(), [], 'the staging removed');
+			assert.strictEqual(source(), undefined);
+			await answerPicks();
+			assert.strictEqual(await during, 'done');
+		});
+
+		test('PROXY: an HTTPS proxy set: the API calls and the tarball go through it (8.2\'s agent); the switch succeeds. Refused there: a message, kept', async function () {
+			const cert = selfSignedCert();
+			if (!cert) {
+				this.skip();
+			}
+			const secure = new FakeGitHub();
+			await secure.start(cert);
+			const proxy = new FakeProxy();
+			proxy.accept = true;
+			await proxy.start();
+			try {
+				const sha = randomSha();
+				secure.head = { sha, date: '2026-12-02T10:20:30Z' };
+				secure.tarballs.set(sha, skillsTarball(bundled(), sha));
+				secure.compare.set(`${skills().bundledSha()}...${sha}`, { titles: ['feat: one'] });
+				// 8.2's agent for a non-loopback URL with the proxy set (a loopback target is never proxied), trusting the fake's certificate.
+				await skills().setForTest({ endpoints: secure.endpoints, agentFor: () => registryAgent(new URL('https://api.github.com'), { proxy: proxy.url, ca: [cert!.cert] }) });
+				assert.strictEqual(await tryLatest(), 'switched', shown.join('\n'));
+				const target = new URL(secure.url).host;
+				assert.deepStrictEqual(proxy.connects, [target, target, target], 'commits/HEAD, the tarball and compare, each through the proxy');
+				assert.deepStrictEqual(secure.requests.map((r) => r.url), [`/repos/ajurcenk/rpcn-skills/commits/HEAD`, `/ajurcenk/rpcn-skills/tar.gz/${sha}`, `/repos/ajurcenk/rpcn-skills/compare/${skills().bundledSha()}...${sha}`]);
+				assert.strictEqual(source(), 'latest');
+				assert.deepStrictEqual(held(), [sha]);
+				// A proxy that refuses: a message; the copy in use kept.
+				proxy.accept = false;
+				proxy.connects.length = 0;
+				secure.head = { sha: randomSha(), date: '2026-12-03T00:00:00Z' };
+				assert.strictEqual(await tryLatest(), 'failed');
+				assert.match(shown.at(-1)!, /^Couldn't reach GitHub: .*the proxy refused the connection \(407\)/);
+				assert.deepStrictEqual(proxy.connects, [target], 'through the proxy');
+				assert.deepStrictEqual(held(), [sha]);
+				assert.strictEqual(skills().record()?.sha, sha);
+			} finally {
+				await skills().setForTest({ agentFor: null });
+				await proxy.stop();
+				await secure.stop();
+			}
+		});
+
+		test('BAD_REPOSITORY: skillsRepository not owner/name: Try refused with the reason; nothing downloaded', async () => {
+			const config = () => vscode.workspace.getConfiguration('redpandaConnect.assistant');
+			serveNewer();
+			await config().update('skillsRepository', 'not a repository', vscode.ConfigurationTarget.Global);
+			try {
+				shown.length = 0;
+				assert.strictEqual(await tryLatest(), 'failed');
+				assert.deepStrictEqual(shown, [BAD_REPOSITORY_TEXT]);
+				assert.strictEqual(BAD_REPOSITORY_TEXT, '`redpandaConnect.assistant.skillsRepository` must be owner/name.');
+				assert.deepStrictEqual(github.requests, [], 'nothing asked of GitHub');
+				assert.strictEqual(source(), undefined);
+			} finally {
+				await config().update('skillsRepository', undefined, vscode.ConfigurationTarget.Global);
+			}
+		});
+
+		test('TRY_BUSY: Try and Use the bundled skills during a Try\'s download: refused ("A download of the skills is in progress."); the Try then switches', async () => {
+			const sha = serveNewer();
+			await setSkillsSource('bundled');
+			const saved = skills().ui;
+			const during: (TrySkillsOutcome | UseBundledOutcome)[] = [];
+			skills().ui = {
+				...saved,
+				progress: async (title, task, cancel) => {
+					during.push(await tryLatest(), await useBundled());
+					return saved.progress(title, task, cancel);
+				},
+			};
+			shown.length = 0;
+			try {
+				assert.strictEqual(await tryLatest(), 'switched');
+			} finally {
+				skills().ui = saved;
+			}
+			assert.deepStrictEqual(during, ['busy', 'busy']);
+			assert.deepStrictEqual(shown.slice(0, 2), [SKILLS_TRYING_TEXT, SKILLS_TRYING_TEXT]);
+			assert.strictEqual(SKILLS_TRYING_TEXT, 'A download of the skills is in progress.');
+			assert.strictEqual(source(), 'latest');
+			assert.strictEqual(skills().record()?.sha, sha);
+		});
+	});
+
 	suite('through the Agent SDK and the fake Messages API', () => {
 		let fakeApi: FakeMessagesApi;
 		let script: string;
@@ -2499,6 +2913,39 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				assert.ok(fakeApi.mainCalls[0].body.includes('rpcn-design'), 'the model sees the rpcn skills');
 			} finally {
 				await setSkillsPath(undefined);
+			}
+		});
+
+		test('story 10 ACTIVE_RULE (fake model): the latest copy active: its rpcn_check.py runs without asking; the bundled copy\'s asks', async () => {
+			const github = new FakeGitHub();
+			await github.start();
+			const dlRoot = path.join(root, 'rpcn-skills-active');
+			fs.rmSync(dlRoot, { recursive: true, force: true });
+			const savedUi = assistant().skills.ui;
+			try {
+				const sha = randomSha();
+				github.head = { sha, date: '2026-12-02T10:20:30Z' };
+				github.tarballs.set(sha, skillsTarball(bundledSkillsDir(vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri), sha));
+				assistant().skills.ui = { confirm: async () => USE_THESE_SKILLS, progress: async (_t, task) => task(() => undefined), showInfo: async () => undefined, showError: async (m) => shown.push(m) };
+				await assistant().skills.setForTest({ endpoints: github.endpoints, root: dlRoot, proxy: {}, record: null });
+				assert.strictEqual(await vscode.commands.executeCommand(TRY_LATEST_SKILLS_COMMAND), 'switched', shown.join('\n'));
+				assert.ok(await waitFor(() => state().skills === 'latest', 5_000), JSON.stringify(state()));
+				const latestScript = path.join(dlRoot, sha, 'skills', 'rpcn-design', 'scripts', 'rpcn_check.py');
+				fakeApi.turns = [
+					{ tool: 'Bash', input: { command: `uv run ${latestScript} binary`, description: 'Check the binary' } },
+					{ tool: 'Bash', input: { command: `uv run ${script} list`, description: 'List the components' } },
+				];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				const check = fakeApi.results.get(toolUseId(0));
+				assert.ok(check && !check.isError && /\\?"ok\\?":\s*true/.test(check.text), `the latest copy's check ran: ${JSON.stringify(check)}`);
+				assert.strictEqual(approvals.length, 1, JSON.stringify(approvals));
+				assert.ok(approvals[0].includes(path.join('assets', 'rpcn-skills', 'skills', 'rpcn-design', 'scripts', 'rpcn_check.py')), `the bundled copy's script asks: ${approvals[0]}`);
+				assert.ok(fakeApi.results.get(toolUseId(1))?.isError, 'denied');
+			} finally {
+				assistant().skills.ui = savedUi;
+				await assistant().skills.setForTest({ endpoints: null, root: null, proxy: null, record: null });
+				await setSkillsSource(undefined);
+				await github.stop();
 			}
 		});
 

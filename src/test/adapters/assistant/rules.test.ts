@@ -56,6 +56,19 @@ suite('assistant rules (story 8.1)', () => {
 		assert.ok(!isRpcnCheckCall(undefined, ws, skills));
 	});
 
+	test('story 10: a skills copy under a folder with a space: its script quoted (single or double) is allowed; unquoted it asks', () => {
+		const spaced = path.join(root, 'Application Support', 'rpcn-skills', 'abc');
+		const spacedScript = path.join(spaced, 'skills', 'rpcn-design', 'scripts', 'rpcn_check.py');
+		fs.mkdirSync(path.dirname(spacedScript), { recursive: true });
+		fs.writeFileSync(spacedScript, 'print("ok")\n');
+		assert.ok(isRpcnCheckCall(`uv run "${spacedScript}" binary`, ws, spaced), 'double-quoted');
+		assert.ok(isRpcnCheckCall(`uv run '${spacedScript}' lint ${path.join(ws, 'orders.yaml')}`, ws, spaced), 'single-quoted');
+		assert.ok(!isRpcnCheckCall(`uv run ${spacedScript} binary`, ws, spaced), 'unquoted: asks');
+		assert.ok(!isRpcnCheckCall(`uv run "${spacedScript}" binary`, ws, skills), 'quoted, but not the copy in use');
+		assert.ok(!isRpcnCheckCall(`uv run "${spacedScript}" "$HOME"`, ws, spaced), 'an expansion in quotes');
+		assert.ok(!isRpcnCheckCall(`uv run "${spacedScript}`, ws, spaced), 'an unclosed quote');
+	});
+
 	test('review 1: a path argument must resolve inside the workspace or the skills copy, else the call asks', () => {
 		assert.ok(isRpcnCheckCall(`uv run ${script} lint ${path.join(ws, 'orders.yaml')}`, ws, skills), 'inside the workspace');
 		assert.ok(isRpcnCheckCall(`uv run ${script} lint orders.yaml`, ws, skills), 'a bare name');

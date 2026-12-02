@@ -46,6 +46,7 @@ import { parseYaml } from './core/yamlPath';
 import { AssistantAccess } from './adapters/vscode/assistantAccess';
 import { AssistantView, maskHome } from './adapters/vscode/assistantView';
 import { AssistantRuntime } from './adapters/vscode/assistantRuntime';
+import { AssistantSkills } from './adapters/vscode/assistantSkills';
 import { agentSdkHost } from './adapters/assistant/agentSdkHost';
 
 const OUTPUT_CHANNEL_NAME = 'Redpanda Connect';
@@ -153,6 +154,8 @@ export interface ExtensionApi {
 		setAccessForTest: AssistantView['setAccessForTest'];
 		/** Story 8.2: the assistant runtime (its UI, the test overrides, install, remove and cancel). */
 		readonly runtime: Pick<AssistantRuntime, 'ui' | 'setForTest' | 'install' | 'remove' | 'cancel' | 'view' | 'root' | 'manifest' | 'busy' | 'onDidChange' | 'termsDetail'>;
+		/** Story 10: the latest skills (its UI, the test overrides, the two commands' work, the record). */
+		readonly skills: Pick<AssistantSkills, 'ui' | 'setForTest' | 'tryLatest' | 'useBundled' | 'cancel' | 'root' | 'record' | 'latestCopy' | 'busy' | 'bundledSha' | 'repository'>;
 	};
 	/** Lines written to the output channel by this extension, in order. */
 	outputLines(): readonly string[];
@@ -483,7 +486,21 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		...(devRuntime ? { devModules: path.join(context.extensionUri.fsPath, 'node_modules') } : {}),
 		running: () => assistantRunning(),
 	});
+	// Story 10: the latest skills from GitHub (Try the latest skills…, Use the bundled skills).
+	let assistantSkillsInUse: () => { readonly kind: string; readonly sha?: string } = () => ({ kind: 'bundled' });
+	let assistantBinaryVersion: () => string | undefined = () => undefined;
+	const assistantSkills = new AssistantSkills({
+		extensionUri: context.extensionUri,
+		storageDir: context.globalStorageUri.fsPath,
+		globalState: context.globalState,
+		log,
+		mask: (text) => maskHome(assistantAccess.mask(text), [os.homedir(), process.env.HOME ?? '']),
+		running: () => assistantRunning(),
+		binaryVersion: () => assistantBinaryVersion(),
+		inUse: () => assistantSkillsInUse(),
+	});
 	const assistantView = new AssistantView({
+		skills: assistantSkills,
 		runtime: assistantRuntime,
 		extensionUri: context.extensionUri,
 		storageDir: context.globalStorageUri.fsPath,
@@ -496,7 +513,16 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		graphHidden: (uri) => graphPanels.isHidden(uri),
 	});
 	assistantRunning = () => assistantView.running;
-	context.subscriptions.push(assistantAccess, ...assistantAccess.register(), assistantRuntime, ...assistantRuntime.register(), assistantView, ...assistantView.register());
+	assistantSkillsInUse = () => {
+		const copy = assistantView.skills();
+		return copy.kind === 'latest' ? { kind: copy.kind, sha: copy.sha } : { kind: copy.kind };
+	};
+	assistantBinaryVersion = () => {
+		const binary = assistantView.currentBinary();
+		return binary.kind === 'ok' ? binary.version : undefined;
+	};
+	context.subscriptions.push(assistantAccess, ...assistantAccess.register(), assistantRuntime, ...assistantRuntime.register(), assistantSkills, ...assistantSkills.register(),
+		assistantView, ...assistantView.register());
 
 	return {
 		redpandaConnect,
@@ -518,6 +544,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 					setHostFactory: (factory) => assistantView.setHostFactory(factory),
 					setAccessForTest: (next) => assistantView.setAccessForTest(next),
 					runtime: assistantRuntime,
+					skills: assistantSkills,
 				} } : {}),
 		outputLines: () => [...lines],
 	};

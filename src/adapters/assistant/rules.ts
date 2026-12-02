@@ -63,7 +63,6 @@ export interface BoundaryContext {
 	readonly agentTmpDir?: string;
 }
 
-const RPCN_CHECK = /^uv run (\S+\/rpcn_check\.py) [a-z][a-z-]*(?:\s|$)/;
 /** Shell metacharacters: with any of these a command can chain, substitute, expand or redirect. */
 const SHELL_META = /[;&|`$<>(){}\\\n\r*?![\]~#]/;
 const WRITE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -110,15 +109,22 @@ export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string
 	if (SHELL_META.test(c)) {
 		return false;
 	}
-	const m = RPCN_CHECK.exec(c);
+	// Story 10: quote-aware (a skills copy under a folder with a space, macOS's `Application Support`, is
+	// quoted): `uv run <script> <subcommand> …`, every token a plain word.
+	const tokens = tokenize(c);
+	if (!tokens || tokens.some((t) => t.kind !== 'word' || t.expands)) {
+		return false;
+	}
+	const words = tokens.map((t) => (t.kind === 'word' ? t.text : ''));
+	const scriptPath = words[2] ?? '';
 	// Review 18: the script path is absolute (as the skills run it), never relative to the cwd.
-	if (!m || !path.isAbsolute(m[1])) {
+	if (words[0] !== 'uv' || words[1] !== 'run' || !/\/rpcn_check\.py$/.test(scriptPath) || !/^[a-z][a-z-]*$/.test(words[3] ?? '') || !path.isAbsolute(scriptPath)) {
 		return false;
 	}
 	let script: string;
 	let root: string;
 	try {
-		script = fs.realpathSync(m[1]);
+		script = fs.realpathSync(scriptPath);
 		root = fs.realpathSync(path.resolve(skillsDir));
 	} catch {
 		return false;
@@ -128,7 +134,7 @@ export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string
 	}
 	// Review 1: every argument that is a path (absolute, or with a `/` or `..`; an option's `=` value too)
 	// resolves inside the workspace or the skills copy; one that does not makes the call ask.
-	const args = c.slice(m[0].length).split(/\s+/).filter((a) => a !== '');
+	const args = words.slice(4).filter((a) => a !== '');
 	return args.every((arg) => {
 		const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
 		if (!path.isAbsolute(value) && !value.includes('/') && !value.split(/[\\/]/).includes('..') && value !== '..') {
