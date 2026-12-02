@@ -21,7 +21,8 @@ Read the note and check each item of the readiness list in
 - say in the reply that the note is not ready, and why (the item that failed)
 - in headless mode the run is still `complete`, with that line in
   `open_questions`. A note is never a required input, so a missing or
-  not-ready note never blocks (AD-8)
+  not-ready note never blocks a build (AD-8). A request to apply a design
+  change is the one exception: it needs a ready note (`change.md` §1)
 
 ## 2. Build from the note
 
@@ -74,7 +75,8 @@ row (or after the separator row when it has none):
 
 Use the Edit tool: `old_string` is the table's current last line,
 `new_string` is that line, a newline, and the new rows. Then set the
-header's `updated:` line to today, in one more Edit. Change nothing else:
+header's `updated:` line to today, in one more Edit (none when it already
+says today). Change nothing else:
 no other line, no blank line, no trailing text after the table.
 
 The note's `inputs` is `[]` or lists files other than the note, so it still

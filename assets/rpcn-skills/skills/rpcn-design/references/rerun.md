@@ -35,7 +35,8 @@ for headless and interactive runs apply to the rewrite as to a new note.
 - **Step 5:** write the whole note in one Write call, as `note-writing.md`
   says, except the header and Deviations below. An open decision the
   request answers leaves Open decisions; one it leaves open stays.
-- **Step 6:** check with `hash --check` as for a new note.
+- **Step 6:** check as for a new note (`note-writing.md`, "Step 6:
+  checking the note").
 
 ## Header
 
@@ -44,8 +45,11 @@ for headless and interactive runs apply to the rewrite as to a new note.
 - `updated`: today.
 - `inputs`: as `handoff-header.md` says. Keep each file the note lists,
   with its hash taken again ("Writing the hashes"), and add a file the
-  request names that the design is now made from. `inputs: []` stays `[]`
-  for a plain request.
+  request names that the design is now made from. Never add a pipeline
+  or any of its files (resources file, `.blobl` files, `.env.example`),
+  even when the request names one: as `describe.md` says, they are never
+  hashed, so a later change doesn't make the note stale. `inputs: []`
+  stays `[]` for a plain request, and for one that names only such files.
 - `artifact`, `format` and `pipeline`: unchanged.
 
 ## Deviations

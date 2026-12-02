@@ -27,7 +27,7 @@ import time
 
 SCHEMA_VERSION = 1
 PLUGIN_VERSION = "0.1.0"
-REFS_VERSION: str | None = None  # set by the release stamp once references exist
+REFS_VERSION: str | None = "4.120.0"  # the newest pin, written by tools/gen_refs.py
 MIN_VERSION_STR = "4.100.0"
 VERSION_TIMEOUT_S = 10
 LINT_TIMEOUT_S = 60
@@ -371,8 +371,9 @@ def cmd_lint(args: argparse.Namespace) -> int:
 
 # Hand-off formats this copy can read: artifact -> the majors it knows. Later
 # epics add an entry next to their own `tools/shared/formats/<artifact>-format.md`.
-# test-report@2 added the Dry run section; @1 stays readable.
-KNOWN_FORMATS = {"design": (1,), "test-report": (1, 2)}
+# test-report@2 added the Dry run section; @1 stays readable. change@1 is
+# rpcn-author's change proposal (change-format.md).
+KNOWN_FORMATS = {"design": (1,), "test-report": (1, 2), "change": (1,)}
 
 HANDOFF_SCALAR_KEYS = (
     "artifact", "format", "pipeline", "status", "produced_by", "rpcn_version", "updated",
@@ -534,10 +535,18 @@ def _hash_files(files: list[str]) -> int:
     return _emit(_envelope("hash", True, None, [], {"hashes": hashes}), EXIT_OK)
 
 
-def _check_handoff(handoff: str) -> int:
-    def fail(message: str, line: int | None = None) -> int:
+def check_handoff(handoff: str) -> tuple[int, list[dict], dict]:
+    """The `hash --check` result for a hand-off file: (exit code, errors, data)."""
+    code, errors, data, _ = _check_handoff_with_body(handoff)
+    return code, errors, data
+
+
+def _check_handoff_with_body(handoff: str) -> tuple[int, list[dict], dict, str | None]:
+    """`check_handoff`, plus the body after the header (None when exit 2)."""
+
+    def fail(message: str, line: int | None = None) -> tuple[int, list[dict], dict, None]:
         err = {"file": handoff, "line": line, "column": None, "message": message}
-        return _emit(_envelope("hash", False, None, [err], {}), EXIT_ENV)
+        return EXIT_ENV, [err], {}, None
 
     if not os.path.isfile(handoff):
         what = "is not a file" if os.path.exists(handoff) else "not found"
@@ -563,7 +572,7 @@ def _check_handoff(handoff: str) -> int:
             current = sha256_file(path) if os.path.isfile(path) else None
         except OSError as exc:
             err = _error(f"cannot read input {item['file']}: {exc.strerror or exc}", file=path)
-            return _emit(_envelope("hash", False, None, [err], {}), EXIT_ENV)
+            return EXIT_ENV, [err], {}, None
         if current is None:
             state = "missing"
             errors.append(_error(f"input missing: {item['file']}", file=path))
@@ -611,7 +620,12 @@ def _check_handoff(handoff: str) -> int:
         "verdict": verdict,
         "pipeline_ready": ready and pipeline_matches and verdict == "pass",
     }
-    return _emit(_envelope("hash", ready, None, errors, data), EXIT_OK if ready else EXIT_CHECK_FAILED)
+    return (EXIT_OK if ready else EXIT_CHECK_FAILED), errors, data, header["body"]
+
+
+def _check_handoff(handoff: str) -> int:
+    code, errors, data = check_handoff(handoff)
+    return _emit(_envelope("hash", code == EXIT_OK, None, errors, data), code)
 
 
 def cmd_hash(args: argparse.Namespace) -> int:
@@ -627,6 +641,139 @@ def cmd_hash(args: argparse.Namespace) -> int:
     if not files:
         return usage("give at least one file to hash, or --check <handoff.md>")
     return _hash_files(files)
+
+
+# --- links: a pipeline's hand-off files in one call ---------------------------
+
+# The hand-off files beside `<dir>/<name>.yaml` (AD-6), by naming convention only.
+LINK_FILES = (("design", ".design.md"), ("test_report", ".test-report.md"), ("change", ".change.md"))
+DEVIATION_COLUMNS = ("section", "what", "why", "date", "resolved")  # design-format.md §Deviations
+DESIGN_CHECK_COLUMNS = ("section", "finding", "result")  # test-report-format.md §Design check
+_FENCE_RE = re.compile(r"^[ \t]{0,3}(?P<fence>`{3,}|~{3,})")
+_TABLE_SEP_RE = re.compile(r"^\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?$")
+_DESIGN_CHECK_LINE_RE = re.compile(r"^[-*][ \t]+Design check:[ \t]*(?P<value>.*?)[ \t]*$")
+
+
+def _section_lines(body: str, heading: str) -> list[str] | None:
+    """The lines of a body's `## <heading>` section, code fences left out; None when absent."""
+    out: list[str] | None = None
+    fence: str | None = None
+    for line in body.splitlines():
+        m = _FENCE_RE.match(line)
+        if fence is not None:
+            if m and m.group("fence")[0] == fence[0] and len(m.group("fence")) >= len(fence) \
+                    and not line.strip()[len(m.group("fence")):].strip():
+                fence = None
+            continue
+        if m:
+            fence = m.group("fence")
+            continue
+        if line.startswith("## ") or line.rstrip() == "##":
+            if out is not None:
+                break
+            if line[3:].strip() == heading:
+                out = []
+            continue
+        if out is not None:
+            out.append(line)
+    return out
+
+
+def _split_row(line: str) -> list[str]:
+    row = line.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", row)]
+
+
+def _table_rows(lines: list[str], columns: tuple[str, ...]) -> list[dict]:
+    """The rows of the first table in `lines`, after its header and separator, by column order."""
+    block: list[str] = []
+    for line in lines:
+        if line.lstrip().startswith("|"):
+            block.append(line.strip())
+        elif block:
+            break
+    if not block:
+        return []
+    rows = block[2:] if len(block) > 1 and _TABLE_SEP_RE.match(block[1]) else block[1:]
+    return [
+        dict(zip(columns, (_split_row(r) + [""] * len(columns))[: len(columns)])) for r in rows
+    ]
+
+
+def _link(path: str) -> tuple[dict, str | None]:
+    """One hand-off file's link entry, and its body when its header parses."""
+    entry: dict = {"file": path, "state": "missing", "reasons": [], "error": None, "check": None}
+    if not os.path.exists(path):  # no file, or a dangling symlink
+        return entry, None
+    folder = os.path.realpath(os.path.dirname(path) or ".")
+    real = os.path.realpath(path)
+    if os.path.commonpath([folder, real]) != folder:
+        entry["state"] = "not_ready"
+        entry["reasons"] = [f"hand-off file is a symlink to {real}, outside {folder}; not read"]
+        return entry, None
+    code, errors, data, body = _check_handoff_with_body(path)
+    if code == EXIT_ENV:
+        entry["state"] = "malformed"
+        entry["error"] = {"message": errors[0]["message"], "line": errors[0]["line"]}
+        return entry, None
+    entry["state"] = "ready" if code == EXIT_OK else "not_ready"
+    entry["reasons"] = [e["message"] for e in errors]
+    entry["check"] = data
+    return entry, body
+
+
+def _pipeline_current(entry: dict, pipeline_file: str) -> bool:
+    inputs = (entry["check"] or {}).get("inputs") or []
+    return bool(inputs) and os.path.normpath(inputs[0]["file"]) == pipeline_file and inputs[0]["state"] == "match"
+
+
+def cmd_links(args: argparse.Namespace) -> int:
+    pipeline: str = args.pipeline
+
+    def usage(message: str) -> int:
+        return _emit(_envelope("links", False, None, [_error(message, file=pipeline)], {}), EXIT_ENV)
+
+    stem, ext = os.path.splitext(pipeline)
+    if ext not in PIPELINE_EXTENSIONS or not os.path.basename(stem):
+        return usage(f"the pipeline must be a {' or '.join(PIPELINE_EXTENSIONS)} file: {pipeline}")
+    if not os.path.isfile(pipeline):
+        what = "is not a file" if os.path.exists(pipeline) else "not found"
+        return usage(f"pipeline {what}: {pipeline}")
+
+    pipeline_file = os.path.basename(pipeline)
+    links: dict[str, dict] = {}
+    for key, suffix in LINK_FILES:
+        entry, body = _link(stem + suffix)
+        if key == "design":
+            rows = None
+            if body is not None:
+                rows = _table_rows(_section_lines(body, "Deviations") or [], DEVIATION_COLUMNS)
+            entry["deviations"] = rows
+            entry["open"] = None if rows is None else sum(
+                1 for r in rows if r["resolved"].strip().lower() == "no"
+            )
+        elif key == "test_report":
+            entry["verdict"] = (entry["check"] or {}).get("verdict")
+            entry["pipeline_current"] = _pipeline_current(entry, pipeline_file)
+            rows, summary = None, None
+            if body is not None:
+                rows = _table_rows(_section_lines(body, "Design check") or [], DESIGN_CHECK_COLUMNS)
+                for line in _section_lines(body, "Summary") or []:
+                    m = _DESIGN_CHECK_LINE_RE.match(line.strip())
+                    if m:
+                        summary = m.group("value")
+                        break
+            entry["design_check"] = rows
+            entry["design_check_summary"] = summary
+        else:
+            entry["pipeline_current"] = _pipeline_current(entry, pipeline_file)
+        links[key] = entry
+    data = {"pipeline": pipeline, "name": os.path.basename(stem), **links}
+    return _emit(_envelope("links", True, None, [], data), EXIT_OK)
 
 
 # --- blobl, list, fields, run, test: the rest of the AD-4 adapter -------------
@@ -1577,6 +1724,11 @@ def build_parser() -> _Parser:
         "--check", metavar="<handoff.md>", help="check this hand-off file's header and input hashes"
     )
     p_hash.set_defaults(func=cmd_hash)
+    p_links = sub.add_parser(
+        "links", help="report a pipeline's design note, test report and change proposal (read-only)"
+    )
+    p_links.add_argument("pipeline", metavar="<pipeline>", help="the pipeline file, <name>.yaml or <name>.yml")
+    p_links.set_defaults(func=cmd_links)
 
     p_blobl = sub.add_parser("blobl", help="run a Bloblang mapping over JSON lines, or check it against its samples")
     p_blobl.add_argument("mapping", metavar="<mapping>", help="Bloblang mapping file")

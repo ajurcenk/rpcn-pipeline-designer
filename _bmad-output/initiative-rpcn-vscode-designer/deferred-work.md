@@ -234,3 +234,11 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-one-vsix-per-platform-with-the-pinned-skills-and-the-claude-plan.md`
   summary: Updating or removing the assistant runtime in one VS Code window deletes the runtime a run in another window is using (the busy check is per window).
   evidence: `AssistantRuntime.remove()` and `installRuntime`'s removal of other versions check only this window's `running()`, while every window shares `<globalStorage>/agent-runtime`; settled by a cross-window in-use marker (story 8.2 review, P2-22).
+
+- source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-bump-the-bundled-rpcn-skills-to-3b66fdb-plan.md`
+  summary: With rpcn-skills 3b66fdb, `/build` on a note whose pipeline already exists may go into rpcn-author's change mode and Edit the existing pipeline (each Edit asks with session key `Edit`; a Write over it is still denied) — 8.14 must decide how `/build` vs `/change` treat an existing pipeline, and cover it with tests.
+  evidence: rpcn-author SKILL.md Step 2 now sends an existing `<dir>/<pipeline>` to `references/change.md`, which counts "bring orders.yaml in line with its design note" as a design change; `noteBuildHint` never checks whether `<name>.yaml` exists.
+
+- source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-bump-the-bundled-rpcn-skills-to-3b66fdb-plan.md`
+  summary: rpcn-author's headless change mode writes `<name>.change.md` (change@1), which `STAGE_ARTIFACTS['rpcn-author']` doesn't cover (it asks with session key `Write`) — 8.14 decides whether the extension's change flow uses it.
+  evidence: `assets/rpcn-skills/skills/rpcn-author/references/change.md` §5 and `change-format.md`; the extension's runs are interactive, so it doesn't arise today.

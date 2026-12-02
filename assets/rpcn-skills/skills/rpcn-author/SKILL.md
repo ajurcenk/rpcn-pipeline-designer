@@ -1,6 +1,6 @@
 ---
 name: rpcn-author
-description: 'Writes new Redpanda Connect pipelines from a plain request, or builds from a ready <name>.design.md, using only components and fields the installed binary reports, and lints them until clean. Also applies a <name>.test-report.md''s proposed changes. Use when the user says "write me a Redpanda Connect pipeline", "create a pipeline that reads from … and writes to …", "build a Redpanda Connect config", "generate a pipeline YAML", "new pipeline", "build the pipeline from its design note", "apply the test report", "fix my pipeline from its test report" or "rpcn-author", and when the user describes a data flow (source, processing, sink) and asks for its Redpanda Connect config. Not for designing a pipeline before it is built (use rpcn-design), linting or testing it (use rpcn-test), or deploying it.'
+description: 'Writes new Redpanda Connect pipelines from a plain request, or builds from a ready <name>.design.md, using only components and fields the binary reports, and lints them until clean. Also applies a <name>.test-report.md''s or <name>.change.md''s proposed changes. Use when the user says "write me a Redpanda Connect pipeline", "create a pipeline that reads from … and writes to …", "build a Redpanda Connect config", "generate a pipeline YAML", "new pipeline", "change my pipeline to …", "apply the design change …", "build the pipeline from its design note", "apply the test report", "fix my pipeline from its test report" or "rpcn-author", and when the user describes a data flow (source, processing, sink) and asks for its Redpanda Connect config. Not for designing a pipeline before it is built or describing an existing pipeline as a design note (use rpcn-design), linting or testing it (use rpcn-test), or deploying it.'
 compatibility: "Requires rpk with Redpanda Connect >= 4.100.0, and uv."
 license: Apache-2.0
 metadata:
@@ -22,24 +22,25 @@ or a script reports `data.headless: true`: never ask, put gaps in
 uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py binary
 ```
 
-Unexpanded `${CLAUDE_SKILL_DIR}`: use this folder's absolute path, here
-and below.
+Unexpanded `${CLAUDE_SKILL_DIR}`: use this folder's absolute path.
 
-Calls print JSON (`ok`, `binary`, `errors`, `data`). **Exit 2**
-in any step (but Step 2's design-note check) means stop: write nothing,
-show each `errors[].message` (headless: `blocked`).
+Calls print JSON (`ok`, `errors`, `data`). **Exit 2**
+in any step (but Step 2's note check) means stop: write nothing,
+show each `errors[].message`.
 
 ## Step 2: Name the files
 
-If the user names or asks to apply a `<name>.test-report.md`, go to Step 7.
+If the user names or asks to apply a `<name>.test-report.md` or
+`.change.md`, go to Step 7.
 
-`<pipeline>` is the file the user names, with its extension (`<name>.yaml`
+`<pipeline>` is the named file, with its extension (`<name>.yaml`
 or `.yml`), else a short snake_case `<name>.yaml`; if only a `.design.md` is
-named, `<name>` is its `pipeline`. `<dir>/` is the named file's folder
-(pipeline or `.design.md`), or nothing (project root).
+named, `<name>` is its `pipeline`. `<dir>/` is the named file's folder, or
+nothing (project root).
 
-If `<dir>/<pipeline>` exists, never write over it: ask in Step 5's
-round (headless: stop, `blocked`, question in `open_questions`).
+If `<dir>/<pipeline>` exists: to change it, see `references/change.md`;
+else never write over it: ask in Step 5's round (headless: stop,
+`blocked`, question in `open_questions`).
 
 Check `<file>` = `<dir>/<name>.design.md`:
 
@@ -60,7 +61,7 @@ For each part (input, processors, output, resources):
 uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py list <category>
 ```
 
-`<category>` is `inputs`, `processors`, `outputs`, `caches`, … Use only
+`<category>` is `inputs`, `processors`, `outputs`, … Use only
 names in `data.components`.
 
 ## Step 4: Check the fields
@@ -72,53 +73,49 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py fields <category> <component>
 ```
 
 Set only `data.fields[].path` paths (`tls.enabled`, `a[].b`),
-and each field with `required: true`. On exit 1, `data.components` holds
-close matches: pick one that fits, else ask in Step 5's round
-(headless: `open_questions`). Never write a component the binary doesn't list.
+and every `required: true` field. On exit 1, pick a close match in
+`data.components` that fits, else ask in Step 5's round. Never write a
+component the binary doesn't list.
 
 ## Step 5: Ask, then write
 
-First follow `references/questions.md`: a field the processing needs is
-required, and all questions go in one message, before writing.
-
-Then write `<dir>/<pipeline>`: plain YAML, no comment block. Secrets, addresses
-and credentials are always `${ENV_VAR}`, never inline. For a resource, env
-var or mapping over 3 lines, follow `references/pipeline-files.md`
-(with `references/blobl-files.md`).
+First follow `references/questions.md`. Then write `<dir>/<pipeline>`:
+plain YAML, no comment block; secrets, addresses and credentials as
+`${ENV_VAR}`. For a resource, env var or mapping over 3 lines, follow
+`references/pipeline-files.md` (with `references/blobl-files.md`).
 
 ## Step 6: Lint
 
-`<res>` is `<dir>/<name>.resources.yaml` (`.resources.yml` for `.yml`) when
-there is one:
+`<res>` is `<dir>/<name>.resources.yaml` (`.resources.yml` for `.yml`), if
+any:
 
 ```bash
 uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py lint <dir>/<pipeline> [--resources <res>]
 ```
 
-On exit 1, fix each `errors` entry (check new fields per Step 4) and
-lint again, at most 3 revisions. Still failing: report the errors (headless:
-`blocked`, `reason` the first).
+On exit 1, fix each `errors` entry (new fields: Step 4), lint
+again; at most 3 revisions. Still failing: report the errors.
 
 Reply with the files, components and lint result.
 
-## Step 7: Apply a test report
+## Step 7: Apply a report or proposal
 
-Run Step 2's `hash --check` on `<file>` = `<dir>/<name>.test-report.md`
-(`<dir>/` its folder); go on only on exit 0 with `data.ready: true`, else
-stop as on exit 2 (`state: changed` means stale).
-
-Follow `references/apply-report.md`, with `references/test-report-format.md`.
+Run Step 2's `hash --check` on the `.test-report.md` or
+`.change.md`, then `references/apply-report.md`, with
+`references/test-report-format.md` or `references/change-format.md`.
 
 ## Next
 
-- Lint clean, or report applied: test with rpcn-test.
+- Lint clean, report applied, or change made or applied: test
+  with rpcn-test.
 - Lint failing: fix it, lint with rpcn-test.
-- Report not ready: re-run rpcn-test.
+- Report or proposal not ready: re-run its writer.
+- Proposal written: review, then apply it.
 - Design note not ready: update it with rpcn-design.
 - File exists: re-run with a new name.
 - Binary missing or old: fix, re-run.
 
 ## Status block (headless only)
 
-End with exactly one fenced `json` block, then nothing, filled as
+End with exactly one fenced `json` block, then nothing, as
 `references/status-block.md` says.

@@ -115,7 +115,7 @@ export function testPipelineText(pipeline: string): string {
 
 /** Story 9: the test run's rule on temporary files (the agent's own `TMPDIR`; writes under `/tmp` are denied). */
 export function tmpDirRule(tmpDir: string): string {
-	return `Put temporary files (the dry run's and the fix checks' copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
+	return `Put temporary files (the dry run's, the fix checks' and the change copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
 }
 
 /**
@@ -126,7 +126,8 @@ export function tmpDirRule(tmpDir: string): string {
 export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	const lead = request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
 	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
-	const tmp = request.skill === 'rpcn-test' && tmpDir !== undefined ? ` ${tmpDirRule(tmpDir)}` : '';
+	// Story 8.16: rpcn-author's change mode (rpcn-skills 3b66fdb) also lints copies in a temp folder.
+	const tmp = (request.skill === 'rpcn-test' || request.skill === 'rpcn-author') && tmpDir !== undefined ? ` ${tmpDirRule(tmpDir)}` : '';
 	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}${tmp}\n\n${text}`;
 }
 

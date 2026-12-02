@@ -59,6 +59,8 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: ' with 3 messages ', pipeline: 'x.yaml' }, '/gs/assistant/tmp'),
 			`${lead} ${tmpDirRule('/gs/assistant/tmp')}\n\nTest the pipeline \`x.yaml\`.\n\nwith 3 messages`);
 		assert.ok(tmpDirRule('/t').includes('`/t`') && tmpDirRule('/t').includes('/tmp'));
-		assert.ok(!promptFor({ skill: 'rpcn-design', prompt: 'x' }, '/t').includes('/t`'), 'only a test run gets the rule');
+		assert.ok(!promptFor({ skill: 'rpcn-design', prompt: 'x' }, '/t').includes('/t`'), 'a design run does not get the rule');
+		// Story 8.16: rpcn-author's change mode lints copies in a temp folder, so a build run gets the rule too.
+		assert.ok(promptFor({ skill: 'rpcn-author', prompt: '', note: 'x.design.md' }, '/t').includes(tmpDirRule('/t')), 'a build run gets the rule');
 	});
 });
