@@ -130,6 +130,7 @@ context:
 - `skillsSource: path` with an empty `skillsPath` is `badSkillsPath` with `notFound`. `SKILLS_PATH_FIX` now says "or run Use the bundled skills" (clearing `skillsPath` no longer reverts when `skillsSource` is set).
 - The confirm is checked again against a run that started while it was up (refused with the wait text; the staging removed).
 - A binary that is not `ok` is not compared with the copy's minimum.
+- The record `{sha, date, version}` is `<globalStorage>/rpcn-skills/latest.json`, not `globalState` (CI 46788878728): VS Code's memento replaces its whole value on each storage echo, so an echo of an earlier write that lands late hands back a stale record (reproduced locally, 2 of 3 fast runs). The file is shared by every window, as the record must be.
 
 ## Plan Change Log
 

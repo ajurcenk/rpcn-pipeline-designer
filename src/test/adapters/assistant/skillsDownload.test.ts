@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { extractTarball, UnsafeArchive } from '../../../adapters/assistant/runtime';
 import {
-	binaryTooOld, commitTitles, copyMinVersion, copyUses, recordCopyUse, removeUnusedCopies, downloadedCopy, downloadSkills, githubStatusError, installSkills, keptEntry, latestCommit, minVersionOf, missingFile, parseRecord,
+	binaryTooOld, commitTitles, copyMinVersion, copyUses, LATEST_RECORD_FILE, readRecord, writeRecord, recordCopyUse, removeUnusedCopies, downloadedCopy, downloadSkills, githubStatusError, installSkills, keptEntry, latestCommit, minVersionOf, missingFile, parseRecord,
 	SKILLS_CHECKOUT_FILES, SKILLS_SCRIPT_FILES, SkillsDownloadError, validRepository,
 } from '../../../adapters/assistant/skillsDownload';
 import { confirmDetail } from '../../../adapters/vscode/assistantSkills';
@@ -83,6 +83,19 @@ suite('assistant latest skills (story 10)', () => {
 		assert.strictEqual(parseRecord({ sha: 'abc', date: 'd', version: '1' }), undefined);
 		assert.strictEqual(parseRecord({ sha: '../x', date: 'd', version: '1' }), undefined, 'never a path');
 		assert.strictEqual(parseRecord(undefined), undefined);
+		// The record's file: written, read back at once, removed; a malformed one is none.
+		const root = path.join(dir, 'records');
+		assert.strictEqual(readRecord(root), undefined);
+		writeRecord(root, { sha, date: 'd', version: '1' });
+		assert.deepStrictEqual(readRecord(root), { sha, date: 'd', version: '1' });
+		const next = randomSha();
+		writeRecord(root, { sha: next, date: 'e', version: '' });
+		assert.deepStrictEqual(readRecord(root), { sha: next, date: 'e', version: '' });
+		assert.deepStrictEqual(fs.readdirSync(root), [LATEST_RECORD_FILE], 'no temporary file left');
+		fs.writeFileSync(path.join(root, LATEST_RECORD_FILE), '{');
+		assert.strictEqual(readRecord(root), undefined);
+		writeRecord(root, undefined);
+		assert.deepStrictEqual(fs.readdirSync(root), []);
 		assert.ok(validRepository('ajurcenk/rpcn-skills'));
 		assert.ok(validRepository('a-b/c.d_e'));
 		for (const bad of ['', 'x', 'a/b/c', '../x', 'a/..', 'a b/c', 'a/b?x', 5]) {

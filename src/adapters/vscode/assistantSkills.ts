@@ -4,7 +4,7 @@
 //     folder in `<globalStorage>/rpcn-skills`, checks it, and shows a modal: the commit and its date,
 //     `plugin.json`'s version, the commit titles since the copy in use, and that the skills run code. Only
 //     Use these skills swaps it into `<globalStorage>/rpcn-skills/<sha>/`, records `{sha, date, version}` in
-//     `globalState` and sets `skillsSource: latest` (user settings). Older copies stay (another window's
+//     `<globalStorage>/rpcn-skills/latest.json` (not `globalState`, which can read back a stale value) and sets `skillsSource: latest` (user settings). Older copies stay (another window's
 //     run may use one): a window's runs record the copy they use, and a window that starts removes the copies
 //     neither the latest record nor a live window uses. Cancel (or Escape)
 //     changes nothing and removes the staging folder. Nothing is ever downloaded on its own;
@@ -21,15 +21,13 @@ import { errorText } from '../../shared/errorText';
 import { shortDate, TRY_LATEST_SKILLS_LABEL } from '../../shared/assistantProtocol';
 import { registryAgent, RuntimeCancelled, type ProxyConfig } from '../assistant/runtime';
 import {
-	commitTitles, DEFAULT_SKILLS_REPOSITORY, discardStaging, downloadedCopy, downloadSkills, GITHUB, installSkills, isSha, latestCommit, parseRecord, recordCopyUse, removeUnusedCopies, SAME_SKILLS_TEXT,
+	commitTitles, DEFAULT_SKILLS_REPOSITORY, discardStaging, downloadedCopy, downloadSkills, GITHUB, installSkills, isSha, latestCommit, readRecord, recordCopyUse, writeRecord, removeUnusedCopies, SAME_SKILLS_TEXT,
 	SKILLS_DOWNLOAD_FOLDER, SkillsDownloadError, validRepository, type GitHubEndpoints, type LatestSkillsRecord, type SkillsChanges, type StagedSkills,
 } from '../assistant/skillsDownload';
 import { proxyConfigFor } from './assistantRuntime';
 
 export const TRY_LATEST_SKILLS_COMMAND = 'redpandaConnect.assistant.tryLatestSkills';
 export const USE_BUNDLED_SKILLS_COMMAND = 'redpandaConnect.assistant.useBundledSkills';
-/** `globalState`: the downloaded copy in use (`LatestSkillsRecord`). */
-export const LATEST_SKILLS_KEY = 'redpandaConnect.assistant.latestSkills';
 export const USE_THESE_SKILLS = 'Use these skills';
 export const SKILLS_BUSY_TEXT = 'Wait for the current request to finish.';
 export const SKILLS_TRYING_TEXT = 'A download of the skills is in progress.';
@@ -53,7 +51,6 @@ export interface AssistantSkillsUi {
 export interface AssistantSkillsOptions {
 	readonly extensionUri: vscode.Uri;
 	readonly storageDir: string;
-	readonly globalState: vscode.Memento;
 	readonly log: (line: string) => void;
 	/** Masks a text shown or logged (credentials, the home folder). */
 	readonly mask: (text: string) => string;
@@ -154,7 +151,7 @@ export class AssistantSkills implements vscode.Disposable {
 			this.testIdleMs = next.idleTimeoutMs ?? undefined;
 		}
 		if (next.record === null) {
-			await this.options.globalState.update(LATEST_SKILLS_KEY, undefined);
+			writeRecord(this.root(), undefined);
 		}
 		this.changed.fire();
 	}
@@ -171,7 +168,7 @@ export class AssistantSkills implements vscode.Disposable {
 
 	/** The record of the downloaded copy in use. */
 	record(): LatestSkillsRecord | undefined {
-		return parseRecord(this.options.globalState.get<unknown>(LATEST_SKILLS_KEY));
+		return readRecord(this.root());
 	}
 
 	/** The downloaded copy, when its record names one still on disk and complete (`undefined`: none). */
@@ -296,7 +293,7 @@ export class AssistantSkills implements vscode.Disposable {
 			installSkills(root, copy);
 			staged = undefined;
 			const record: LatestSkillsRecord = { sha: copy.sha, date: copy.date, version: copy.version };
-			await this.options.globalState.update(LATEST_SKILLS_KEY, record);
+			writeRecord(root, record);
 			await vscode.workspace.getConfiguration('redpandaConnect.assistant').update('skillsSource', 'latest', vscode.ConfigurationTarget.Global);
 			this.changed.fire();
 			this.options.log(`Assistant: the assistant uses the latest skills ${copy.sha.slice(0, 7)}${copy.version ? ` (version ${copy.version})` : ''}.`);

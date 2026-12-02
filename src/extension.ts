@@ -492,7 +492,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 	const assistantSkills = new AssistantSkills({
 		extensionUri: context.extensionUri,
 		storageDir: context.globalStorageUri.fsPath,
-		globalState: context.globalState,
 		log,
 		mask: (text) => maskHome(assistantAccess.mask(text), [os.homedir(), process.env.HOME ?? '']),
 		running: () => assistantRunning(),

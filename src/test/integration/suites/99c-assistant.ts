@@ -48,7 +48,7 @@ import { FakeGitHub, randomSha, skillsTarball, type SkillsTarballOptions } from 
 import {
 	BAD_REPOSITORY_TEXT, RUNS_CODE_TEXT, SKILLS_BUSY_TEXT, SKILLS_TRYING_TEXT, TRY_LATEST_SKILLS_COMMAND, USE_BUNDLED_SKILLS_COMMAND, USE_THESE_SKILLS, type AssistantSkillsUi, type TrySkillsOutcome, type UseBundledOutcome,
 } from '../../../adapters/vscode/assistantSkills';
-import { notCopyText, SAME_SKILLS_TEXT } from '../../../adapters/assistant/skillsDownload';
+import { LATEST_RECORD_FILE, notCopyText, SAME_SKILLS_TEXT } from '../../../adapters/assistant/skillsDownload';
 import { EXTENSION_ID, userFilesHolding, waitFor, waitForAsync } from '../helpers';
 
 // Not sk-, so only the key mask itself can catch it. Random-looking throughout: the leak scan looks for any
@@ -2249,8 +2249,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		const tryLatest = () => vscode.commands.executeCommand<TrySkillsOutcome>(TRY_LATEST_SKILLS_COMMAND);
 		const useBundled = () => vscode.commands.executeCommand<UseBundledOutcome>(USE_BUNDLED_SKILLS_COMMAND);
 		const source = () => vscode.workspace.getConfiguration('redpandaConnect.assistant').inspect('skillsSource')?.globalValue;
-		/** What `dlRoot` holds (sha folders and leftovers). */
-		const held = () => (fs.existsSync(dlRoot) ? fs.readdirSync(dlRoot).sort() : []);
+		/** What `dlRoot` holds (sha folders, use records and leftovers; not the record of the latest copy). */
+		const held = () => (fs.existsSync(dlRoot) ? fs.readdirSync(dlRoot).filter((n) => n !== LATEST_RECORD_FILE).sort() : []);
 		/** A newer valid copy at a new sha on the fake GitHub, with `titles` since the bundled copy. */
 		const serveNewer = (options: SkillsTarballOptions = {}, titles: readonly string[] = ['feat: one', 'fix: two', 'docs: three']): string => {
 			const sha = randomSha();

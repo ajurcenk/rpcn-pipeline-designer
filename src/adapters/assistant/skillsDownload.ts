@@ -72,7 +72,7 @@ export function validRepository(repo: unknown): repo is string {
 const SHA = /^[0-9a-f]{40}$/;
 export const isSha = (v: unknown): v is string => typeof v === 'string' && SHA.test(v);
 
-/** The record of the downloaded copy in use (`globalState`). */
+/** The record of the downloaded copy in use (`<root>/latest.json`). */
 export interface LatestSkillsRecord {
 	readonly sha: string;
 	/** The commit's date (ISO 8601). */
@@ -81,13 +81,42 @@ export interface LatestSkillsRecord {
 	readonly version: string;
 }
 
-/** A record from `globalState`, or `undefined` when malformed. */
+/** A record from its parsed JSON, or `undefined` when malformed. */
 export function parseRecord(v: unknown): LatestSkillsRecord | undefined {
 	if (typeof v !== 'object' || v === null) {
 		return undefined;
 	}
 	const r = v as Record<string, unknown>;
 	return isSha(r.sha) && typeof r.date === 'string' && typeof r.version === 'string' ? { sha: r.sha, date: r.date, version: r.version } : undefined;
+}
+
+/**
+ * The file in `root` that records the downloaded copy in use. A file, not `globalState`: VS Code's memento can
+ * hand back a value older than one just written (an echo of an earlier write that lands late), and the folder
+ * is shared by every window as the record must be.
+ */
+export const LATEST_RECORD_FILE = 'latest.json';
+
+/** The record in `root` (`undefined`: none, or unreadable). */
+export function readRecord(root: string): LatestSkillsRecord | undefined {
+	try {
+		return parseRecord(JSON.parse(fs.readFileSync(path.join(root, LATEST_RECORD_FILE), 'utf8')));
+	} catch {
+		return undefined;
+	}
+}
+
+/** Writes the record into `root` (written beside it, then renamed into place); `undefined` removes it. */
+export function writeRecord(root: string, record: LatestSkillsRecord | undefined): void {
+	const file = path.join(root, LATEST_RECORD_FILE);
+	if (record === undefined) {
+		fs.rmSync(file, { force: true });
+		return;
+	}
+	fs.mkdirSync(root, { recursive: true });
+	const tmp = path.join(root, `.tmp-latest-${crypto.randomBytes(6).toString('hex')}`);
+	fs.writeFileSync(tmp, `${JSON.stringify({ sha: record.sha, date: record.date, version: record.version })}\n`);
+	fs.renameSync(tmp, file);
 }
 
 /** The first file of `files` that `dir` lacks (`undefined`: it holds them all). */
