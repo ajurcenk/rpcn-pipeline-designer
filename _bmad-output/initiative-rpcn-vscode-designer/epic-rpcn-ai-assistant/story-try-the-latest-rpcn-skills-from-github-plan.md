@@ -3,7 +3,7 @@ title: 'Try the latest rpcn-skills from GitHub'
 type: 'feature'
 ticket: '10'
 created: '2026-12-01'
-status: 'built'
+status: done
 baseline_revision: '13956d9fd3bfa79c7f9308313478f1e4433b393b'
 route: 'full'
 route_source: 'auto'
