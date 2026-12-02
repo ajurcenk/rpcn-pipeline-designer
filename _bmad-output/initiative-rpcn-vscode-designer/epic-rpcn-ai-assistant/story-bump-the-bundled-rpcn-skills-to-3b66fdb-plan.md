@@ -3,7 +3,7 @@ title: 'Bump the bundled rpcn-skills to 3b66fdb'
 type: 'chore'
 ticket: '16'
 created: '2026-12-01'
-status: 'built'
+status: done
 baseline_revision: '2d93f2d2255b999b283d3bbafb8d7bb30bbb8825'
 route: 'oneshot'
 route_source: 'auto'
