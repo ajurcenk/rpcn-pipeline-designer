@@ -3,7 +3,7 @@ title: 'Design links in the editor'
 type: 'feature'
 ticket: '15'
 created: '2026-12-02'
-status: 'built'
+status: done
 baseline_revision: 'dc27491685767f028d47e2478402f4f4559eb98e'
 route: 'full'
 route_source: 'auto'
