@@ -6,7 +6,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { COMMAND_HINTS, commandHints, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
+import { ATTACHED_PLACEHOLDER, ATTACHMENT_GONE_HINT, DETACH_LABEL, REQUEST_PLACEHOLDER, COMMAND_HINTS, commandHints, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
 import { commandsFor, Composer, MODEL_CHIP_LABEL, SEND_LABEL, sendable, STOP_LABEL } from './Composer';
 
 let host: HTMLDivElement;
@@ -161,5 +161,44 @@ describe('Composer', () => {
 		expect(posted).toHaveLength(2);
 		await render(false);
 		expect(host.querySelector('.rpcn-assistant-model-chip')).toBeNull();
+	});
+
+	it('story 13: the attached pipeline\'s chip above the box; its × posts detach (off while busy); a plain message still posts design', async () => {
+		const Attached = ({ busy, hint = null }: { readonly busy: boolean; readonly hint?: string | null }) => {
+			const [text, setText] = useState('');
+			return <Composer text={text} setText={setText} busy={busy} attachment={{ file: 'flows/a.yaml', name: 'a.yaml', hint }} post={(m) => posted.push(m)} />;
+		};
+		await act(async () => {
+			root.render(<Attached busy={false} />);
+		});
+		expect(host.querySelector('.rpcn-assistant-attachment-name')?.textContent).toBe('a.yaml');
+		expect(area().placeholder).toBe(ATTACHED_PLACEHOLDER);
+		const x = host.querySelector(`button[aria-label="${DETACH_LABEL}"]`) as HTMLButtonElement;
+		await act(async () => x.click());
+		expect(posted).toEqual([{ type: 'detach' }]);
+		await type('what does it batch?');
+		await key('Enter');
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'design', request: 'what does it batch?' });
+		await act(async () => {
+			root.render(<Attached busy />);
+		});
+		expect((host.querySelector(`button[aria-label="${DETACH_LABEL}"]`) as HTMLButtonElement).disabled).toBe(true);
+		// The attachment has a hint (gone, outside the folder): a plain message is kept, with the hint; a command still sends.
+		await act(async () => {
+			root.render(<Attached busy={false} hint={ATTACHMENT_GONE_HINT} />);
+		});
+		posted.length = 0;
+		await type('what is it?');
+		await key('Enter');
+		expect(posted).toEqual([]);
+		expect(area().value).toBe('what is it?');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(ATTACHMENT_GONE_HINT);
+		expect(button(SEND_LABEL)?.disabled).toBe(true);
+		await type('/design orders');
+		await key('Enter');
+		expect(posted).toEqual([{ type: 'runRequested', command: 'design', request: '/design orders' }]);
+		await render(false);
+		expect(host.querySelector('.rpcn-assistant-attachment')).toBeNull();
+		expect(area().placeholder).toBe(REQUEST_PLACEHOLDER);
 	});
 });

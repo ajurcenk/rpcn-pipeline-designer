@@ -10,7 +10,8 @@
 // view state exactly one focusable region is named "Pipeline graph, read-only" and handles that Esc
 // (F3): the graph container, the no-binary empty state, or, with no model to draw (loading, no
 // schema, a first open on broken YAML), an empty canvas region.
-// Ticket 9: the graph's toolbar, Open Pipeline Metrics, posts `metricsRequested`.
+// Ticket 9: the graph's toolbar, Open Pipeline Metrics, posts `metricsRequested`. Story 13: its Ask RPCN
+// Assistant posts `askAssistantRequested`.
 
 import '@vscode/codicons/dist/codicon.css';
 import '@xyflow/react/dist/style.css';
@@ -148,6 +149,7 @@ export function App() {
 					onActivate={(nodeId, via) => post({ type: 'nodeActivated', nodeId, via })}
 					onFocusEditor={() => post({ type: 'focusEditorRequested' })}
 					onOpenMetrics={() => post({ type: 'metricsRequested' })}
+					onAskAssistant={() => post({ type: 'askAssistantRequested' })}
 					broken={view.parseError !== null}
 					focusReturn={graphFocus}
 					{...(empty === 'nothingToDraw' ? { describedBy: NOTHING_TO_DRAW_ID } : {})}

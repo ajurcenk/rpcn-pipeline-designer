@@ -7,10 +7,13 @@
 // Story 8.3: the bottom row's left holds the model chip (`<model> ▾`), which posts `chooseModelRequested`
 // (the host's quick pick of the endpoint's models). Story 6: `/build`'s hint is the state's (why it is
 // off: a blocking decision open, or the Author stage not here yet). Story 9: `/test`'s hint is the state's too
-// (no pipeline: "Build the pipeline first (/build)"), and `/test` alone sends (the stage's pipeline).
+// (no pipeline: "Build the pipeline first (/build)"), and `/test` alone sends (the stage's pipeline). Story 13:
+// the attached pipeline's chip above the box (its name; × posts `detach`, off while a run goes); a message
+// with no command then explains the pipeline (the host decides).
 
 import { useState, type KeyboardEvent } from 'react';
 import {
+	ATTACHED_PLACEHOLDER, DETACH_LABEL, type AssistantAttachmentView,
 	ASSISTANT_COMMANDS, COMMAND_DESCRIPTIONS, COMMAND_HINTS, commandHints, MAX_REQUEST_CHARS, MODEL_CHIP_CARET, parseCommand, REQUEST_PLACEHOLDER,
 	type AssistantCommand, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
@@ -34,7 +37,7 @@ export function sendable(text: string, hints: Readonly<Record<AssistantCommand, 
 	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test'), hint };
 }
 
-export function Composer({ text, setText, busy, model, buildHint, testHint, post }: {
+export function Composer({ text, setText, busy, model, buildHint, testHint, attachment = null, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
 	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly buildHint?: string | null;
@@ -42,6 +45,8 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, post
 	readonly testHint?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
 	readonly model?: string;
+	/** Story 13: the attached pipeline (`null`: none). */
+	readonly attachment?: AssistantAttachmentView | null;
 	readonly post: (m: AssistantWebviewMessage) => void;
 }) {
 	const [index, setIndex] = useState(0);
@@ -50,7 +55,9 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, post
 	const list = offered && offered.length > 0 ? offered : undefined;
 	const at = list ? Math.min(index, list.length - 1) : 0;
 	const hints = commandHints(buildHint, testHint);
-	const send = sendable(text, hints);
+	// Story 13: a plain message explains the attachment: not while it has a hint (gone, outside the folder).
+	const plain = parseCommand(text).command === null;
+	const send = attachment?.hint && plain ? { command: 'design' as const, ok: false, hint: attachment.hint } : sendable(text, hints);
 
 	const change = (value: string) => {
 		setText(value);
@@ -93,6 +100,21 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, post
 
 	return (
 		<div className="rpcn-assistant-composer">
+			{attachment ? (
+				<div className="rpcn-assistant-attachment" aria-label="Attached pipeline">
+					<span className="rpcn-assistant-attachment-name" title={attachment.file}>{attachment.name}</span>
+					<button
+						type="button"
+						className="rpcn-assistant-detach"
+						aria-label={DETACH_LABEL}
+						title={DETACH_LABEL}
+						disabled={busy}
+						onClick={() => post({ type: 'detach' })}
+					>
+						×
+					</button>
+				</div>
+			) : null}
 			{list ? (
 				<ul className="rpcn-assistant-commands" role="listbox" aria-label="Commands" id="rpcn-assistant-commands">
 					{list.map((c, i) => (
@@ -116,7 +138,7 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, post
 			) : null}
 			<textarea
 				aria-label="Message"
-				placeholder={REQUEST_PLACEHOLDER}
+				placeholder={attachment ? ATTACHED_PLACEHOLDER : REQUEST_PLACEHOLDER}
 				maxLength={MAX_REQUEST_CHARS}
 				value={text}
 				rows={3}

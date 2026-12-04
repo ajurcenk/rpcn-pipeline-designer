@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as path from 'path';
-import { chooseStageNote, noteName, noteOfFile, stageOfNote } from '../../../adapters/vscode/assistantStage';
-import { testReport } from '../../helpers/fakeAssistantHost';
+import { chooseStageNote, noteName, noteOfFile, stageOfNote, stageOfPipeline } from '../../../adapters/vscode/assistantStage';
+import { readyNote, testReport } from '../../helpers/fakeAssistantHost';
 
 // Story 6 (the Design stage, complete): the stage from the files: which note sets it, and its ticks.
 suite('assistant stage from the files (story 6)', () => {
@@ -27,6 +27,36 @@ suite('assistant stage from the files (story 6)', () => {
 		assert.strictEqual(chooseStageNote(folders, undefined), path.join(B, 'old.design.md'));
 		assert.strictEqual(chooseStageNote(folders, path.join('/w', 'c', 'new.design.md')), path.join('/w', 'c', 'new.design.md'));
 		assert.strictEqual(chooseStageNote(folders, path.join('/elsewhere', 'n.design.md')), path.join(B, 'old.design.md'), 'an active note outside every folder does not count');
+	});
+
+	test('story 13: an attached pipeline\'s ticks come from its own files: Author when it exists, Design for a ready note beside it, Test for a pass', () => {
+		const pipeline = path.join(A, 'flows', 'a.yaml');
+		const note = path.join(A, 'flows', 'a.design.md');
+		const report = path.join(A, 'flows', 'a.test-report.md');
+		const texts = new Map<string, string>();
+		const read = (f: string) => texts.get(f) ?? null;
+		// HAND_WRITTEN: the pipeline alone.
+		files.add(pipeline);
+		assert.deepStrictEqual(stageOfPipeline(pipeline, read, exists), { design: false, author: true, test: false });
+		// A draft note: no Design tick; a ready one: Design ✓ (NOTE_EXISTS).
+		files.add(note);
+		texts.set(note, readyNote('a', 'draft'));
+		assert.deepStrictEqual(stageOfPipeline(pipeline, read, exists), { design: false, author: true, test: false });
+		texts.set(note, readyNote('a'));
+		assert.deepStrictEqual(stageOfPipeline(pipeline, read, exists), { design: true, author: true, test: false });
+		// The report's verdict: fail no tick, pass Test ✓.
+		texts.set(report, testReport('fail', [], 'ready', 'a'));
+		assert.strictEqual(stageOfPipeline(pipeline, read, exists).test, false);
+		texts.set(report, testReport('pass', [], 'ready', 'a'));
+		assert.deepStrictEqual(stageOfPipeline(pipeline, read, exists), { design: true, author: true, test: true });
+		// A .yml pipeline's note and report, by the same name; a pipeline gone: no Author.
+		const yml = path.join(A, 'b.yml');
+		assert.deepStrictEqual(stageOfPipeline(yml, read, exists), { design: false, author: false, test: false });
+		files.add(yml);
+		files.add(path.join(A, 'b.design.md'));
+		texts.set(path.join(A, 'b.design.md'), readyNote('b'));
+		texts.set(path.join(A, 'b.test-report.md'), testReport('pass', [], 'ready', 'b'));
+		assert.deepStrictEqual(stageOfPipeline(yml, read, exists), { design: true, author: true, test: true });
 	});
 
 	test('the note a file belongs to: itself; a pipeline\'s file: its <name>.design.md beside it, when it exists', () => {

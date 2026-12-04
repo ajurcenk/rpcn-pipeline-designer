@@ -18,7 +18,7 @@ const TURN: AssistantTurnView = {
 const STATE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '1', installed: null, error: null }, skills: 'bundled', skillsProblem: null, skillsLatest: null,
 	status: 'idle', turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', testHint: 'Build the pipeline first (/build)', questions: null, error: null,
-	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
+	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null, attachment: null, startChips: [],
 };
 const render = async (state: AssistantStateMessage) => {
 	await act(async () => {

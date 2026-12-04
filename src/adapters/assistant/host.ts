@@ -17,6 +17,9 @@ import type { RuntimeFiles } from './runtime';
 export const RPCN_SKILLS = ['rpcn-design', 'rpcn-author', 'rpcn-test'] as const;
 export type RpcnSkill = typeof RPCN_SKILLS[number];
 
+/** Story 13: the run kinds on an attached pipeline (see `AssistantRequest.mode`). */
+export type AssistantMode = 'describe' | 'explain';
+
 /** How the key is sent: `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKEN`) or `x-api-key` (`ANTHROPIC_API_KEY`). */
 export type AssistantAuth = 'bearer' | 'x-api-key';
 
@@ -110,11 +113,24 @@ export type AssistantListener = (event: AssistantEvent) => void;
 export interface AssistantRequest {
 	/** The user's request, as typed (the text after its slash command; story 8.7: may be empty for `/build`). */
 	readonly prompt: string;
-	/** The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`; story 9: `rpcn-test` for `/test`). */
-	readonly skill: RpcnSkill;
+	/**
+	 * The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`; story 9: `rpcn-test` for `/test`).
+	 * Story 13: absent only with `mode: 'explain'` (a run that names no skill).
+	 */
+	readonly skill?: RpcnSkill;
+	/**
+	 * Story 13: a run on an attached pipeline (`pipeline`): `describe`, rpcn-design's describe mode (only the
+	 * pipeline's `<name>.design.md` is written; the pipeline's own files are never changed); `explain`, a
+	 * read-only answer with no skill named (every write, and every shell command but the skills' own
+	 * `rpcn_check.py`, is denied). Absent: the request as its skill runs it.
+	 */
+	readonly mode?: AssistantMode;
 	/** Story 8.7: the ready design note a build runs from (workspace-relative, `/`-separated); absent: none. */
 	readonly note?: string;
-	/** Story 9: the pipeline a test run tests (`<name>.yaml`/`.yml`, workspace-relative, `/`-separated); absent: none. */
+	/**
+	 * Story 9: the pipeline a test run tests (`<name>.yaml`/`.yml`, workspace-relative, `/`-separated); absent: none.
+	 * Story 13: with `mode`, the attached pipeline the run describes or explains.
+	 */
 	readonly pipeline?: string;
 	/**
 	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the

@@ -151,7 +151,8 @@ export interface ExtensionApi {
 	 */
 	readonly assistant?: {
 		readonly view: Pick<AssistantView, 'state' | 'posted' | 'receive' | 'run' | 'stop' | 'running' | 'runsStarted' | 'visible' | 'onDidChange' | 'ui' | 'accessState' | 'idleTimeoutMs'
-			| 'keep' | 'undo' | 'openFileDiff' | 'openLink' | 'newConversation' | 'sessionKeys' | 'forgetSessionForTest' | 'conversationSession' | 'deleteStaleSessions' | 'refreshStage' | 'compareNotePrevious' | 'keptCopyBytes' | 'turnAction'>;
+			| 'keep' | 'undo' | 'openFileDiff' | 'openLink' | 'newConversation' | 'sessionKeys' | 'forgetSessionForTest' | 'conversationSession' | 'deleteStaleSessions' | 'refreshStage' | 'compareNotePrevious' | 'keptCopyBytes' | 'turnAction'
+			| 'askAbout' | 'detach' | 'attached' | 'startChip'>;
 		readonly access: Pick<AssistantAccess, 'ui' | 'setUpAccess' | 'mask' | 'hasKey' | 'storedSecret' | 'testConnection' | 'forget' | 'chooseModel' | 'models' | 'modelPickItems'
 			| 'failure' | 'settings' | 'endpoint' | 'endpointTimeoutMs' | 'now' | 'cachedModels'>;
 		setHostFactory: AssistantView['setHostFactory'];

@@ -497,7 +497,8 @@ body {
 	color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground, currentColor));
 }
 .rpcn-assistant-file-new,
-.rpcn-assistant-file-large {
+.rpcn-assistant-file-large,
+.rpcn-assistant-file-unchanged {
 	color: var(--vscode-descriptionForeground);
 }
 .rpcn-assistant-actions,
@@ -963,4 +964,41 @@ button.rpcn-assistant-link {
 .rpcn-assistant-report-apply {
 	margin: 4px 0 0;
 	color: var(--vscode-descriptionForeground);
+}
+
+/* Story 13: the attached pipeline's chip, above the composer's box; its × detaches it. */
+.rpcn-assistant-attachment {
+	display: inline-flex;
+	align-self: flex-start;
+	align-items: center;
+	gap: 4px;
+	max-width: 100%;
+	padding: 1px 2px 1px 8px;
+	border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent));
+	border-radius: 10px;
+	color: var(--vscode-foreground);
+	background: var(--vscode-button-secondaryBackground);
+	font-family: var(--vscode-editor-font-family);
+}
+.rpcn-assistant-attachment-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.rpcn-assistant button.rpcn-assistant-detach {
+	padding: 0 5px;
+	border: none;
+	border-radius: 8px;
+	color: inherit;
+	background: transparent;
+	line-height: 1.2;
+}
+.rpcn-assistant button.rpcn-assistant-detach:hover:not(:disabled) {
+	background: var(--vscode-toolbar-hoverBackground, var(--vscode-button-secondaryHoverBackground));
+}
+.rpcn-assistant button.rpcn-assistant-detach:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+}
+.rpcn-assistant-start-chips {
+	margin-top: 4px;
 }

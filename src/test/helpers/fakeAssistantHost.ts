@@ -12,6 +12,8 @@
 // Story 8.7: `authorScript()` plays rpcn-author building a pipeline from a ready note, with its lint rounds
 // (`lintRound`) and an optional Deviations row. Story 9: `testScript(verdict)` plays rpcn-test writing its
 // test cases file and `<name>.test-report.md` (`testReport`) with that verdict.
+// Story 13: `describeScript()` plays rpcn-design's describe mode writing `<name>.design.md` beside a hand-written
+// pipeline (never the pipeline); `explainScript()` an explain run that reads and answers.
 // Story 6: each run first sends its `session` (the request's `sessionId`, else a new id), as the SDK host
 // does from its init message.
 // A script that ends without a `result` or `error` gets `{ result, stopped: false }`. `cancel` stops the
@@ -179,6 +181,46 @@ export function testScript(verdict: 'pass' | 'fail' | null, options: { readonly 
 		stepDone('t3', true, 'written'),
 		reply(`The verdict is **${verdict ?? 'unknown'}**: see ${at(`${name}.test-report.md`)}.`),
 		{ emit: { type: 'result', stopped: false, text: 'Tested.' } },
+	];
+}
+
+/** Story 13: a hand-written pipeline with no note (Ask RPCN Assistant attaches it). */
+export const HAND_WRITTEN_PIPELINE = 'input:\n  kafka_franz:\n    seed_brokers: [ "${BROKERS}" ]\n    topics: [ orders ]\npipeline:\n  processors:\n    - mapping: root = this\noutput:\n  stdout: {}\n';
+
+/**
+ * Story 13: rpcn-design's describe mode on `<dir>/<pipeline>.yaml` (`dir` workspace-relative): it reads the
+ * pipeline, checks its components, writes `<dir>/<pipeline>.design.md` (`status`) and replies; the pipeline
+ * itself is never written.
+ */
+export function describeScript(options: { readonly pipeline?: string; readonly dir?: string; readonly workspace?: string; readonly status?: string } = {}): FakeAssistantStep[] {
+	const name = options.pipeline ?? 'a';
+	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
+	const abs = (f: string) => (options.workspace ? path.join(options.workspace, at(f)) : at(f));
+	return [
+		step('d1', 'Running the rpcn-design skill'),
+		stepDone('d1'),
+		{ emit: { type: 'step', id: 'd2', label: `Reading ${at(`${name}.yaml`)}`, readPath: abs(`${name}.yaml`) } },
+		stepDone('d2', true, 'read'),
+		step('d3', 'Checking with rpcn_check fields'),
+		stepDone('d3', true, 'ok'),
+		step('d4', `Writing ${at(`${name}.design.md`)}`),
+		{ write: { file: at(`${name}.design.md`), content: readyNote(name, options.status ?? 'ready', []) } },
+		stepDone('d4', true, 'written'),
+		reply(`The design note **${at(`${name}.design.md`)}** describes the pipeline as it is.`),
+		{ emit: { type: 'result', stopped: false, text: 'Described.' } },
+	];
+}
+
+/** Story 13: an explain run: it reads the pipeline and answers; nothing is written. */
+export function explainScript(options: { readonly pipeline?: string; readonly dir?: string; readonly workspace?: string } = {}): FakeAssistantStep[] {
+	const name = options.pipeline ?? 'a';
+	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
+	const abs = (f: string) => (options.workspace ? path.join(options.workspace, at(f)) : at(f));
+	return [
+		{ emit: { type: 'step', id: 'e1', label: `Reading ${at(`${name}.yaml`)}`, readPath: abs(`${name}.yaml`) } },
+		stepDone('e1', true, 'read'),
+		reply(`It reads \`orders\` from Kafka and prints each message (${at(`${name}.yaml`)}).`),
+		{ emit: { type: 'result', stopped: false, text: 'Explained.' } },
 	];
 }
 

@@ -8,6 +8,7 @@
 //   - The ticks: Design ✓ when the note's `status` is `ready` (`designNoteStatus`, the one parser), Author ✓
 //     when its `<name>.yaml` exists beside it, Test ✓ when its `<name>.test-report.md` does (story 9: and its
 //     verdict is `pass`, `testReportOf`, the one parser).
+//   - Story 13: with a pipeline attached (Ask RPCN Assistant), its own files set the ticks instead (`stageOfPipeline`).
 // The rule itself (`chooseStageNote`, `noteOfFile`, `stageOfNote`) is pure; `findStageNote` is the glue.
 
 import * as fs from 'fs';
@@ -90,6 +91,21 @@ export function stageOfNote(note: string, read: (file: string) => string | null,
 		design: designNoteStatus(text) === 'ready',
 		author: exists(path.join(dir, `${name}.yaml`)),
 		test: testPassed(path.join(dir, `${name}.test-report.md`), read),
+	};
+}
+
+/**
+ * Story 13: the ticks of an attached pipeline, from its own files: Author when the pipeline exists ("Author ✓
+ * (existing)"), Design when the `<name>.design.md` beside it is `ready`, Test when its `<name>.test-report.md`'s
+ * verdict is `pass`.
+ */
+export function stageOfPipeline(pipeline: string, read: (file: string) => string | null, exists: (file: string) => boolean = fs.existsSync): AssistantStageView {
+	const note = noteOfFile(pipeline, exists);
+	const text = note ? read(note) : null;
+	return {
+		design: text !== null && designNoteStatus(text) === 'ready',
+		author: exists(pipeline),
+		test: testPassed(path.join(path.dirname(pipeline), `${path.basename(pipeline).replace(/\.ya?ml$/, '')}.test-report.md`), read),
 	};
 }
 

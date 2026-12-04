@@ -408,8 +408,8 @@ body {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: 1px;
 }
-/* Ticket 9 (board 5): the graph's toolbar, top right over the canvas, one secondary button: Open
-   Pipeline Metrics. Theme colours only. While the invalid-YAML banner shows (one line, full width,
+/* Ticket 9 (board 5): the graph's toolbar, top right over the canvas, secondary buttons: Open
+   Pipeline Metrics (story 13: and Ask RPCN Assistant). Theme colours only. While the invalid-YAML banner shows (one line, full width,
    z-index 10), the toolbar moves below it, so it stays clickable. */
 .rpcn-toolbar {
 	position: absolute;

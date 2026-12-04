@@ -16,6 +16,7 @@ import {
 	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, latestSkillsText, shortDate, TRY_LATEST_SKILLS_LABEL, unavailableText, NO_UV_TEXT, OPEN_SETTINGS_LABEL,
 	NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_WORKSPACE_TEXT, orderOptions, stoppedText, parseAssistantHostMessage, parseAssistantWebviewMessage, SET_UP_ACCESS_LABEL, STOPPED_TEXT,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
+	ATTACHED_EMPTY_TEXT, ATTACHED_PLACEHOLDER, DETACH_LABEL, START_CHIP_LABELS,
 	NEW_CONVERSATION_LABEL, ALLOW_ONCE_LABEL, allowSessionLabel, ALWAYS_ASKS_TEXT, COPY_COMMAND_LABEL, COPY_PATH_LABEL, DENY_LABEL, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { AssistantView, HEADER_TITLE, SEND_ANSWERS_LABEL } from './AssistantView';
@@ -29,7 +30,7 @@ let posted: AssistantWebviewMessage[];
 const IDLE: AssistantStateMessage = {
 	type: 'state', access: 'ready', platform: null, runtime: { pinned: '0.3.329', installed: null, error: null }, skills: 'bundled', skillsProblem: null, skillsLatest: null, status: 'idle',
 	turns: [], folder: 'ws', stage: { design: false, author: false, test: false }, buildHint: 'Design a pipeline first (/design)', testHint: 'Build the pipeline first (/build)', questions: null, error: null,
-	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null,
+	model: 'claude-opus-5-5', modelNotAllowed: null, host: 'api.anthropic.com', accessMessage: null, accessOrigin: null, attachment: null, startChips: [],
 };
 const TURN: AssistantTurnView = {
 	id: 't1', command: 'design', text: 'orders to an API', skill: 'rpcn-design', model: 'claude-sonnet-4-6',
@@ -621,5 +622,63 @@ describe('assistantProtocol', () => {
 		expect(parseAssistantHostMessage({ ...IDLE, accessOrigin: 'other' })).toBeUndefined();
 		const { accessOrigin: _o, ...noOrigin } = IDLE;
 		expect(parseAssistantHostMessage(noOrigin)).toBeUndefined();
+	});
+});
+
+describe('story 13: an attached pipeline', () => {
+	const ATTACHED: AssistantStateMessage = {
+		...IDLE, folder: 'flows', stage: { design: false, author: true, test: false }, attachment: { file: 'flows/a.yaml', name: 'a.yaml', hint: null },
+		startChips: [
+			{ id: 'describe', label: START_CHIP_LABELS.describe, enabled: true, hint: null },
+			{ id: 'explain', label: START_CHIP_LABELS.explain, enabled: true, hint: null },
+			{ id: 'test', label: START_CHIP_LABELS.test, enabled: false, hint: 'Build the pipeline first (/build)' },
+		],
+	};
+
+	it('HAND_WRITTEN: the strip reads Author ✓ (existing); the start chips post their ids; the composer holds its chip, whose × posts detach', async () => {
+		await send(ATTACHED);
+		expect([...host.querySelectorAll('.rpcn-assistant-stage')].map((l) => l.textContent)).toEqual(['Design', '✓ Author (existing)', 'Test']);
+		expect(host.querySelector('.rpcn-assistant-empty')?.textContent).toBe(ATTACHED_EMPTY_TEXT);
+		const chips = [...host.querySelectorAll('.rpcn-assistant-start-chips button')] as HTMLButtonElement[];
+		expect(chips.map((c) => [c.textContent, c.disabled])).toEqual([['Describe this pipeline', false], ['Explain it', false], ['Test it', true]]);
+		expect(chips[2].title).toBe('Build the pipeline first (/build)');
+		await click(chips[0]);
+		await click(chips[1]);
+		expect(posted.slice(-2)).toEqual([{ type: 'startChipClicked', chip: 'describe' }, { type: 'startChipClicked', chip: 'explain' }]);
+		expect(host.querySelector('.rpcn-assistant-attachment-name')?.textContent).toBe('a.yaml');
+		expect(host.querySelector('.rpcn-assistant-attachment-name')?.getAttribute('title')).toBe('flows/a.yaml');
+		expect(host.querySelector('textarea')?.getAttribute('placeholder')).toBe(ATTACHED_PLACEHOLDER);
+		await click(button(DETACH_LABEL)!);
+		expect(posted.at(-1)).toEqual({ type: 'detach' });
+		// No attachment: Author is plain, no chips, no chip in the composer.
+		await send({ ...IDLE, stage: { design: false, author: true, test: false } });
+		expect([...host.querySelectorAll('.rpcn-assistant-stage')].map((l) => l.textContent)).toEqual(['Design', '✓ Author', 'Test']);
+		expect(host.querySelector('.rpcn-assistant-start-chips')).toBeNull();
+		expect(host.querySelector('.rpcn-assistant-attachment')).toBeNull();
+	});
+
+	it('while a run goes the × is off; an explain turn\'s header says it names no skill', async () => {
+		await send({ ...ATTACHED, status: 'running', startChips: [], turns: [{ ...TURN, skill: '', mode: 'explain' }] });
+		expect(button(DETACH_LABEL)?.disabled).toBe(true);
+		expect(host.querySelector('.rpcn-assistant-rpcn-skill')?.textContent).toBe('· explain, no skill');
+	});
+
+	it('the parsers: the attachment, the start chips, a turn\'s mode, an unchanged row; detach and startChipClicked', () => {
+		expect(parseAssistantHostMessage(ATTACHED)).toEqual(ATTACHED);
+		expect(parseAssistantHostMessage({ ...ATTACHED, attachment: { file: 1, name: 'a' } })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...ATTACHED, startChips: [{ id: 'change', label: 'Change it…', enabled: true, hint: null }] })).toBeUndefined();
+		const { attachment: _a, ...noAttachment } = ATTACHED;
+		expect(parseAssistantHostMessage(noAttachment)).toBeUndefined();
+		const { startChips: _c, ...noChips } = ATTACHED;
+		expect(parseAssistantHostMessage(noChips)).toBeUndefined();
+		const unchanged = { path: 'flows/a.yaml', added: 0, removed: 0, created: false, tooLarge: false, viewable: false, unchanged: true };
+		const turn = { ...TURN, mode: 'describe' as const, files: [unchanged] };
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [turn] })).toEqual({ ...ATTACHED, turns: [turn] });
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [{ ...TURN, mode: 'change' }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [{ ...TURN, files: [{ ...unchanged, unchanged: 'yes' }] }] })).toBeUndefined();
+		expect(parseAssistantWebviewMessage({ type: 'detach', extra: 1 })).toEqual({ type: 'detach' });
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'test' })).toEqual({ type: 'startChipClicked', chip: 'test' });
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'change' })).toBeUndefined();
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked' })).toBeUndefined();
 	});
 });

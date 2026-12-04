@@ -168,7 +168,9 @@ export type WebviewMessage =
 	/** Esc on the graph container (ticket 3.11): focus the file's driving editor, cursor unchanged. */
 	| { readonly type: 'focusEditorRequested' }
 	/** Ticket 9: the toolbar's Open Pipeline Metrics: the tab on the file's source (as Show Pipeline Metrics for it). */
-	| { readonly type: 'metricsRequested' };
+	| { readonly type: 'metricsRequested' }
+	/** Story 13: the toolbar's Ask RPCN Assistant: the assistant with the file attached (as the command for it). */
+	| { readonly type: 'askAssistantRequested' };
 
 // ---------------------------------------------------------------------------------------------
 // Validators: pure, never throw; the typed message, or `undefined` for anything malformed.
@@ -321,6 +323,7 @@ export function parseWebviewMessage(message: unknown): WebviewMessage | undefine
 			case 'retryRequested':
 			case 'focusEditorRequested':
 			case 'metricsRequested':
+			case 'askAssistantRequested':
 				return { type: message.type };
 			case 'nodeActivated':
 				return isString(message.nodeId) && (message.via === 'click' || message.via === 'keyboard')

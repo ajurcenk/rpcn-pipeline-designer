@@ -424,6 +424,12 @@
         "category": "Redpanda Connect"
       },
       {
+        "command": "redpandaConnect.assistant.askAbout",
+        "title": "Ask RPCN Assistant",
+        "category": "Redpanda Connect",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "redpandaConnect.assistant.installRuntime",
         "title": "Install assistant runtime…",
         "category": "Redpanda Connect"
@@ -607,6 +613,10 @@
         {
           "command": "redpandaConnect.assistant.run",
           "when": "false"
+        },
+        {
+          "command": "redpandaConnect.assistant.askAbout",
+          "when": "redpandaConnect.activeEditorDetected && resourceScheme == file"
         }
       ],
       "editor/title": [
@@ -634,6 +644,18 @@
           "command": "redpandaConnect.cloud.deploy",
           "when": "resourceScheme != untitled && resourceScheme != redpanda-cloud && resourcePath in redpandaConnect.detectedPaths",
           "group": "navigation"
+        },
+        {
+          "command": "redpandaConnect.assistant.askAbout",
+          "when": "resourceScheme == file && resourcePath in redpandaConnect.detectedPaths",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "redpandaConnect.assistant.askAbout",
+          "when": "resourceScheme == file && resourceExtname =~ /\\.ya?ml$/",
+          "group": "redpandaConnect@1"
         }
       ],
       "view/title": [

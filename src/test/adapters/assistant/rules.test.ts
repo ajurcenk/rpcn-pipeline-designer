@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	approvalDetail, approvalSummary, canUseToolDecision, decide, isInside, isRpcnCheckCall, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, samplesFileKind, shellKey,
+	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 
 // Story 8.1 (AD-26): the assistant's boundaries, ported from spike 65: the one shell rule, reads inside
@@ -320,6 +320,57 @@ suite('assistant rules (story 8.1)', () => {
 		assert.ok(isRpcnCheckCall(`uv run ${script} lint ${path.join(tmp, 'x.yaml')}`, ws, skills, tmp));
 		assert.ok(!isRpcnCheckCall(`uv run ${script} lint ${path.join(tmp, 'x.yaml')}`, ws, skills));
 		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('story 13 DESCRIBE: only the attached pipeline\'s note is written with no card; the pipeline, its resources, a .blobl and .env.example are denied', () => {
+		const dir = path.join(ws, 'flows-13');
+		fs.mkdirSync(dir, { recursive: true });
+		const pipelineFile = path.join(dir, 'a.yaml');
+		fs.writeFileSync(pipelineFile, 'input:\n  stdin: {}\n');
+		const describer = { workspace: ws, skillsDir: skills, skill: 'rpcn-design', pipeline: 'a', mode: 'describe' as const, pipelineFile };
+		const kindOf = (tool: string, p: string, c: Parameters<typeof decide>[2] = describer) => decide(tool, { file_path: path.join(dir, p), content: 'x' }, c);
+		for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+			assert.strictEqual(kindOf(tool, 'a.design.md').kind, 'allow', `${tool} the note`);
+		}
+		fs.writeFileSync(path.join(dir, 'a.design.md'), 'old');
+		assert.strictEqual(kindOf('Edit', 'a.design.md').kind, 'allow', 'an existing note: the skill asks update or leave, the rule allows');
+		// The narrowed artifact: another note, or the same name in another folder, asks.
+		assert.deepStrictEqual(kindOf('Write', 'b.design.md'), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(ws, 'a.design.md') }, describer), { kind: 'ask', sessionKey: 'Write' });
+		// Denied, not asked: the pipeline, its resources, any mapping, .env.example (any write tool).
+		for (const p of ['a.yaml', 'a.yml', 'a.resources.yaml', 'a.resources.yml', 'a.shape.blobl', 'shared.blobl', '.env.example']) {
+			for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+				assert.deepStrictEqual(kindOf(tool, p), { kind: 'deny', message: NO_DESCRIBE_EDIT_TEXT }, `${tool} ${p}`);
+			}
+		}
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: 'stdin', new_string: 'x' }, { ...describer, pipeline: 'renamed' }), { kind: 'deny', message: NO_DESCRIBE_EDIT_TEXT }, 'the attached file itself, by its path');
+		assert.strictEqual(NO_DESCRIBE_EDIT_TEXT, 'The pipeline is never changed in describe: only its design note is written.');
+		// Other writes ask as before; outside the workspace still denied; the shell rule unchanged.
+		assert.deepStrictEqual(kindOf('Write', 'notes.txt'), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(root, 'x.design.md') }, describer), { kind: 'deny', message: 'Writes stay inside the workspace folder.' });
+		assert.strictEqual(decide('Bash', { command: `uv run ${script} binary` }, describer).kind, 'allow');
+		assert.strictEqual(decide('Bash', { command: 'ls' }, describer).kind, 'ask');
+		// Without describe, rpcn-design keeps any note as its artifact.
+		assert.strictEqual(decide('Write', { file_path: path.join(ws, 'a.design.md') }, ctx()).kind, 'allow');
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('story 13 EXPLAIN: every write is denied (even its TMPDIR), every shell command but rpcn_check is denied; reads and the rpcn tools run', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp');
+		fs.mkdirSync(tmp, { recursive: true });
+		const explainer = { workspace: ws, skillsDir: skills, pipeline: 'a', mode: 'explain' as const, pipelineFile: path.join(ws, 'a.yaml'), agentTmpDir: tmp };
+		for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+			for (const p of [path.join(ws, 'a.design.md'), path.join(ws, 'a.yaml'), path.join(ws, 'other.txt'), path.join(tmp, 'x'), path.join(root, 'outside')]) {
+				assert.deepStrictEqual(decide(tool, { file_path: p, notebook_path: p }, explainer), { kind: 'deny', message: EXPLAIN_NO_WRITE_TEXT }, `${tool} ${p}`);
+			}
+		}
+		assert.strictEqual(decide('Bash', { command: `uv run ${script} lint a.yaml` }, explainer).kind, 'allow');
+		for (const command of ['ls', 'cat a.yaml', `uv run ${script} binary; echo x`, 'rpk connect lint a.yaml']) {
+			assert.deepStrictEqual(decide('Bash', { command }, explainer), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT }, command);
+		}
+		assert.strictEqual(decide('Read', { file_path: path.join(ws, 'a.yaml') }, explainer).kind, 'allow');
+		assert.strictEqual(decide('mcp__rpcn__rpcn_lint', {}, explainer).kind, 'allow');
+		assert.deepStrictEqual(preToolUseDecision('Write', { file_path: path.join(ws, 'a.design.md') }, explainer), { decision: 'deny', reason: EXPLAIN_NO_WRITE_TEXT });
 	});
 
 	test('story 8.5: the hook and canUseTool give the same answer for the same call', () => {

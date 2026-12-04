@@ -78,6 +78,15 @@
 // with only `skillsPath` set is `path`). The view says "Skills: latest (<sha>, <day>)" or "Skills: local copy",
 // and the start log names the copy. The source never changes while a run goes (the commands refuse).
 //
+// Story 13 (existing pipelines): Ask RPCN Assistant (`redpandaConnect.assistant.askAbout`: the editor title, the
+// Explorer, the graph's toolbar) checks the file is a pipeline (`isPipelineFileName`, `isRedpandaConnectConfig`;
+// otherwise a warning "… is not a Redpanda Connect pipeline."), focuses the view and attaches it (a run going:
+// once it ends). The stage strip then comes from the pipeline's own files (`stageOfPipeline`), `/build` and
+// `/test` use its note and the pipeline, and its start chips offer Describe this pipeline (rpcn-design's
+// describe mode: only its `<name>.design.md` is written; the turn's files list the pipeline as "unchanged" when
+// its bytes are), Explain it (a run with no skill that writes nothing) and Test it. A message with no slash
+// command explains it. The attachment chip's × detaches it; New conversation clears it.
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -87,6 +96,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+	ASK_ASSISTANT_COMMAND, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, START_CHIP_IDS, START_CHIP_LABELS, type AssistantAttachmentView, type AssistantMode, type AssistantStartChipId, type AssistantStartChipView,
 	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText, lintRoundLabel, MAX_DEVIATIONS, MAX_LINT_REVISIONS, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, OPEN_GRAPH_ACTION, OPEN_GRAPH_LABEL, OPEN_PIPELINE_ACTION, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_ACTION, SHOW_PROBLEMS_LABEL,
 	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
@@ -100,7 +110,7 @@ import { addedDeviations, designNoteStatus, hasBlockingDecision, isDesignNote, o
 import { isRedpandaConnectConfig } from '../../core/detection';
 import { testReportOf, type TestReportSummary } from '../../core/testReport';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
-import { findStageNote, noteName, NO_STAGE, stageOfNote } from './assistantStage';
+import { findStageNote, noteName, noteOfFile, NO_STAGE, stageOfNote, stageOfPipeline } from './assistantStage';
 import { SKILLS_CHECKOUT_FILES } from '../assistant/skillsDownload';
 import type { AssistantSkills } from './assistantSkills';
 import { SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
@@ -121,6 +131,15 @@ const MAX_POSTED = 200;
 
 /** How a run request ended: it ran (done, stopped or failed), or why it did not start (story 8.12: `disabled`, a command not offered yet). */
 export type AssistantRunOutcome = 'done' | 'stopped' | 'error' | 'busy' | 'empty' | 'disabled' | Exclude<AccessState, 'ready'>;
+
+/** Story 13: how Ask RPCN Assistant ended: attached, queued until the run going ends, no pipeline (warned), or no file at all. */
+export type AssistantAskOutcome = 'attached' | 'queued' | 'notPipeline' | 'unsaved' | 'none';
+
+/** Story 13: a run's kind on the attached pipeline, and the prompt the host gets (`''`: the lead alone, a start chip). */
+export interface AssistantRunStart {
+	readonly mode: AssistantMode;
+	readonly prompt?: string;
+}
 
 /** Story 8.12: how an Undo ended. */
 export type AssistantUndoOutcome = 'undone' | 'cancelled' | 'none';
@@ -154,6 +173,8 @@ export interface AssistantViewUi {
 	/** Undo over later edits: `true` to go on. */
 	confirmUndo(message: string): Thenable<boolean>;
 	info(message: string): Thenable<unknown>;
+	/** Story 13: Ask RPCN Assistant on a file that is no pipeline. */
+	warn(message: string): Thenable<unknown>;
 	openExternal(uri: vscode.Uri): Thenable<boolean>;
 	/** Manual check 3: puts text on the clipboard (the webview's own clipboard does not work in the view). */
 	writeClipboard(text: string): Thenable<void>;
@@ -293,6 +314,15 @@ function readText(file: string): string | null {
 	}
 }
 
+/** Story 13: a file's bytes (`null`: unreadable). */
+function readBytes(file: string): Buffer | null {
+	try {
+		return fs.readFileSync(file);
+	} catch {
+		return null;
+	}
+}
+
 /** Story 9: a pipeline's file name: `.yaml`/`.yml`, not a test cases (`_benthos_test`) or resources file. */
 export function isPipelineFileName(name: string): boolean {
 	return /^[^.].*\.ya?ml$/.test(name) && !/_benthos_test\.ya?ml$/.test(name) && !/\.resources\.ya?ml$/.test(name);
@@ -381,6 +411,13 @@ interface Turn {
 	lintClean: boolean;
 	/** Story 9: the pipeline a test turn tests (absolute). */
 	testPipeline: string | undefined;
+	/** Story 13: a describe or explain turn on the attached pipeline (`undefined`: neither). */
+	readonly mode: AssistantMode | undefined;
+	/** Story 13: a describe turn's pipeline (absolute) and its bytes as the turn started (`null`: unreadable). */
+	describedPipeline: string | undefined;
+	describedBefore: Buffer | null;
+	/** Story 13: the described pipeline is byte-identical after the turn (its "unchanged" row). */
+	pipelineUnchanged: boolean;
 	/** Story 9: the test report a test turn wrote (absolute), and what it says, read from disk (`null`: none, or gone). */
 	reportFile: string | undefined;
 	report: TestReportSummary | null;
@@ -513,6 +550,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	ui: AssistantViewUi = {
 		confirmUndo: async (message) => (await vscode.window.showWarningMessage(message, { modal: true }, 'Undo')) === 'Undo',
 		info: (message) => vscode.window.showInformationMessage(message),
+		warn: (message) => vscode.window.showWarningMessage(message),
 		openExternal: (uri) => vscode.env.openExternal(uri),
 		writeClipboard: (text) => vscode.env.clipboard.writeText(text),
 	};
@@ -572,6 +610,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	private stageSeq = 0;
 	/** Story 10: `skillsKey` of the last state posted. */
 	private postedSkills: string | undefined;
+	/** Story 13: the attached pipeline (absolute), its start chips' turn (no run on it yet), and one asked for while a run went. */
+	private attachment: string | undefined;
+	private attachmentFresh = false;
+	private pendingAttachment: string | undefined;
 
 	constructor(private readonly options: AssistantViewOptions) {
 		this.factory = options.hostFactory;
@@ -613,6 +655,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				// Review 23: the webview's limit too.
 				return typeof request === 'string' && request.length <= MAX_REQUEST_CHARS ? this.run(request) : 'empty';
 			}),
+			// Story 13: Ask RPCN Assistant (the editor title and the Explorer pass the file; the graph its own).
+			vscode.commands.registerCommand(ASK_ASSISTANT_COMMAND, (target?: unknown) => this.askAbout(target)),
 			// Story 8.12: the left side of a file row's diff (the copy from before the turn; empty for a new file).
 			vscode.workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, {
 				onDidChange: this.beforeChanged.event,
@@ -653,6 +697,113 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.lookUp();
 		await this.options.access.setAccessForTest(next);
 		this.post();
+	}
+
+	/**
+	 * Story 13: Ask RPCN Assistant on `target` (a file URI; absent: the active editor's file): a pipeline (its
+	 * name and its text, `isPipelineFileName` and `isRedpandaConnectConfig`) is attached and the view focused;
+	 * while a run goes it is attached once the run ends. Anything else: a warning, and no attachment.
+	 */
+	async askAbout(target?: unknown): Promise<AssistantAskOutcome> {
+		const uri = target instanceof vscode.Uri ? target : vscode.window.activeTextEditor?.document.uri;
+		if (!uri) {
+			return 'none';
+		}
+		const name = path.posix.basename(uri.path);
+		// An untitled editor has no file to describe: save it first (it may well be a pipeline).
+		if (uri.scheme === 'untitled') {
+			this.options.log(`Assistant: ${this.mask(name)} is not saved; nothing attached.`);
+			void this.ui.warn(SAVE_FIRST_TEXT);
+			return 'unsaved';
+		}
+		const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+		const text = uri.scheme === 'file' ? (open ? open.getText() : readText(uri.fsPath)) : null;
+		if (uri.scheme !== 'file' || text === null || !isPipelineFileName(name) || !isRedpandaConnectConfig(text)) {
+			this.options.log(`Assistant: ${this.mask(name)} is not a pipeline; nothing attached.`);
+			void this.ui.warn(this.mask(notPipelineText(name)));
+			return 'notPipeline';
+		}
+		await vscode.commands.executeCommand(`${ASSISTANT_VIEW_ID}.focus`);
+		if (this.claimed) {
+			// The existing busy rule: the attachment changes only after the run.
+			this.pendingAttachment = uri.fsPath;
+			this.options.log(`Assistant: ${this.mask(name)} is attached once the run ends.`);
+			return 'queued';
+		}
+		this.attach(uri.fsPath);
+		return 'attached';
+	}
+
+	/** Story 13: `file` attached: its start chips, and the stage from its files. */
+	private attach(file: string): void {
+		this.attachment = file;
+		this.attachmentFresh = true;
+		this.pendingAttachment = undefined;
+		this.options.log(`Assistant: ${this.mask(path.basename(file))} attached.`);
+		this.computeStage();
+		this.post();
+	}
+
+	/** Story 13: the attachment chip's ×; nothing while a run goes. */
+	detach(): boolean {
+		if (this.claimed || this.attachment === undefined) {
+			return false;
+		}
+		this.attachment = undefined;
+		this.attachmentFresh = false;
+		this.options.log('Assistant: the pipeline was detached.');
+		this.computeStage();
+		this.post();
+		void this.refreshStage();
+		return true;
+	}
+
+	/** Story 13, test seam: the attached pipeline (absolute; `undefined`: none). */
+	get attached(): string | undefined {
+		return this.attachment;
+	}
+
+	/** Story 13: why a describe or explain run on the attachment cannot start (none on disk, outside the folder); `null`: it can. */
+	private attachHint(): string | null {
+		const file = this.attachment;
+		if (!file) {
+			return null;
+		}
+		if (!fs.existsSync(file)) {
+			return ATTACHMENT_GONE_HINT;
+		}
+		const workspace = this.workspaceFolder();
+		return workspace && isInside(workspace, file) ? null : ATTACHMENT_OUTSIDE_HINT;
+	}
+
+	/** Story 13: the attachment as posted (masked): workspace-relative inside the folder, else its path. */
+	private attachmentView(): AssistantAttachmentView | null {
+		const file = this.attachment;
+		if (!file) {
+			return null;
+		}
+		const workspace = this.workspaceFolder();
+		const shown = workspace && isInside(workspace, file) ? path.relative(workspace, file).split(path.sep).join('/') : file;
+		const hint = this.attachHint();
+		return { file: this.mask(shown), name: this.mask(path.basename(file)), hint: hint === null ? null : this.mask(hint) };
+	}
+
+	/** Story 13: the start chips while no run went on the attachment (none while a run goes). */
+	private startChips(): AssistantStartChipView[] {
+		if (!this.attachment || !this.attachmentFresh || this.claimed) {
+			return [];
+		}
+		const hint = this.attachHint();
+		const hints: Readonly<Record<AssistantStartChipId, string | null>> = { describe: hint, explain: hint, test: this.testHintOf(this.attachment) };
+		return START_CHIP_IDS.map((id) => ({ id, label: START_CHIP_LABELS[id], enabled: hints[id] === null, hint: hints[id] === null ? null : this.mask(hints[id]!) }));
+	}
+
+	/** Story 13: a start chip: Describe (a describe run), Explain (an explain run), Test (`/test` on the attachment). */
+	async startChip(chip: AssistantStartChipId): Promise<AssistantRunOutcome> {
+		if (!this.attachment) {
+			return 'disabled';
+		}
+		return chip === 'test' ? this.run('/test', 'test') : this.run(START_CHIP_LABELS[chip], 'design', undefined, { mode: chip, prompt: '' });
 	}
 
 	get visible(): boolean {
@@ -919,9 +1070,15 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				...(s.durationMs !== undefined ? { durationMs: s.durationMs } : {}),
 			})),
 			reply: this.mask(t.reply),
-			files: t.files.map((f) => ({
-				path: this.mask(f.path), added: f.added, removed: f.removed, created: f.created, tooLarge: f.tooLarge, viewable: !f.tooLarge && t.copiesKept && t.review !== 'undone',
-			})),
+			files: [
+				...t.files.map((f) => ({
+					path: this.mask(f.path), added: f.added, removed: f.removed, created: f.created, tooLarge: f.tooLarge, viewable: !f.tooLarge && t.copiesKept && t.review !== 'undone',
+				})),
+				// Story 13: the described pipeline, byte-identical: "unchanged".
+				...(ended && t.pipelineUnchanged && t.describedPipeline ? [{
+					path: this.mask(path.relative(t.workspace, t.describedPipeline).split(path.sep).join('/')), added: 0, removed: 0, created: false, tooLarge: false, viewable: false, unchanged: true,
+				}] : []),
+			],
 			review: t.review,
 			note: note ? { file: this.mask(note.file), status: note.status === null ? null : this.mask(note.status) } : null,
 			notePreview,
@@ -932,6 +1089,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			lintRounds: t.lintRounds.length,
 			lintFailing: t.lintFailing === null ? null : capQa(this.mask(t.lintFailing)),
 			reportPreview,
+			...(t.mode ? { mode: t.mode } : {}),
 		};
 		t.view = view;
 		return view;
@@ -982,6 +1140,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	 * stage's note.
 	 */
 	private stagePipeline(): string | undefined {
+		// Story 13: the attached pipeline.
+		if (this.attachment) {
+			return this.attachment;
+		}
 		const doc = vscode.window.activeTextEditor?.document;
 		if (doc && doc.uri.scheme === 'file' && isPipelineFileName(path.basename(doc.uri.fsPath)) && isRedpandaConnectConfig(doc.getText())) {
 			return doc.uri.fsPath;
@@ -1008,6 +1170,14 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	 * (the note, its pipeline's files) only when it is looked up again (`refreshStage`), never on each post.
 	 */
 	private computeStage(): void {
+		// Story 13: an attached pipeline's own files set the stage (its note, if any, for `/build`).
+		const attached = this.attachment;
+		if (attached) {
+			this.stageCache = {
+				stage: stageOfPipeline(attached, readText), buildHint: this.noteBuildHint(noteOfFile(attached)), testHint: this.testHintOf(attached), folder: path.dirname(attached),
+			};
+			return;
+		}
 		const note = this.stageNote();
 		const text = note ? readText(note) : null;
 		const testHint = this.testHintOf(this.stagePipeline());
@@ -1021,6 +1191,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 
 	/** Story 6: the note that sets the stage: this conversation's latest (not undone, still on disk), else the workspace's. */
 	private stageNote(): string | undefined {
+		// Story 13: the attached pipeline's note (none: no note to build from).
+		if (this.attachment) {
+			return noteOfFile(this.attachment);
+		}
 		for (let i = this.turns.length - 1; i >= 0; i--) {
 			const t = this.turns[i];
 			if (t.note && t.review !== 'undone' && t.noteFile && fs.existsSync(t.noteFile)) {
@@ -1130,6 +1304,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			host,
 			accessMessage: access.state === 'keyRefused' && failure?.message ? this.mask(failure.message) : null,
 			accessOrigin: failure && failure.kind === access.state ? failure.origin : null,
+			attachment: this.attachmentView(),
+			startChips: this.startChips(),
 		};
 	}
 
@@ -1232,6 +1408,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			case 'newConversation':
 				await this.newConversation();
 				break;
+			case 'detach':
+				this.detach();
+				break;
+			case 'startChipClicked':
+				await this.startChip(m.chip);
+				break;
 			case 'copyText':
 				// Masked again: the text came from the view, which shows only masked text.
 				try {
@@ -1254,9 +1436,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	/**
 	 * Runs one message (its slash command, else `command`; story 8.12: `design` runs `rpcn-design`; story
 	 * 8.7: `build` runs `rpcn-author` on the stage's note, with or without text after it, while the stage's
-	 * build hint is none); settles when the run ends (or did not start). Never throws.
+	 * build hint is none); settles when the run ends (or did not start). Never throws. Story 13: `start`, a
+	 * describe or explain run on the attached pipeline (a start chip); with a pipeline attached, a message with
+	 * no slash command is an explain run.
 	 */
-	run(request: string, command: AssistantCommand = 'design', fromTurn?: string): Promise<AssistantRunOutcome> {
+	run(request: string, command: AssistantCommand = 'design', fromTurn?: string, start?: AssistantRunStart): Promise<AssistantRunOutcome> {
 		const text = request.trim();
 		const parsed = parseCommand(text);
 		const cmd = parsed.command ?? command;
@@ -1264,6 +1448,15 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return Promise.resolve('empty');
 		}
 		if (COMMAND_HINTS[cmd] !== null) {
+			return Promise.resolve('disabled');
+		}
+		// Story 13: with a pipeline attached, a message with no slash command explains it.
+		// A `/design` follow-up after a describe turn on the attachment stays in describe (its rules and its note).
+		const describing = this.attachment !== undefined && parsed.command === 'design' && this.turns.some((t) => t.mode === 'describe' && t.describedPipeline === this.attachment);
+		const mode = start?.mode ?? (this.attachment && parsed.command === null && cmd === 'design' && fromTurn === undefined ? 'explain' : describing ? 'describe' : undefined);
+		if (mode !== undefined && this.attachHint() !== null) {
+			this.options.log(`Assistant: ${mode} has no attached pipeline in the workspace folder (${this.attachHint()})`);
+			this.post();
 			return Promise.resolve('disabled');
 		}
 		// Story 8.7: the state's build hint, from the stage's note as it is on disk now (a chip: its own turn's note).
@@ -1299,17 +1492,21 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return Promise.resolve('busy');
 		}
 		this.claimed = true;
-		const going = this.runClaimed(text, cmd, parsed.rest, fromTurn).finally(() => {
+		const going = this.runClaimed(text, cmd, mode !== undefined && start?.prompt !== undefined ? start.prompt : parsed.rest, fromTurn, mode).finally(() => {
 			this.claimed = false;
 			if (this.going === going) {
 				this.going = undefined;
+			}
+			// Story 13: an Ask RPCN Assistant made while the run went.
+			if (this.pendingAttachment !== undefined) {
+				this.attach(this.pendingAttachment);
 			}
 		});
 		this.going = going;
 		return going;
 	}
 
-	private async runClaimed(text: string, command: AssistantCommand, prompt: string, fromTurn?: string): Promise<AssistantRunOutcome> {
+	private async runClaimed(text: string, command: AssistantCommand, prompt: string, fromTurn?: string, mode?: AssistantMode): Promise<AssistantRunOutcome> {
 		await this.options.access.ready;
 		const apiKey = await this.options.access.apiKey();
 		// Review 1, 3: looked up again, and the skills path checked against the workspace, at each run's start.
@@ -1331,9 +1528,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return 'disabled';
 		}
 		// Story 9: a test runs on the stage's pipeline (a turn's: its own), in the workspace folder the agent writes in.
-		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : undefined;
-		if (command === 'test' && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
-			this.options.log('Assistant: /test has no pipeline in the workspace folder to test.');
+		// Story 13: a describe or explain run, on the attached pipeline.
+		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined ? this.attachment : undefined;
+		if ((command === 'test' || mode !== undefined) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
+			this.options.log(mode !== undefined ? `Assistant: ${mode} has no attached pipeline in the workspace folder.` : 'Assistant: /test has no pipeline in the workspace folder to test.');
 			this.post();
 			return 'disabled';
 		}
@@ -1342,11 +1540,20 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			this.options.skills?.recordUse(skills.sha);
 		}
 		const settings = this.options.access.settings();
-		const turn = this.addTurn(command, text, workspace, settings.model);
+		const turn = this.addTurn(command, text, workspace, settings.model, mode);
 		if (note) {
 			turn.noteFile = note;
 		}
-		turn.testPipeline = pipeline;
+		if (mode === undefined) {
+			turn.testPipeline = pipeline;
+		}
+		// Story 13: a describe turn's pipeline, and its bytes now (its "unchanged" row compares them at the end).
+		if (mode === 'describe' && pipeline) {
+			turn.describedPipeline = pipeline;
+			turn.describedBefore = readBytes(pipeline);
+		}
+		// Story 13: the start chips go once a run starts on the attachment.
+		this.attachmentFresh = false;
 		// Story 8.3: an unreachable endpoint is not sticky: a new run tries again.
 		this.options.access.runStarting();
 		this.closeOpen();
@@ -1389,15 +1596,17 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.post();
 		// Review 3: "started" only once the host takes the run (its first event that is not `unavailable`).
 		let accepted = false;
-		const skill = COMMAND_SKILLS[command];
+		// Story 13: an explain run names no skill.
+		const skill = mode === 'explain' ? undefined : COMMAND_SKILLS[command];
 		const copyName = skills.kind === 'local' ? 'the local skills copy' : skills.kind === 'latest' ? `the latest skills ${skills.sha.slice(0, 7)}` : 'the bundled skills';
-		const started = `Assistant: a ${command} run started (${skill}, ${settings.model}, ${copyName}).`;
+		const kind = mode ?? command;
+		const started = `Assistant: ${kind === 'explain' ? 'an' : 'a'} ${kind} run started (${skill ?? 'no skill'}, ${settings.model}, ${copyName}).`;
 		const noteRel = note ? path.relative(workspace, note).split(path.sep).join('/') : undefined;
 		const pipelineRel = pipeline ? path.relative(workspace, pipeline).split(path.sep).join('/') : undefined;
 		try {
 			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
-				prompt, skill, ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
 			}, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
@@ -1440,9 +1649,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		return status === 'done' ? 'done' : status === 'stopped' ? 'stopped' : 'error';
 	}
 
-	private addTurn(command: AssistantCommand, text: string, workspace: string, model: string): Turn {
+	private addTurn(command: AssistantCommand, text: string, workspace: string, model: string, mode?: AssistantMode): Turn {
 		const turn: Turn = {
-			id: `t${++this.turnSeq}`, command, text, skill: COMMAND_SKILLS[command], model, workspace, steps: [], reply: '', snapshots: new Map(), written: new Set(), createdFolders: new Set(), decisions: new Map(),
+			id: `t${++this.turnSeq}`, command, text, skill: mode === 'explain' ? '' : COMMAND_SKILLS[command], model, mode, describedPipeline: undefined, describedBefore: null, pipelineUnchanged: false, workspace, steps: [], reply: '', snapshots: new Map(), written: new Set(), createdFolders: new Set(), decisions: new Map(),
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
 			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
 			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, reportFile: undefined, report: null,
@@ -1468,6 +1677,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			...s, mark: outcome === 'done' ? 'ok' : 'failed', result: outcome === 'stopped' ? 'stopped' : s.result, ...this.stepDuration(turn, s.id, now),
 		} : s));
 		turn.files = turnFiles(turn.snapshots, turn.written, turn.workspace, readText);
+		// Story 13: a describe turn's pipeline, byte for byte as it started.
+		if (turn.describedPipeline) {
+			const now = readBytes(turn.describedPipeline);
+			turn.pipelineUnchanged = turn.describedBefore !== null && now !== null && now.equals(turn.describedBefore) && !turn.files.some((f) => f.abs === turn.describedPipeline);
+			turn.describedBefore = null;
+		}
 		if (turn.command === 'build') {
 			this.endBuild(turn, outcome);
 		}
@@ -1589,7 +1804,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				break;
 			case 'step': {
 				// Story 8.7: a build runs from its own note: a Read of another note does not replace it (story 9: nor a test's Read).
-				if (turn.command === 'design') {
+				// Story 13: an explain turn reads; its note card is none.
+				if (turn.command === 'design' && turn.mode !== 'explain') {
 					this.foundNote(turn, event.readPath);
 				}
 				turn.stepStarts.set(event.id, this.now());
@@ -1663,7 +1879,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				break;
 			case 'fileWritten':
 				turn.written.add(event.path);
-				if (isDesignNote(path.basename(event.path)) && isInside(turn.workspace, event.path)) {
+				if (isDesignNote(path.basename(event.path)) && isInside(turn.workspace, event.path) && turn.mode !== 'explain') {
 					turn.noteFile = event.path;
 					this.readNote(turn);
 				}
@@ -2145,6 +2361,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.closeOpen();
 		this.error = null;
 		this.status = 'idle';
+		// Story 13: the attachment goes with the conversation.
+		this.attachment = undefined;
+		this.attachmentFresh = false;
+		this.pendingAttachment = undefined;
 		// Story 6: never resumed across a new conversation: its session's files go.
 		this.forgetSession();
 		this.options.log('Assistant: a new conversation.');

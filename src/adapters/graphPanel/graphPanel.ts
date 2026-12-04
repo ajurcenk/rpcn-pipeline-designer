@@ -8,6 +8,7 @@
 // not parse the figures are frozen, and with no live run (stopped, not running, hidden) they are `{}`.
 // Ticket 7.7: each component's figures carry its share and marks (slowest, errors), the same as the tab's.
 // Ticket 9: the toolbar's Open Pipeline Metrics (`metricsRequested`) runs Show Pipeline Metrics on the file.
+// Story 13: its Ask RPCN Assistant (`askAssistantRequested`) runs Ask RPCN Assistant on the file.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -23,6 +24,7 @@ import {
 } from '../../shared/protocol';
 import type { MetricsFeeds, MetricsSubscription, MetricsUpdate } from '../vscode/metricsFeed';
 import { SHOW_METRICS_COMMAND } from '../vscode/metricsPanel';
+import { ASK_ASSISTANT_COMMAND } from '../../shared/assistantProtocol';
 import { parsedDocument } from '../vscode/parseCache';
 import { statusDiagnostics } from './status';
 import type { GraphPanelSource } from './groups';
@@ -253,6 +255,9 @@ export class GraphPanel implements GraphPanelHandle {
 			} else if (msg?.type === 'metricsRequested') {
 				// Ticket 9: the tab on the file's source, through Show Pipeline Metrics' resolver (never another path).
 				await vscode.commands.executeCommand(SHOW_METRICS_COMMAND, this.uri);
+			} else if (msg?.type === 'askAssistantRequested') {
+				// Story 13: the assistant with this file attached (the command checks it is a pipeline).
+				await vscode.commands.executeCommand(ASK_ASSISTANT_COMMAND, this.uri);
 			}
 		} catch (e) {
 			this.fail(e);

@@ -72,6 +72,7 @@ const WEBVIEW_MESSAGES: readonly WebviewMessage[] = [
 	{ type: 'retryRequested' },
 	{ type: 'focusEditorRequested' },
 	{ type: 'metricsRequested' },
+	{ type: 'askAssistantRequested' },
 ];
 
 /** Every message, as the other side receives it: a structured-clone-like copy. */

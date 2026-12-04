@@ -1,9 +1,9 @@
 // The files a turn changed (story 8.12): each with its +N/−N; a click opens its diff against the copy
 // from before the turn while that copy is kept (until Keep or Undo); a file over 1 MB says "too large to
-// undo", with no diff. Story 6 (manual check): a row is clickable while its copy is kept (`viewable`:
+// undo", with no diff. Story 13: a describe turn's pipeline row says "unchanged" (no counts, no diff). Story 6 (manual check): a row is clickable while its copy is kept (`viewable`:
 // after Keep and later Sends too, until New conversation; never for an undone turn). Manual check 1: the design note's row also shows its status badge.
 
-import { TOO_LARGE_TEXT, type AssistantFileView, type AssistantNoteView } from '../../../src/shared/assistantProtocol';
+import { TOO_LARGE_TEXT, UNCHANGED_TEXT, type AssistantFileView, type AssistantNoteView } from '../../../src/shared/assistantProtocol';
 
 /** Manual check 1: the design note's status badge (`ready`, `draft`, …). */
 export function NoteStatus({ status }: { readonly status: string | null }) {
@@ -13,6 +13,10 @@ export function NoteStatus({ status }: { readonly status: string | null }) {
 function Counts({ file }: { readonly file: AssistantFileView }) {
 	if (file.tooLarge) {
 		return <span className="rpcn-assistant-file-large">{TOO_LARGE_TEXT}</span>;
+	}
+	// Story 13: the described pipeline, byte-identical.
+	if (file.unchanged) {
+		return <span className="rpcn-assistant-file-unchanged">{UNCHANGED_TEXT}</span>;
 	}
 	return (
 		<span className="rpcn-assistant-file-counts">

@@ -11,7 +11,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-	failedAfterText, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	EXPLAIN_HEADER, failedAfterText, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { ActivityLine } from './Activity';
 import { CopyButton } from './CopyButton';
@@ -113,7 +113,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 				<p className="rpcn-assistant-rpcn-header">
 					<RpcnBadge />
 					<span className="rpcn-assistant-rpcn-name">rpcn</span>
-					<span className="rpcn-assistant-rpcn-skill">· {turn.skill}</span>
+					<span className="rpcn-assistant-rpcn-skill">· {turn.mode === 'explain' ? EXPLAIN_HEADER : turn.skill}</span>
 					{turn.model ? <span className="rpcn-assistant-rpcn-model" title={TURN_MODEL_TITLE}>· {turn.model}</span> : null}
 					{turn.outcome === 'running' ? <LiveClock elapsedMs={turn.elapsedMs} /> : null}
 				</p>

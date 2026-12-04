@@ -1,7 +1,8 @@
 // The RPCN AI Assistant view's messages (AD-26, story 8.1; story 8.12: the chat's turns), host↔webview. As the metrics tab's
 // (`metricsProtocol.ts`): the webview posts `ready` each time it loads and gets the whole state then
 // and on every change; it keeps no state of its own but the text being typed. Webview → host: past-tense
-// intents. Both directions are parsed from unknown input, field by field.
+// intents. Both directions are parsed from unknown input, field by field. Story 13: the attached pipeline
+// (Ask RPCN Assistant), its start chips, `detach` and `startChipClicked`; a turn's `mode` (describe, explain).
 
 /**
  * Whether a request can start, and if not, why. Story 8.3: `keyRefused` and `modelNotAllowed` are sticky
@@ -127,6 +128,33 @@ export interface AssistantStageView {
 	readonly test: boolean;
 }
 
+/**
+ * Story 13: a pipeline attached by Ask RPCN Assistant (its chip in the composer): its file, workspace-relative
+ * and `/`-separated (absolute when outside the folder the assistant works in), and its name (every text masked).
+ */
+export interface AssistantAttachmentView {
+	readonly file: string;
+	readonly name: string;
+	/** Why a describe or explain run on it cannot start (gone from disk, outside the folder); `null`: it can. */
+	readonly hint: string | null;
+}
+
+/** Story 13: the run kinds on an attached pipeline (a turn's `mode`). */
+export type AssistantMode = 'describe' | 'explain';
+const MODES: readonly string[] = ['describe', 'explain'];
+
+/** Story 13: the start chips of an attached pipeline (8.14 adds "Change it…"). */
+export type AssistantStartChipId = 'describe' | 'explain' | 'test';
+export const START_CHIP_IDS: readonly AssistantStartChipId[] = ['describe', 'explain', 'test'];
+
+/** Story 13: a start chip, under the attachment while no turn ran on it yet. */
+export interface AssistantStartChipView {
+	readonly id: AssistantStartChipId;
+	readonly label: string;
+	readonly enabled: boolean;
+	readonly hint: string | null;
+}
+
 /** Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; story 9: `test` runs `rpcn-test`). */
 export type AssistantCommand = 'design' | 'build' | 'test';
 export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test'];
@@ -212,6 +240,8 @@ export interface AssistantFileView {
 	readonly created: boolean;
 	/** Over 1 MB before the turn: no snapshot, so no diff and no undo. */
 	readonly tooLarge: boolean;
+	/** Story 13: a describe turn's attached pipeline, byte-identical after it (no counts, no diff). */
+	readonly unchanged?: boolean;
 	/**
 	 * Story 6 (manual check): a click opens its diff: the turn waiting for Keep or Undo, before it ↔ the file
 	 * now; a kept turn, its own change (before it ↔ as it left the file). Until New conversation or the copies'
@@ -303,6 +333,8 @@ export interface AssistantTurnView {
 	readonly lintFailing: string | null;
 	/** Story 9: a test turn's report card (the report it wrote, read from disk), or `null`: none. */
 	readonly reportPreview: AssistantReportPreviewView | null;
+	/** Story 13: a describe or explain turn on an attached pipeline (absent: neither). */
+	readonly mode?: AssistantMode;
 }
 
 export interface AssistantStateMessage {
@@ -355,6 +387,10 @@ export interface AssistantStateMessage {
 	readonly accessMessage: string | null;
 	/** Story 8.3: what found the endpoint failure (`keyRefused`, `modelNotAllowed`, `unreachable`): a run, or Test connection; else `null`. */
 	readonly accessOrigin: 'run' | 'test' | null;
+	/** Story 13: the pipeline Ask RPCN Assistant attached (`null`: none). */
+	readonly attachment: AssistantAttachmentView | null;
+	/** Story 13: the attachment's start chips while no turn ran on it yet (`[]`: none). */
+	readonly startChips: readonly AssistantStartChipView[];
 }
 
 export type AssistantHostMessage = AssistantStateMessage;
@@ -394,9 +430,39 @@ export type AssistantWebviewMessage =
 	/** Manual check 3: text to put on the clipboard (the host writes it; at most `MAX_COPY_CHARS`). */
 	| { readonly type: 'copyText'; readonly text: string }
 	/** Story 8.5: an approval card's button (or Escape: `deny`). */
-	| { readonly type: 'approvalDecided'; readonly id: string; readonly decision: AssistantApprovalDecision };
+	| { readonly type: 'approvalDecided'; readonly id: string; readonly decision: AssistantApprovalDecision }
+	/** Story 13: the attachment chip's ×. */
+	| { readonly type: 'detach' }
+	/** Story 13: a start chip clicked (Describe this pipeline, Explain it, Test it). */
+	| { readonly type: 'startChipClicked'; readonly chip: AssistantStartChipId };
 
 export const ASSISTANT_TITLE = 'RPCN AI Assistant';
+/** Story 13: Ask RPCN Assistant (editor title, Explorer, the graph's toolbar): the view with that pipeline attached. */
+export const ASK_ASSISTANT_COMMAND = 'redpandaConnect.assistant.askAbout';
+export const ASK_ASSISTANT_LABEL = 'Ask RPCN Assistant';
+/** Story 13: the start chips' labels. */
+export const START_CHIP_LABELS: Readonly<Record<AssistantStartChipId, string>> = { describe: 'Describe this pipeline', explain: 'Explain it', test: 'Test it' };
+/** Story 13: the strip's Author label of an attached pipeline that exists. */
+export const EXISTING_SUFFIX = ' (existing)';
+/** Story 13: a describe turn's row of the pipeline it left byte-identical. */
+export const UNCHANGED_TEXT = 'unchanged';
+/** Story 13: the attachment chip's × (its accessible name). */
+export const DETACH_LABEL = 'Remove the attached pipeline';
+/** Story 13: the composer's placeholder with a pipeline attached (a message with no command explains it). */
+export const ATTACHED_PLACEHOLDER = 'Ask about the attached pipeline; / for commands';
+/** Story 13: an explain turn's header (it names no skill). */
+export const EXPLAIN_HEADER = 'explain, no skill';
+/** Story 13: the empty state with a pipeline attached. */
+export const ATTACHED_EMPTY_TEXT = 'Describe it, explain it or test it; or ask about it.';
+/** Story 13: why a describe or explain run on the attachment cannot start. */
+export const ATTACHMENT_GONE_HINT = 'The attached pipeline is no longer on disk.';
+export const ATTACHMENT_OUTSIDE_HINT = 'The attached pipeline is outside the folder the assistant works in.';
+/** Story 13: Ask RPCN Assistant on an untitled editor. */
+export const SAVE_FIRST_TEXT = 'Save the pipeline first to ask RPCN Assistant about it.';
+/** Story 13: Ask RPCN Assistant on a file that is no pipeline. */
+export function notPipelineText(name: string): string {
+	return `${name} is not a Redpanda Connect pipeline.`;
+}
 /** Story 8.5: the approval card. */
 export const ALLOW_ONCE_LABEL = 'Allow once';
 export const DENY_LABEL = 'Deny';
@@ -783,8 +849,8 @@ function parseStep(v: unknown): AssistantStepView | undefined {
 
 function parseFile(v: unknown): AssistantFileView | undefined {
 	return isObject(v) && isString(v.path) && isCount(v.added) && isCount(v.removed) && typeof v.created === 'boolean' && typeof v.tooLarge === 'boolean'
-		&& typeof v.viewable === 'boolean'
-		? { path: v.path, added: v.added, removed: v.removed, created: v.created, tooLarge: v.tooLarge, viewable: v.viewable } : undefined;
+		&& typeof v.viewable === 'boolean' && (v.unchanged === undefined || typeof v.unchanged === 'boolean')
+		? { path: v.path, added: v.added, removed: v.removed, created: v.created, tooLarge: v.tooLarge, viewable: v.viewable, ...(v.unchanged === true ? { unchanged: true } : {}) } : undefined;
 }
 
 function parseAction(v: unknown): AssistantActionView | undefined {
@@ -837,10 +903,23 @@ function parseStage(v: unknown): AssistantStageView | undefined {
 		? { design: v.design, author: v.author, test: v.test } : undefined;
 }
 
+function parseAttachment(v: unknown): AssistantAttachmentView | null | undefined {
+	if (v === null) {
+		return null;
+	}
+	return isObject(v) && isString(v.file) && isString(v.name) && isNullableString(v.hint) ? { file: v.file, name: v.name, hint: v.hint } : undefined;
+}
+
+function parseStartChip(v: unknown): AssistantStartChipView | undefined {
+	return isObject(v) && isString(v.id) && (START_CHIP_IDS as readonly string[]).includes(v.id) && isString(v.label) && typeof v.enabled === 'boolean' && isNullableString(v.hint)
+		? { id: v.id as AssistantStartChipId, label: v.label, enabled: v.enabled, hint: v.hint } : undefined;
+}
+
 function parseTurn(v: unknown): AssistantTurnView | undefined {
 	if (!isObject(v) || !isString(v.id) || !isCommand(v.command) || !isString(v.text) || !isString(v.skill) || !isString(v.model) || !isString(v.reply)
 		|| !isString(v.review) || !REVIEWS.includes(v.review) || !isString(v.outcome) || !OUTCOMES.includes(v.outcome) || !isNullableString(v.notice)
-		|| !isCount(v.elapsedMs) || !isCount(v.waitingMs) || !isCount(v.lintRounds) || !isNullableString(v.lintFailing)) {
+		|| !isCount(v.elapsedMs) || !isCount(v.waitingMs) || !isCount(v.lintRounds) || !isNullableString(v.lintFailing)
+		|| (v.mode !== undefined && !(isString(v.mode) && MODES.includes(v.mode)))) {
 		return undefined;
 	}
 	const steps = parseList(v.steps, parseStep);
@@ -857,7 +936,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 	return {
 		id: v.id, command: v.command, text: v.text, skill: v.skill, model: v.model, steps, reply: v.reply, files, review: v.review as AssistantReview, note, notePreview,
 		actions, chips, outcome: v.outcome as AssistantOutcome, notice: v.notice, elapsedMs: v.elapsedMs, waitingMs: v.waitingMs, approvals,
-		lintRounds: v.lintRounds, lintFailing: v.lintFailing, reportPreview,
+		lintRounds: v.lintRounds, lintFailing: v.lintFailing, reportPreview, ...(isString(v.mode) ? { mode: v.mode as AssistantMode } : {}),
 	};
 }
 
@@ -882,10 +961,15 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 	if (questions === undefined || turns === undefined || runtime === undefined || stage === undefined || skillsLatest === undefined) {
 		return undefined;
 	}
+	const attachment = parseAttachment(v.attachment);
+	const startChips = parseList(v.startChips, parseStartChip);
+	if (attachment === undefined || startChips === undefined) {
+		return undefined;
+	}
 	return {
 		type: 'state', access: v.access as AssistantAccess, platform: v.platform, runtime, skills: v.skills, skillsProblem: v.skillsProblem as SkillsPathProblem | null, skillsLatest,
 		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, testHint: v.testHint, questions, error: v.error,
-		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin,
+		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin, attachment, startChips,
 	};
 }
 
@@ -905,7 +989,10 @@ export function parseAssistantWebviewMessage(v: unknown): AssistantWebviewMessag
 		case 'updateRuntimeRequested':
 		case 'tryLatestSkillsRequested':
 		case 'newConversation':
+		case 'detach':
 			return { type: v.type };
+		case 'startChipClicked':
+			return isString(v.chip) && (START_CHIP_IDS as readonly string[]).includes(v.chip) ? { type: 'startChipClicked', chip: v.chip as AssistantStartChipId } : undefined;
 		case 'runRequested':
 			if (!isString(v.request) || v.request.trim() === '' || v.request.length > MAX_REQUEST_CHARS || (v.command !== undefined && !isCommand(v.command))
 				|| (v.turn !== undefined && !isString(v.turn))) {

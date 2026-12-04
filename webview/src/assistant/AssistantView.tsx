@@ -10,14 +10,15 @@
 // the composer still there); the composer's model chip. Story 6: the stage strip's ticks come from the
 // state's `stage` (the files on disk); the existing-note question is two buttons, Update it and Leave it;
 // the note card's Answer… fills the composer. Every state comes from the host; the view keeps only what is being typed and chosen,
-// and which folded steps are open. Theme colours only.
+// and which folded steps are open. Story 13: with a pipeline attached, the strip's Author reads "Author ✓
+// (existing)" when the pipeline exists, the transcript holds its start chips, and the composer its chip. Theme colours only.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
 	BAD_BASE_URL_TEXT, BAD_SKILLS_PATH_TEXT, BAD_SKILLS_PATH_TEXTS, BASE_URL_CHANGED_TEXT, LOCAL_SKILLS_TEXT, latestSkillsText, TRY_LATEST_SKILLS_LABEL, unavailableText,
 	INSTALL_RUNTIME_LABEL, RETRY_LABEL, RUNTIME_INSTALLING_TEXT, RUNTIME_MISSING_TEXT, runtimeFailedText, runtimeOutdatedText, UPDATE_RUNTIME_LABEL, NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_UV_TEXT, NO_WORKSPACE_TEXT, OPEN_SETTINGS_LABEL,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
-	existingNoteChoice, LEAVE_IT_LABEL, UPDATE_IT_LABEL, type AssistantStageView,
+	existingNoteChoice, LEAVE_IT_LABEL, UPDATE_IT_LABEL, EXISTING_SUFFIX, type AssistantStageView,
 	MAX_COPY_CHARS, NEW_CONVERSATION_LABEL, OTHER_LABEL, OTHER_PLACEHOLDER, parseAssistantHostMessage, SET_UP_ACCESS_LABEL, STAGES,
 	type AssistantAccess, type AssistantRuntimeView, type SkillsPathProblem, type AssistantQuestionsView, type AssistantQuestionView, type AssistantStateMessage, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
@@ -149,6 +150,11 @@ function ExistingNoteQuestion({ questions, choice, post }: {
 /** Story 6: which stages are ticked (Design, Author, Test, in `STAGES` order). */
 export function stageTicks(stage: AssistantStageView): readonly boolean[] {
 	return [stage.design, stage.author, stage.test];
+}
+
+/** Story 13: a stage's label: Author of an attached pipeline that exists is "Author (existing)" (its tick before it). */
+export function stageLabel(stage: string, done: boolean, attached: boolean): string {
+	return stage === 'Author' && done && attached ? `${stage}${EXISTING_SUFFIX}` : stage;
 }
 
 function QuestionCards({ questions, post }: { readonly questions: AssistantQuestionsView; readonly post: (m: AssistantWebviewMessage) => void }) {
@@ -307,7 +313,7 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 							return (
 								<li key={stage} className={`rpcn-assistant-stage${done ? ' rpcn-assistant-stage-done' : ''}`}>
 									{done ? <span className="rpcn-assistant-stage-check" aria-label="done">✓ </span> : null}
-									{stage}
+									{stageLabel(stage, done, state.attachment !== null)}
 								</li>
 							);
 						})}
@@ -328,7 +334,7 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 			) : null}
 			{/* Review 4: the composer (and Stop) whenever a run is going, whatever the access says now. */}
 			{state && (state.access === 'ready' || state.access === 'unreachable' || busy)
-				? <Composer text={text} setText={setText} busy={busy} model={state.model} buildHint={state.buildHint} testHint={state.testHint} post={post} /> : null}
+				? <Composer text={text} setText={setText} busy={busy} model={state.model} buildHint={state.buildHint} testHint={state.testHint} attachment={state.attachment} post={post} /> : null}
 		</div>
 		</CopyContext.Provider>
 	);

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
+import { describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -51,6 +51,22 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: '', note: 'flows/x.design.md' }), `${lead}Build the pipeline from \`flows/x.design.md\`.`);
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', prompt: ' with a DLQ ', note: 'x.design.md' }), `${lead}Build the pipeline from \`x.design.md\`.\n\nwith a DLQ`);
 		assert.ok(promptFor({ skill: 'rpcn-design', prompt: 'orders to an API' }).endsWith(`${PREFER_TOOLS_RULE}\n\norders to an API`));
+	});
+
+	test('story 13: a describe prompt names rpcn-design and leads with describe mode\'s trigger; an explain prompt names no skill', () => {
+		const lead = `Use the rpcn-design skill (rpcn-skills:rpcn-design) for this request. ${PREFER_TOOLS_RULE}`;
+		assert.strictEqual(promptFor({ skill: 'rpcn-design', mode: 'describe', prompt: '', pipeline: 'flows/a.yaml' }, '/t'), `${lead}\n\n${describePipelineText('flows/a.yaml')}`);
+		assert.ok(describePipelineText('flows/a.yaml').startsWith('Describe the pipeline `flows/a.yaml`: write its design note `flows/a.design.md`'), describePipelineText('flows/a.yaml'));
+		assert.ok(describePipelineText('b.yml').includes('`b.design.md`'));
+		// EXPLAIN: no "Use the … skill" line; the lead says to answer from the files and write nothing; the question after it.
+		const explain = promptFor({ mode: 'explain', prompt: ' what does it batch? ', pipeline: 'flows/a.yaml' }, '/t');
+		assert.strictEqual(explain, `${PREFER_TOOLS_RULE}\n\n${explainPipelineText('flows/a.yaml')}\n\nwhat does it batch?`);
+		assert.ok(!explain.includes('Use the') && !explain.includes('rpcn-skills:') && !explain.includes('/t`'), explain);
+		assert.ok(/^Explain the pipeline `flows\/a\.yaml`: answer from its files.*Write nothing/.test(explainPipelineText('flows/a.yaml')), explainPipelineText('flows/a.yaml'));
+		// A describe follow-up (a resumed session): the skill line, then the user's text; no describe lead again.
+		assert.strictEqual(promptFor({ skill: 'rpcn-design', mode: 'describe', prompt: 'The DLQ is intended.', pipeline: 'flows/a.yaml', sessionId: 's1' }), `${lead}\n\nThe DLQ is intended.`);
+		// A test run with a pipeline is still a test (mode first).
+		assert.ok(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'a.yaml' }).endsWith('Test the pipeline `a.yaml`.'));
 	});
 
 	test('story 9: a test\'s prompt begins "Test the pipeline `<file>`.", then the text; its temporary files rule names the agent\'s TMPDIR', () => {

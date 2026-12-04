@@ -5,7 +5,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TOO_LARGE_TEXT, type AssistantFileView } from '../../../src/shared/assistantProtocol';
+import { TOO_LARGE_TEXT, UNCHANGED_TEXT, type AssistantFileView } from '../../../src/shared/assistantProtocol';
 import { FileRows } from './FileRows';
 
 let host: HTMLDivElement;
@@ -72,5 +72,15 @@ describe('FileRows', () => {
 		await render(false);
 		expect(host.querySelectorAll('.rpcn-assistant-file')).toHaveLength(3);
 		expect(host.querySelector('button')).toBeNull();
+	});
+
+	it('story 13: the described pipeline\'s row says unchanged, with no counts and no diff', async () => {
+		await act(async () => {
+			root.render(<FileRows files={[FILES[0], { path: 'flows/a.yaml', added: 0, removed: 0, created: false, tooLarge: false, viewable: false, unchanged: true }]} clickable open={(p) => opened.push(p)} />);
+		});
+		const rows = [...host.querySelectorAll('.rpcn-assistant-file')];
+		expect(rows[1].querySelector('.rpcn-assistant-file-unchanged')?.textContent).toBe(UNCHANGED_TEXT);
+		expect(rows[1].querySelector('.rpcn-assistant-file-counts')).toBeNull();
+		expect(rows[1].querySelector('button')).toBeNull();
 	});
 });

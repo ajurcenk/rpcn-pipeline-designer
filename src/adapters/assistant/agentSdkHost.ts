@@ -20,6 +20,8 @@
 //   - story 8.12: each top-level tool call a `step` and its result a `stepDone`, the model's text `reply`;
 //     before a run's first write to a path in the workspace (the PreToolUse hook, unless denied), that
 //     file's content as a `fileChanging` (its snapshot, in memory only);
+//   - story 13: a request with `mode` runs on an attached pipeline: `describe` (rpcn-design's describe mode,
+//     "Describe the pipeline `<file>`: …") or `explain` (no skill named; the rules deny every write);
 //   - story 9: a `/test` request names its pipeline (`Test the pipeline \`<file>\`.`); the agent's `TMPDIR` is
 //     its own folder in the extension's storage, emptied as each run starts, where writes need no card;
 //   - a refusal by the endpoint (401, 403), which Claude Code retries for about three minutes, ends the
@@ -118,14 +120,43 @@ export function tmpDirRule(tmpDir: string): string {
 	return `Put temporary files (the dry run's, the fix checks' and the change copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
 }
 
+/** Story 13: the design note of a pipeline (`flows/a.yaml` → `flows/a.design.md`), `/`-separated as given. */
+export function noteOfPipelineText(pipeline: string): string {
+	return pipeline.replace(/\.ya?ml$/, '.design.md');
+}
+
+/**
+ * Story 13: the line of a describe run's prompt (rpcn-design's describe mode: "describe my pipeline
+ * `<dir>/<name>.yaml`", `references/describe.md`).
+ */
+export function describePipelineText(pipeline: string): string {
+	return `Describe the pipeline \`${pipeline}\`: write its design note \`${noteOfPipelineText(pipeline)}\` for what the config does today. `
+		+ 'Never change the pipeline, its resources, .blobl or .env.example files: those writes are denied.';
+}
+
+/** Story 13: the line of an explain run's prompt (no skill: an answer from the files, nothing written). */
+export function explainPipelineText(pipeline: string): string {
+	return `Explain the pipeline \`${pipeline}\`: answer from its files (the pipeline, its resources, .blobl and .env.example files, its design note and test report when they exist) `
+		+ 'and the rpcn tools. Write nothing: every file write is denied, and so is every shell command but rpcn_check.py.';
+}
+
 /**
  * The prompt one request runs with: the skill named, the tools rule (story 8.4), then the request as typed.
  * Story 8.7: with a note (`/build`), the line naming it first, then the user's text if any. Story 9: with a
  * pipeline (`/test`), "Test the pipeline `<file>`." first, and (`tmpDir`) the temporary files rule.
+ * Story 13: `mode` first: `describe` leads with "Describe the pipeline `<file>`: …" (rpcn-design named);
+ * `explain` names no skill, and leads with "Explain the pipeline `<file>`: …". A describe follow-up (`sessionId`) has no lead.
  */
 export function promptFor(request: AssistantRequest, tmpDir?: string): string {
-	const lead = request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
+	const pipeline = request.pipeline ?? '';
+	// Story 13: a describe follow-up (a resumed session) sends the user's text after the skill line, with no lead again.
+	const lead = request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
+		: request.mode === 'explain' ? explainPipelineText(pipeline)
+			: request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
 	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
+	if (request.mode === 'explain' || request.skill === undefined) {
+		return `${PREFER_TOOLS_RULE}\n\n${text}`;
+	}
 	// Story 8.16: rpcn-author's change mode (rpcn-skills 3b66fdb) also lints copies in a temp folder.
 	const tmp = (request.skill === 'rpcn-test' || request.skill === 'rpcn-author') && tmpDir !== undefined ? ` ${tmpDirRule(tmpDir)}` : '';
 	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}${tmp}\n\n${text}`;
@@ -174,9 +205,13 @@ export class AgentSdkHost implements AssistantHost {
 		// Story 9: a test's, its pipeline file's name; the agent's own temporary folder.
 		const pipeline = request.pipeline !== undefined ? path.basename(request.pipeline).replace(/\.ya?ml$/, '')
 			: request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
+		// Story 13: a describe or explain run on an attached pipeline (its file, for the describe rules).
 		const ctx: BoundaryContext = {
-			workspace: this.config.workspace, skillsDir: this.config.skillsDir, skill: request.skill, agentConfigDir: agentFolders(this.config.storageDir).CLAUDE_CONFIG_DIR,
+			workspace: this.config.workspace, skillsDir: this.config.skillsDir, ...(request.skill !== undefined && request.mode !== 'explain' ? { skill: request.skill } : {}),
+			agentConfigDir: agentFolders(this.config.storageDir).CLAUDE_CONFIG_DIR,
 			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(), agentTmpDir: agentTmpDir(this.config.storageDir),
+			...(request.mode ? { mode: request.mode } : {}),
+			...(request.mode && request.pipeline !== undefined ? { pipelineFile: path.resolve(this.config.workspace, request.pipeline) } : {}),
 		};
 		const idleMs = this.config.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
 		this.onIdle = () => {

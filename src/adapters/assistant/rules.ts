@@ -23,6 +23,10 @@
 //     written (`PANEL_SAMPLES_TEXT`), one in `samples@1` may be edited with no card.
 //   - Story 9: writes (and reads) inside the agent's own temporary folder (its `TMPDIR`, in the extension's
 //     storage) need no card: the only place outside the workspace a write is allowed.
+//   - Story 13, a run on an attached pipeline: `describe` writes only `<name>.design.md` beside the pipeline
+//     with no card (another note asks); a write of the pipeline, its resources, any `.blobl` or `.env.example`
+//     is denied (`NO_DESCRIBE_EDIT_TEXT`). `explain` denies every write (`EXPLAIN_NO_WRITE_TEXT`, even in its
+//     TMPDIR) and every shell command but the skills' own `rpcn_check` call (`EXPLAIN_NO_SHELL_TEXT`).
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
@@ -61,6 +65,14 @@ export interface BoundaryContext {
 	 * run starts): writes and reads inside it need no card. Absent: none.
 	 */
 	readonly agentTmpDir?: string;
+	/**
+	 * Story 13: a run on an attached pipeline: `describe` (rpcn-design's describe mode: only the pipeline's
+	 * `<name>.design.md` beside it is its artifact; the pipeline's own files are denied) or `explain` (every
+	 * write and every shell command but the skills' `rpcn_check.py` denied). Absent: neither.
+	 */
+	readonly mode?: 'describe' | 'explain';
+	/** Story 13: the attached pipeline (absolute), with `mode`. */
+	readonly pipelineFile?: string;
 }
 
 /** Shell metacharacters: with any of these a command can chain, substitute, expand or redirect. */
@@ -215,6 +227,35 @@ const RUN_CREATED_NAMES: Readonly<Record<string, readonly ArtifactName[]>> = {
 export const NO_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline; the skill asks for a new name.';
 /** Story 9: the deny of any rpcn-test write of the pipeline, its resources or a `.blobl`. */
 export const NO_PIPELINE_EDIT_TEXT = 'rpcn-test never changes the pipeline; its fixes are in the report.';
+/** Story 13: the deny of a describe run's write of the pipeline, its resources, a `.blobl` or `.env.example`. */
+export const NO_DESCRIBE_EDIT_TEXT = 'The pipeline is never changed in describe: only its design note is written.';
+/** Story 13: the deny of every write of an explain run. */
+export const EXPLAIN_NO_WRITE_TEXT = 'Explain writes nothing: answer from the files.';
+/** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). */
+export const EXPLAIN_NO_SHELL_TEXT = 'Explain runs no shell command but the skills\' rpcn_check.py; use the rpcn tools.';
+
+/**
+ * Story 13: whether `p` (absolute) is a file a describe run never writes: the attached pipeline itself, its
+ * `<name>.resources.yaml`/`.yml` and `<name>.<label>.blobl` (`isOwnPipelineFile`), any `.blobl`, or a `.env.example`.
+ */
+function isDescribeDenied(ctx: BoundaryContext, p: string): boolean {
+	const name = path.basename(p);
+	const same = ctx.pipelineFile !== undefined && realish(ctx.pipelineFile) === realish(p);
+	return same || isOwnPipelineFile(ctx.workspace, p, ctx.pipeline) || /\.blobl$/.test(name) || name === '.env.example';
+}
+
+/** Story 13: whether `p` (absolute) is the describe run's one artifact: `<name>.design.md` beside the attached pipeline. */
+function isDescribeNote(ctx: BoundaryContext, p: string): boolean {
+	if (ctx.pipelineFile === undefined || !ctx.pipeline || !nameMatches(DESCRIBE_NOTE_NAME, path.basename(p), ctx.pipeline)) {
+		return false;
+	}
+	return realish(path.dirname(p)) === realish(path.dirname(ctx.pipelineFile));
+}
+
+/** Story 13: the describe run's note name (the function form: for the attached pipeline only). */
+const DESCRIBE_NOTE_NAME: ArtifactName = (p: string) => new RegExp(`^${escapeRe(p)}\\.design\\.md$`);
+const DESCRIBE_NOTE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit']);
+
 /** Story 9: the deny of an rpcn-test write of a samples file in the Bloblang test panel's format. */
 export const PANEL_SAMPLES_TEXT = 'This file holds the Bloblang test panel\'s samples.';
 
@@ -319,15 +360,28 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		return { kind: 'question' };
 	}
 	if (tool === 'Bash') {
-		return isRpcnCheckCall(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir)
-			? { kind: 'allow', reason: 'the skills\' own rpcn_check call' }
-			: { kind: 'ask', sessionKey: typeof input.command === 'string' ? shellKey(input.command, ctx.workspace, ctx.skillsDir) : null };
+		if (isRpcnCheckCall(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir)) {
+			return { kind: 'allow', reason: 'the skills\' own rpcn_check call' };
+		}
+		// Story 13: an explain run runs no other shell command (denied, not asked).
+		if (ctx.mode === 'explain') {
+			return { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT };
+		}
+		return { kind: 'ask', sessionKey: typeof input.command === 'string' ? shellKey(input.command, ctx.workspace, ctx.skillsDir) : null };
 	}
 	if (WRITE_TOOLS.has(tool)) {
+		// Story 13: an explain run writes nothing, anywhere.
+		if (ctx.mode === 'explain') {
+			return { kind: 'deny', message: EXPLAIN_NO_WRITE_TEXT };
+		}
 		const p = pathOf(input);
 		// Story 9: the agent's own temporary folder, the one place outside the workspace it may write.
 		if (typeof p === 'string' && inAgentTmp(ctx, p)) {
 			return { kind: 'allow', reason: 'the agent\'s own temporary folder' };
+		}
+		// Story 13: a describe run never changes the pipeline's own files (denied, not asked).
+		if (ctx.mode === 'describe' && typeof p === 'string' && isDescribeDenied(ctx, path.resolve(ctx.workspace, p))) {
+			return { kind: 'deny', message: NO_DESCRIBE_EDIT_TEXT };
 		}
 		if (typeof p !== 'string' || !isInside(ctx.workspace, p)) {
 			return { kind: 'deny', message: 'Writes stay inside the workspace folder.' };
@@ -356,6 +410,10 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		}
 		if (isRiskyWrite(ctx.workspace, p, ctx.skill === 'rpcn-author' && (tool === 'Write' || tool === 'Edit'))) {
 			return { kind: 'ask', sessionKey: null };
+		}
+		// Story 13: in describe, rpcn-design's artifact is narrowed to the attached pipeline's own note.
+		if (ctx.mode === 'describe') {
+			return DESCRIBE_NOTE_TOOLS.has(tool) && isDescribeNote(ctx, abs) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
 		}
 		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace, ctx.pipeline) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
 	}

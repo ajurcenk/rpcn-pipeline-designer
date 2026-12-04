@@ -10,7 +10,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HostMessage, NodeStatusById, PipelineModel } from '../../src/shared/protocol';
-import { GRAPH_TOOLBAR, OPEN_METRICS } from './Graph';
+import { ASK_ASSISTANT, GRAPH_TOOLBAR, OPEN_METRICS } from './Graph';
 import { App } from './main';
 import { BANNER_TEXT, GRAPH_NAME } from './state';
 
@@ -558,6 +558,20 @@ describe('ticket 9, GRAPH TOOLBAR', () => {
 		});
 		expect(vscodeStub.posted).toEqual([{ type: 'metricsRequested' }]);
 		expect({ nodes: nodes().map((n) => [n.dataset.id, n.getAttribute('aria-label'), n.className]), collapsed: JSON.stringify((vscodeStub.state as { collapsed?: unknown } | undefined)?.collapsed) }).toEqual(before);
+	});
+	it('story 13: Ask RPCN Assistant posts exactly one askAssistantRequested', async () => {
+		await showGraph();
+		const toolbar = host.querySelector<HTMLElement>('[role="toolbar"]')!;
+		const button = [...toolbar.querySelectorAll('button')].find((b) => b.textContent === ASK_ASSISTANT)!;
+		expect(ASK_ASSISTANT).toBe('Ask RPCN Assistant');
+		expect(button.title).toBe(ASK_ASSISTANT);
+		expect(button.querySelector('.codicon-sparkle')).not.toBeNull();
+		expect(container().contains(button)).toBe(false);
+		vscodeStub.posted.length = 0;
+		await act(async () => {
+			button.click();
+		});
+		expect(vscodeStub.posted).toEqual([{ type: 'askAssistantRequested' }]);
 	});
 	it('BROKEN: while the YAML does not parse, the toolbar sits below the banner and still posts metricsRequested', async () => {
 		await showGraph();
