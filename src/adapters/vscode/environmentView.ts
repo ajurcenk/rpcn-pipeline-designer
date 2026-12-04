@@ -47,6 +47,7 @@ import {
 	LICENSE_FILE_VAR, LICENSE_VAR, licenseSource, type LicenseSourceInfo, type SettingLevel,
 } from './environmentModel';
 import type { Scope, SecretVariables } from './secrets';
+import { workingDirectoryFor } from './workingDirectory';
 
 export const ENVIRONMENT_VIEW_ID = 'redpandaConnect.environment';
 export const ADD_VARIABLE_COMMAND = 'redpandaConnect.environment.add';
@@ -1169,7 +1170,7 @@ export class EnvironmentView implements vscode.TreeDataProvider<EnvironmentNode>
 		if (!storageDir) {
 			result = { kind: 'error', reason: 'The extension has no storage folder for the check.' };
 		} else {
-			const cwd = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? path.dirname(uri.fsPath);
+			const cwd = workingDirectoryFor(uri);
 			result = await checkLicense({ state, settings: commandSettings(() => defaultArgsEnvironment(uri)) }, storageDir, { cwd });
 		}
 		// Masked once, when kept: the reason comes from the binary and may quote a value.

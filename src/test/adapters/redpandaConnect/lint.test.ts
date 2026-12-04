@@ -35,6 +35,20 @@ suite('adapters/redpandaConnect lintFile', () => {
 		assert.deepStrictEqual(calls[0].options, { env: { FOO: 'bar', NO_COLOR: '1' } });
 	});
 
+	test('bug 67: the spawn gets the given cwd; the target stays the absolute path', async () => {
+		const calls: Call[] = [];
+		await lintFile(OK, FILE, { argsEnvironment: ENV, cwd: WS, run: fakeRun(exited(0), calls) });
+		assert.deepStrictEqual(calls[0].options, { env: { FOO: 'bar', NO_COLOR: '1' }, cwd: WS });
+		assert.strictEqual(calls[0].args[calls[0].args.length - 1], FILE);
+	});
+
+	test('bug 67 GONE_FOLDER: a working directory that does not exist is one failed line, nothing spawned', async () => {
+		const gone = path.resolve('/no/such/folder-67');
+		assert.deepStrictEqual(await lintFile(OK, FILE, { argsEnvironment: ENV, cwd: gone }), {
+			kind: 'failed', logLine: `Lint a.yaml: could not start Redpanda Connect: working directory "${gone}" does not exist`,
+		});
+	});
+
 	test('NO_BINARY: skipped without running anything', async () => {
 		const calls: Call[] = [];
 		for (const state of [{ kind: 'unresolved' }, { kind: 'missing', reason: 'x' }] as BinaryState[]) {

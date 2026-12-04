@@ -126,6 +126,7 @@ import { activeSecretValues, WINDOW_SCOPE } from '../redpandaConnect/secretEnv';
 import type { DetectionRegistry } from '../vscode/detection';
 import { SET_MISSING_COMMAND } from '../vscode/environmentView';
 import { parsedDocument } from '../vscode/parseCache';
+import { workingDirectoryFor } from '../vscode/workingDirectory';
 import { BloblangHints } from './hint';
 import { SampleStore, samplesUri, type DeleteFile } from './sampleStore';
 
@@ -1673,7 +1674,7 @@ export class BloblangPanels implements vscode.Disposable {
 				binary: null,
 			};
 		}
-		const cwd = this.source.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? path.dirname(uri.fsPath);
+		const cwd = workingDirectoryFor(uri, (u) => this.source.workspace.getWorkspaceFolder(u));
 		const locate = (line: number, char: number): FilePosition => positionIn(text, processor.positions.offsetAt(line, char));
 		// A generate mapping runs on no input of the panel's (16): `testConfig` gives it an empty message.
 		const { content, meta } = processor.kind === 'generate' ? { content: '', meta: {} } : input;

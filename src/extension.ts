@@ -49,6 +49,7 @@ import { AssistantRuntime } from './adapters/vscode/assistantRuntime';
 import { AssistantSkills } from './adapters/vscode/assistantSkills';
 import { agentSdkHost } from './adapters/assistant/agentSdkHost';
 import { agentFolders } from './adapters/assistant/env';
+import { workingDirectoryFor } from './adapters/vscode/workingDirectory';
 import { DesignLinks, DesignLinksLensProvider, DesignLinksMarks, DesignLinksStatus, HandoffLensProvider, OPEN_LINK_COMMAND, openLink } from './adapters/vscode/designLinks';
 
 const OUTPUT_CHANNEL_NAME = 'Redpanda Connect';
@@ -288,13 +289,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 	const bloblangDiagnostics = new BloblangDiagnostics({
 		detection,
 		binary: redpandaConnect,
-		parse: (source, uri) => parseMapping(redpandaConnect.state, source, context.globalStorageUri.fsPath, { resource: uri }),
+		parse: (source, uri) => parseMapping(redpandaConnect.state, source, context.globalStorageUri.fsPath, { resource: uri, cwd: workingDirectoryFor(uri) }),
+		// Bug 67: a folder-less file parses in its own folder, so its results are kept apart by that folder.
+		cacheScope: (uri) => workingDirectoryFor(uri),
 		log,
 		secretsChanged: secrets.onDidChange,
 	});
 	const lintDiagnostics = new LintDiagnostics({
 		detection,
-		lint: (doc) => lintFile(redpandaConnect.state, doc.uri.fsPath),
+		lint: (doc) => lintFile(redpandaConnect.state, doc.uri.fsPath, { cwd: workingDirectoryFor(doc.uri) }),
 		log,
 		bloblangErrors: bloblangDiagnostics,
 	});
@@ -450,7 +453,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		// Ticket 5.7: a missing cloud secret's local value, as the binary would get it.
 		localValues: (uri, names) => environment.localValues(uri, names),
 		// Ticket 8: the pre-deploy check's lint (as lint on save), local version (the status bar's) and catalogue (the graph's).
-		lint: (doc) => lintFile(redpandaConnect.state, doc.uri.fsPath),
+		lint: (doc) => lintFile(redpandaConnect.state, doc.uri.fsPath, { cwd: workingDirectoryFor(doc.uri) }),
 		localVersion: () => (redpandaConnect.state.kind === 'ok' ? redpandaConnect.state.version : undefined),
 		catalogue: () => catalogueOf(schemaStore.current?.json),
 		// Story 42: the resource files lint and Run pass the config, each entry expanded as the binary does (as `UnsetVariables.forRun`).

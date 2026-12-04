@@ -61,3 +61,67 @@ export function parseBloblParseOutput(exitCode: number | null, stderr: string): 
 	}
 	return { kind: 'other', message: exitCode === null ? 'blobl was stopped by a signal.' : `blobl exited with code ${exitCode}.` };
 }
+
+/** Bug 67: one rewritten import path, on its 1-based `line`, in code points. */
+interface ImportRewrite {
+	readonly line: number;
+	/** The 1-based column of the path's opening quote. */
+	readonly start: number;
+	readonly oldLength: number;
+	readonly newLength: number;
+}
+
+/** A mapping with its import paths rewritten, and how to map a position in it back to the original. */
+export interface RewrittenImports {
+	readonly text: string;
+	/** The original mapping's (line, char) for a (line, char) in `text`; unchanged off a rewritten line. */
+	readonly positionIn: (line: number, char: number) => { readonly line: number; readonly char: number };
+}
+
+/** A `from "<path>"` or `import "<path>"` statement at the start of a line, its path a quoted string. */
+const IMPORT_STATEMENT = /^(\s*(?:from|import)\s+)("(?:[^"\\]|\\.)*")/;
+
+const codePoints = (s: string): number => [...s].length;
+
+/**
+ * Bug 67: `blobl --file <temp file>` resolves a relative `from`/`import` path against the temp file's
+ * folder, not the working directory as lint and run do. For the temp copy only, each such path is
+ * replaced by `resolve(path)` (`undefined`: kept, as for an absolute path), written as a quoted string.
+ * Line numbers do not change; a column after a rewritten path on its line is mapped back.
+ */
+export function rewriteImports(source: string, resolve: (importPath: string) => string | undefined): RewrittenImports {
+	const rewrites: ImportRewrite[] = [];
+	const lines = source.split('\n').map((line, i) => {
+		const match = IMPORT_STATEMENT.exec(line);
+		if (!match) {
+			return line;
+		}
+		let original: unknown;
+		try {
+			original = JSON.parse(match[2]);
+		} catch {
+			return line;
+		}
+		const resolved = typeof original === 'string' ? resolve(original) : undefined;
+		if (resolved === undefined || resolved === original) {
+			return line;
+		}
+		const literal = JSON.stringify(resolved);
+		rewrites.push({ line: i + 1, start: codePoints(match[1]) + 1, oldLength: codePoints(match[2]), newLength: codePoints(literal) });
+		return match[1] + literal + line.slice(match[0].length);
+	});
+	return {
+		text: lines.join('\n'),
+		positionIn: (line, char) => {
+			const rewrite = rewrites.find((r) => r.line === line);
+			if (!rewrite || char <= rewrite.start) {
+				return { line, char };
+			}
+			if (char >= rewrite.start + rewrite.newLength) {
+				return { line, char: char - rewrite.newLength + rewrite.oldLength };
+			}
+			// Inside the rewritten path: its opening quote.
+			return { line, char: rewrite.start };
+		},
+	};
+}

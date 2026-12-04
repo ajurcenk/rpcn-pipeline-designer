@@ -269,7 +269,10 @@ export class BloblangDiagnostics implements vscode.Disposable {
 		if (this.options.binary.state.kind === 'ok') {
 			for (const [path, current] of state.current) {
 				const flight = this.flights.get(`${key}#${path}`);
-				if (this.cache.has(this.cacheKey(key, current.source))) {
+				const cacheKey = this.cacheKey(key, current.source);
+				if (this.cache.has(cacheKey) && readsFiles(current.source, this.cache.get(cacheKey))) {
+					this.request(`${key}#${path}`, current.source);
+				} else if (this.cache.has(cacheKey)) {
 					// The current text is answered: an older text waiting behind a running parse is not needed.
 					if (flight) {
 						flight.pending = undefined;
@@ -475,6 +478,18 @@ export class BloblangDiagnostics implements vscode.Disposable {
 function parses(doc: vscode.TextDocument): boolean {
 	const { parsed } = parsedDocument(doc);
 	return !!parsed && parsed.docs.every((d) => d.errors.length === 0);
+}
+
+/** A Bloblang `from "<path>"` or `import "<path>"`. */
+const IMPORTS = /\b(?:from|import)\s+"/;
+
+/**
+ * Bug 67: whether a cached outcome also depends on files beside the text: the mapping imports one
+ * (`from "…"`, `import "…"`) or failed to read one. The file can appear or go with no change to the
+ * text, so each update parses it again (the cached outcome stays shown until the new one).
+ */
+function readsFiles(text: string, outcome: BloblParseOutcome | undefined): boolean {
+	return IMPORTS.test(text) || (outcome !== undefined && outcome.kind !== 'ok' && outcome.message.includes('failed to read import'));
 }
 
 /** A parse, a parse error and an unset env var depend only on the text (and the env file); a timeout or spawn failure does not. */

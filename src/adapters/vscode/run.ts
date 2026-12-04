@@ -29,6 +29,7 @@ import { isCloudSecretName } from '../../core/envUsage';
 import { isEnvName } from '../../shared/bloblangProtocol';
 import { formatRate } from '../../shared/metricsProtocol';
 import { SET_MISSING_COMMAND } from './environmentView';
+import { workingDirectoryFor } from './workingDirectory';
 
 export const RUN_COMMAND = 'redpandaConnect.run';
 export const STOP_COMMAND = 'redpandaConnect.stop';
@@ -282,7 +283,7 @@ export function defaultRunHost(): RunHost {
 		showInformationMessage: (message) => { void vscode.window.showInformationMessage(activeSecretValues()?.mask(message) ?? message); },
 		showErrorMessage: (message) => { void vscode.window.showErrorMessage(activeSecretValues()?.mask(message) ?? message); },
 		setContext: (key, value) => { void vscode.commands.executeCommand('setContext', key, value); },
-		cwdFor: (uri) => vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath ?? path.dirname(uri.fsPath),
+		cwdFor: (uri) => workingDirectoryFor(uri),
 	};
 }
 

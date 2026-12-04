@@ -36,7 +36,7 @@ import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import { CONFIG_TAG, type PipelineResources, resourcesOf } from '../../../adapters/cloud/dataPlane';
 import { type ExtensionApi } from '../../../extension';
 import { FAKE_LINT_MARKER, FakeCloud, type FakePipeline } from '../../helpers/fakeCloud';
-import { connectScript, fixtureBodies, makeTempDir, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
+import { connectScript, fixtureBodies, makeTempDir, readCwdCapture, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, waitFor } from '../helpers';
 
 const CLIENT_ID = 'fake-client-id-5-2';
@@ -3610,7 +3610,7 @@ suite('Cloud view and Deploy (integration, ticket 5.2)', function () {
 		}
 	});
 
-	test('REAL_WIRING 49: the extension\'s own lint and local version (a fake binary 4.120.0 with a lint finding): the check shows the finding and the version line', async function () {
+	test('REAL_WIRING 49: the extension\'s own lint and local version (a fake binary 4.120.0 with a lint finding): the check shows the finding and the version line; bug 67: the lint runs in the config\'s folder', async function () {
 		this.timeout(120_000);
 		const binDir = makeTempDir('rpcn-cloud-bin-');
 		const grep = toolPath('grep');
@@ -3621,7 +3621,8 @@ suite('Cloud view and Deploy (integration, ticket 5.2)', function () {
 			'exit $found',
 		].join('\n');
 		// 4.112.0 is the schema fixture set, 4.120.0 the local version it reports, 4.115.0 rpc-vilnius's version in the fake.
-		const bin = writeFakeBinary(binDir, 'redpanda-connect', connectScript({ version: '4.120.0', ...fixtureBodies('4.112.0'), lint }));
+		const cwds = path.join(binDir, 'cwds');
+		const bin = writeFakeBinary(binDir, 'redpanda-connect', connectScript({ version: '4.120.0', ...fixtureBodies('4.112.0'), lint, cwdCapture: cwds }));
 		const binaryState = () => api().redpandaConnect.state as { kind: string; path?: string };
 		// binaryPath is the fallback when PATH yields no binary: PATH is filtered of rpk and redpanda-connect (the fake calls its tools by absolute path).
 		const originalPath = process.env.PATH;
@@ -3641,6 +3642,9 @@ suite('Cloud view and Deploy (integration, ticket 5.2)', function () {
 			const result = await vscode.commands.executeCommand<{ kind: string; findings?: string[] }>(DEPLOY_COMMAND, doc.uri);
 			assert.strictEqual(result?.kind, 'checkStopped', errors.join('\n'));
 			assert.deepStrictEqual(result?.findings, ['line 4: field nope_49 not recognised']);
+			// Bug 67: no workspace folder, so the config's own folder, as Run and lint on save (the editor's lint may also have run).
+			assert.ok(readCwdCapture(cwds).some(([command]) => command === 'lint'), 'the pre-deploy lint ran');
+			assert.deepStrictEqual([...new Set(readCwdCapture(cwds).filter(([command]) => command === 'lint').map(([, cwd]) => cwd))], [fs.realpathSync(path.dirname(configFile))]);
 			assert.deepStrictEqual(errors, ['orders.yaml may not run on rpc-vilnius: line 4: field nope_49 not recognised. rpc-vilnius runs Redpanda Connect 4.115.0; this machine has 4.120.0. Nothing was sent.']);
 			assert.deepStrictEqual(errorActions, [[DEPLOY_ANYWAY_ACTION]]);
 			assert.strictEqual(posts().length, 0);

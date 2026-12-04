@@ -22,7 +22,7 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildRunArgs } from '../../core/args';
-import { BloblParseOutcome, parseBloblParseOutput } from '../../core/bloblangParse';
+import { BloblParseOutcome, parseBloblParseOutput, rewriteImports } from '../../core/bloblangParse';
 import { missingVariablesOf, parseRunOutput, testConfig, type RunOutcome } from '../../core/bloblangRun';
 import type { BloblangProcessorKind, BloblangResult, InputMeta } from '../../shared/bloblangProtocol';
 import type { BinaryState } from './binary';
@@ -167,7 +167,10 @@ export async function parseMapping(
 	const file = path.join(storageDir, `bloblang-parse-${randomBytes(8).toString('hex')}.blobl`);
 	try {
 		await fs.promises.mkdir(storageDir, { recursive: true });
-		await fs.promises.writeFile(file, source, 'utf8');
+		// Bug 67: relative import paths in the temp copy resolve from the working directory, as lint's do.
+		const base = deps.cwd ?? process.cwd();
+		const rewritten = rewriteImports(source, (p) => (path.isAbsolute(p) ? undefined : path.resolve(base, p)));
+		await fs.promises.writeFile(file, rewritten.text, 'utf8');
 		const built = buildBloblCommandLine(command.state, file, command.settings);
 		if (built.kind !== 'ok') {
 			return { kind: 'other', message: describeArgsFailure(built) };
@@ -181,8 +184,10 @@ export async function parseMapping(
 				return { kind: 'other', message: `Could not start Redpanda Connect: ${outcome.message}` };
 			case 'timeout':
 				return { kind: 'other', message: `blobl gave no result after ${outcome.timeoutMs / 1000} s; stopped.` };
-			case 'exited':
-				return parseBloblParseOutput(outcome.exitCode, outcome.stderr);
+			case 'exited': {
+				const parsed = parseBloblParseOutput(outcome.exitCode, outcome.stderr);
+				return parsed.kind === 'parseError' ? { ...parsed, ...rewritten.positionIn(parsed.line, parsed.char) } : parsed;
+			}
 		}
 	} catch (err) {
 		return { kind: 'other', message: `Could not parse the mapping: ${errorText(err)}` };

@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { type ExtensionApi } from '../../../extension';
-import { connectScript, envCaptureLine, fixtureBodies, makeTempDir, readCounter, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
+import { connectScript, envCaptureLine, fixtureBodies, makeTempDir, readCounter, readCwdCapture, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, focusState, untilText, waitFor } from '../helpers';
 
 suite('Lint on save (integration)', function () {
@@ -12,6 +12,8 @@ suite('Lint on save (integration)', function () {
 	let counter: string;
 	/** Ticket 30: `SECRET_30` as each lint saw it. */
 	let seen: string;
+	/** Bug 67: each command's working directory. */
+	let cwds: string;
 	const originalPath = process.env.PATH;
 	const api = () => vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.exports;
 	const config = () => vscode.workspace.getConfiguration('redpandaConnect');
@@ -65,6 +67,7 @@ suite('Lint on save (integration)', function () {
 		dir = makeTempDir('rpcn-lint-');
 		counter = path.join(dir, 'counter');
 		seen = path.join(dir, 'seen');
+		cwds = path.join(dir, 'cwds');
 		// Lints like the spike: findings for lines that contain `nope:` or `codec:` in the target.
 		const syntaxLine = path.join(dir, 'syntax-line');
 		const lint = [
@@ -73,6 +76,9 @@ suite('Lint on save (integration)', function () {
 			// For syntax.yaml: a YAML syntax error at (1,1) naming the line in `syntax-line`, like real lint.
 			`case "$last" in */syntax.yaml) echo "$last(1,1) yaml: line $('${cat}' '${syntaxLine}'): did not find expected key" >&2; exit 1 ;; esac`,
 			'found=0',
+			// Bug 67: a `from "<path>"` import is opened relative to the working directory, as the binary does.
+			`imp=$('${grep}' -m1 -o 'from "[^"]*"' "$last" | '${cut}' -d'"' -f2)`,
+			`if [ -n "$imp" ] && [ ! -f "$imp" ]; then n=$('${grep}' -m1 -n 'from "' "$last" | '${cut}' -d: -f1); echo "$last($n,17) failed to read import: open $(pwd -P)/\${imp#./}: no such file or directory: from" >&2; found=1; fi`,
 			`for n in $('${grep}' -n 'nope:' "$last" | '${cut}' -d: -f1); do echo "$last($n,1) field nope not recognised" >&2; found=1; done`,
 			`for n in $('${grep}' -n 'codec:' "$last" | '${cut}' -d: -f1); do echo "$last($n,1) field codec is deprecated" >&2; found=1; done`,
 			`for n in $('${grep}' -n 'topci:' "$last" | '${cut}' -d: -f1); do echo "$last($n,1) field topci not recognised" >&2; found=1; done`,
@@ -81,7 +87,7 @@ suite('Lint on save (integration)', function () {
 			`for n in $('${grep}' -n 'request_mapp:' "$last" | '${cut}' -d: -f1); do echo "$last($n,1) field request_mapp not recognised" >&2; found=1; done`,
 			'exit $found',
 		].join('\n');
-		const bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, lint, counterFile: counter, envCapture: { file: seen, names: ['SECRET_30'] } }));
+		const bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, lint, counterFile: counter, envCapture: { file: seen, names: ['SECRET_30'] }, cwdCapture: cwds }));
 		await config().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
 		assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok'
 			&& (api().redpandaConnect.state as { path: string }).path === bin, 30_000), JSON.stringify(api().redpandaConnect.state));
@@ -115,6 +121,29 @@ suite('Lint on save (integration)', function () {
 			[5, vscode.DiagnosticSeverity.Error, 'field nope not recognised'],
 			[9, vscode.DiagnosticSeverity.Warning, 'field codec is deprecated'],
 		]);
+	});
+
+	test('bug 67 PROJECT_ROOT_IMPORT / MISSING_IMPORT / NO_FOLDER: lint runs in the file\'s folder (no workspace folder), so a `from` import resolves; a missing one is still reported', async () => {
+		const blobl = path.join(dir, 'p67.clean.blobl');
+		const text = 'input:\n  generate:\n    mapping: root = {}\npipeline:\n  processors:\n    - mapping: \'from "./p67.clean.blobl"\'\noutput:\n  drop: {}\n';
+		const doc = await openSaved('p67.yaml', text);
+		assert.ok(api().detection.isDetected(doc.uri));
+		assert.notStrictEqual(fs.realpathSync(process.cwd()), fs.realpathSync(dir), 'the extension host runs elsewhere');
+		const lints = () => readCwdCapture(cwds).filter(([command]) => command === 'lint');
+		const mark = lints().length;
+
+		// MISSING_IMPORT: with no .blobl, lint reports it on the line, as before.
+		await editAndSave(doc);
+		assert.ok(await waitFor(() => lintOf(doc).length === 1, 15_000), JSON.stringify(lintOf(doc)));
+		assert.deepStrictEqual(lintOf(doc), [[6, vscode.DiagnosticSeverity.Error,
+			`failed to read import: open ${path.join(fs.realpathSync(dir), 'p67.clean.blobl')}: no such file or directory: from`]]);
+
+		// PROJECT_ROOT_IMPORT: with the .blobl there, the next save's lint (in the file's folder) finds nothing.
+		fs.writeFileSync(blobl, 'root = this\n');
+		await editAndSave(doc);
+		assert.ok(await waitFor(() => lintOf(doc).length === 0, 15_000), JSON.stringify(lintOf(doc)) + '\n' + api().outputLines().slice(-3).join('\n'));
+		assert.ok(lints().length >= mark + 2, JSON.stringify(lints().slice(mark)));
+		assert.deepStrictEqual([...new Set(lints().slice(mark).map(([, cwd]) => cwd))], [fs.realpathSync(dir)]);
 	});
 
 	test('NOT_DETECTED: saving a non-Redpanda-Connect YAML runs no lint', async () => {

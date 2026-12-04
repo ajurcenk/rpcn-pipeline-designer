@@ -105,6 +105,13 @@ export interface ConnectScriptOptions {
 	 * variables of its environment to `file`, before its body.
 	 */
 	readonly envCapture?: { readonly file: string; readonly names: readonly string[] };
+	/** Bug 67: each `lint`, `run` and `blobl` appends `<command> <working directory>` to this file, before its body. */
+	readonly cwdCapture?: string;
+}
+
+/** Bug 67: the `[command, working directory]` lines of `ConnectScriptOptions.cwdCapture`'s file. */
+export function readCwdCapture(file: string): [string, string][] {
+	return readCounter(file).map((l) => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]);
 }
 
 /** One line of `ConnectScriptOptions.envCapture`'s file, as the fake binary writes it. */
@@ -120,6 +127,7 @@ export function connectScript(options: ConnectScriptOptions): string {
 	const env = (what: string) => (capture
 		? `echo "${[what, ...capture.names.map((n) => `${n}=\${${n}-<unset>}`)].join(' ')}" >> '${capture.file}'`
 		: ':');
+	const cwd = (what: string) => (options.cwdCapture ? `echo "${what} $(pwd -P)" >> '${options.cwdCapture}'` : ':');
 	return [
 		NO_COLOR_CHECK,
 		'case "$*" in',
@@ -140,18 +148,21 @@ export function connectScript(options: ConnectScriptOptions): string {
 		'"lint "*)',
 		count('lint'),
 		env('lint'),
+		cwd('lint'),
 		'for last in "$@"; do :; done',
 		options.lint ?? 'exit 0',
 		';;',
 		'"run "*)',
 		count('run'),
 		env('run'),
+		cwd('run'),
 		'for last in "$@"; do :; done',
 		options.run ?? 'exit 0',
 		';;',
 		'"blobl "*)',
 		count('blobl'),
 		env('blobl'),
+		cwd('blobl'),
 		'for last in "$@"; do :; done',
 		options.blobl ?? 'exit 0',
 		';;',
@@ -214,7 +225,8 @@ export function mappingTestRunBody(capture: string): string {
  * A `blobl` body (for `connectScript({ blobl })`) standing in for the AD-21 live parse (ticket
  * 4.5): it appends its argv to `<capture>/blobl-argv`, then answers from the mapping file
  * (`$last`) as `blobl --file` with stdin closed would: `SLOW` sleeps 1 s first; `UNSET` fails as an
- * unset `${UNSET}` does (exit 1); `ERR@<line>:<char>` is a parse error at that mapping-relative
+ * unset `${UNSET}` does (exit 1); a `from "<path>"` import that is missing (a relative one from the
+ * mapping file's folder, as the real binary resolves it) fails to read it at 1:1 (bug 67, exit 1); `ERR@<line>:<char>` is a parse error at that mapping-relative
  * position, with a caret excerpt (exit 1); anything else parses (exit 0, no output). Call before
  * hiding PATH entries.
  */
@@ -226,6 +238,10 @@ export function bloblParseBody(capture: string): string {
 		`printf '%s\\n' "$*" >> '${path.join(capture, 'blobl-argv')}'`,
 		`if '${grep}' -q 'SLOW' "$last"; then '${sleep}' 1; fi`,
 		`if '${grep}' -q 'UNSET' "$last"; then echo 'failed to replace env vars: required environment variables were not set: [UNSET]' >&2; exit 1; fi`,
+		// Bug 67: as the real `blobl --file`, a relative `from "<path>"` is opened from the mapping file's own folder.
+		`imp=$('${sed}' -n 's/.*from "\\([^"]*\\)".*/\\1/p' "$last" | '${sed}' -n 1p)`,
+		'case "$imp" in /*) at_imp="$imp" ;; *) at_imp="${last%/*}/${imp#./}" ;; esac',
+		`if [ -n "$imp" ] && [ ! -f "$at_imp" ]; then echo "failed to parse mapping: line 1 char 1: failed to read import: open $at_imp: no such file or directory" >&2; echo '  |' >&2; echo '1 | fake excerpt' >&2; echo '  | ^---' >&2; exit 1; fi`,
 		`at=$('${sed}' -n 's/.*ERR@\\([0-9][0-9]*\\):\\([0-9][0-9]*\\).*/\\1 char \\2/p' "$last" | '${sed}' -n 1p)`,
 		'if [ -n "$at" ]; then',
 		'  echo "failed to parse mapping: line $at: expected fake thing" >&2',

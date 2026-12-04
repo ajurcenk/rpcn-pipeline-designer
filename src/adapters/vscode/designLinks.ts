@@ -29,6 +29,7 @@ import { diagnosticsOf, handoffStem, lensesOf, linksDataOf, markOf, pickItemsOf,
 import { rpcnCheckScript, runRpcnCheck } from '../assistant/rpcnTools';
 import { findOnPath } from '../redpandaConnect/process';
 import { isPipelineFileName } from './assistantView';
+import { workingDirectoryFor } from './workingDirectory';
 
 export const DESIGN_LINKS_COLLECTION = 'redpanda-connect-links';
 export const DESIGN_LINKS_SOURCE = 'Design links';
@@ -381,7 +382,7 @@ export class DesignLinks implements vscode.Disposable {
 			this.settle(pipeline, state, undefined);
 			return;
 		}
-		const cwd = this.source.getWorkspaceFolder(vscode.Uri.file(pipeline))?.uri.fsPath ?? path.dirname(pipeline);
+		const cwd = workingDirectoryFor(vscode.Uri.file(pipeline), (u) => this.source.getWorkspaceFolder(u));
 		this.runCount++;
 		this.inFlight++;
 		let outcome;

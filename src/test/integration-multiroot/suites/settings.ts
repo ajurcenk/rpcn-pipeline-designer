@@ -12,7 +12,7 @@ import * as vscode from 'vscode';
 import { TEST_MAPPING_COMMAND, type BloblangPanelHandle } from '../../../adapters/bloblangPanel/panels';
 import { type ExtensionApi } from '../../../extension';
 import {
-	bloblParseBody, connectScript, envCaptureLine, fixtureBodies, makeTempDir, mappingTestRunBody, REPO_ROOT, writeFakeBinary,
+	bloblParseBody, connectScript, envCaptureLine, fixtureBodies, makeTempDir, mappingTestRunBody, readCwdCapture, REPO_ROOT, writeFakeBinary,
 } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, runOnEditor, waitFor } from '../../integration/helpers';
 
@@ -32,6 +32,8 @@ suite('Per-folder settings in a multi-root workspace (integration, ticket 28)', 
 	let capture: string;
 	/** Ticket 30: `SECRET_30` as each command saw it. */
 	let seen: string;
+	/** Bug 67: each command's working directory. */
+	let cwds: string;
 	let edits = 0;
 	const originalPath = process.env.PATH;
 	const originals = new Map<string, string>();
@@ -163,6 +165,7 @@ suite('Per-folder settings in a multi-root workspace (integration, ticket 28)', 
 		capture = path.join(dir, 'capture');
 		fs.mkdirSync(capture);
 		seen = path.join(dir, 'seen');
+		cwds = path.join(dir, 'cwds');
 		const lint = `printf '%s\\n' "$*" >> '${path.join(capture, 'lint-argv')}'\nexit 0`;
 		// Run and the test panel's run are both `run …`: every one goes to run-argv, the test run's
 		// (mappingTestRunBody) to argv too.
@@ -171,7 +174,7 @@ suite('Per-folder settings in a multi-root workspace (integration, ticket 28)', 
 		process.env.PATH = (originalPath ?? '').split(path.delimiter)
 			.filter((d) => d && !['rpk', 'redpanda-connect'].some((b) => fs.existsSync(path.join(d, b))))
 			.join(path.delimiter);
-		const bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, lint, run, blobl, envCapture: { file: seen, names: ['SECRET_30'] } }));
+		const bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, lint, run, blobl, envCapture: { file: seen, names: ['SECRET_30'] }, cwdCapture: cwds }));
 		await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
 		await vscode.workspace.getConfiguration('redpandaConnect').update('binaryPath', bin, vscode.ConfigurationTarget.Global);
 		assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok'
@@ -230,6 +233,19 @@ suite('Per-folder settings in a multi-root workspace (integration, ticket 28)', 
 		assert.deepStrictEqual(inA, expected(inA, envOf('a')), 'the config in A');
 		const inB = await exercise('b');
 		assert.deepStrictEqual(inB, expected(inB, envOf('a')), 'the config in B');
+	});
+
+	test('bug 67 MULTI_ROOT: lint, Run, the test panel and the live parse on each folder\'s config run in that folder', async () => {
+		for (const name of ['a', 'b'] as const) {
+			// A live parse the previous test scheduled may still be running in its folder.
+			await quiet();
+			const mark = readCwdCapture(cwds).length;
+			const got = await exerciseArgv(name);
+			assert.ok(got.lint.length > 0 && got.run.length > 0 && got.parse.length > 0 && got.panel.length > 0, JSON.stringify(got));
+			const lines = readCwdCapture(cwds).slice(mark);
+			assert.deepStrictEqual([...new Set(lines.map(([command]) => command))].sort(), ['blobl', 'lint', 'run'], JSON.stringify(lines));
+			assert.deepStrictEqual([...new Set(lines.map(([, cwd]) => cwd))], [fs.realpathSync(folder(name).uri.fsPath)], `the config in ${name}: ${JSON.stringify(lines)}`);
+		}
 	});
 
 	test('ticket 29 MERGE: redpandaConnect.env merges the user and folder values by name, the folder\'s winning, for that folder\'s configs only', async () => {

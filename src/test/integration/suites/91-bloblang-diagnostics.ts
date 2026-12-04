@@ -14,7 +14,7 @@ import type { GraphPanelHandle } from '../../../adapters/graphPanel/panels';
 import type { NodeStatus, NodeStatusById } from '../../../shared/protocol';
 import { BLOBLANG_SOURCE } from '../../../adapters/vscode/bloblangDiagnostics';
 import { type ExtensionApi } from '../../../extension';
-import { bloblParseBody, connectScript, envCaptureLine, fixtureBodies, makeTempDir, readCounter, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
+import { bloblParseBody, connectScript, envCaptureLine, fixtureBodies, makeTempDir, readCounter, readCwdCapture, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
 import { live, settle, showGraph } from '../graphHelpers';
 import { EXTENSION_ID, runOnEditor, waitFor } from '../helpers';
 
@@ -99,6 +99,8 @@ suite('Live Bloblang diagnostics (integration, 4.5)', function () {
 	let bin: string;
 	/** Ticket 30: `SECRET_30` as each lint and blobl saw it. */
 	let seen: string;
+	/** Bug 67: each command's working directory. */
+	let cwds: string;
 	const originalPath = process.env.PATH;
 	const api = () => vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.exports;
 	const config = () => vscode.workspace.getConfiguration('redpandaConnect');
@@ -195,6 +197,7 @@ suite('Live Bloblang diagnostics (integration, 4.5)', function () {
 		fs.mkdirSync(capture);
 		counter = path.join(dir, 'counter');
 		seen = path.join(dir, 'seen');
+		cwds = path.join(dir, 'cwds');
 		const blobl = bloblParseBody(capture);
 		const grep = toolPath('grep');
 		const cut = toolPath('cut');
@@ -210,7 +213,7 @@ suite('Live Bloblang diagnostics (integration, 4.5)', function () {
 		process.env.PATH = (originalPath ?? '').split(path.delimiter)
 			.filter((d) => d && !['rpk', 'redpanda-connect'].some((b) => fs.existsSync(path.join(d, b))))
 			.join(path.delimiter);
-		bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, blobl, lint, counterFile: counter, envCapture: { file: seen, names: ['SECRET_30'] } }));
+		bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, blobl, lint, counterFile: counter, envCapture: { file: seen, names: ['SECRET_30'] }, cwdCapture: cwds }));
 		await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
 		await config().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
 		assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok'
@@ -481,6 +484,53 @@ suite('Live Bloblang diagnostics (integration, 4.5)', function () {
 		assert.strictEqual(results(), before + 1);
 		assert.deepStrictEqual(handle.posted.filter((m) => m.type === 'result').pop()?.result, { kind: 'deleted' });
 		assert.ok(await waitFor(() => bloblangOf(doc.uri).length === 1, 5_000));
+	});
+
+	test('bug 67 PROJECT_ROOT_IMPORT / MISSING_IMPORT / NO_FOLDER: the live parse runs in the file\'s folder (no workspace folder) and its temp copy loads `./flows67/…` from there (LIVE_IMPORT); the .blobl going or coming back with no change to the mapping is picked up', async () => {
+		const blobl = path.join(dir, 'flows67', 'p67.clean.blobl');
+		fs.mkdirSync(path.dirname(blobl), { recursive: true });
+		fs.writeFileSync(blobl, 'root = this\n');
+		assert.notStrictEqual(fs.realpathSync(process.cwd()), fs.realpathSync(dir), 'the extension host runs elsewhere');
+		const parses = () => readCwdCapture(cwds).filter(([command]) => command === 'blobl');
+		const mark = parses().length;
+		const editor = await open('p67.yaml', CONFIG.replace('    - mapping: root.d = 1', `    - mapping: 'from "./flows67/p67.clean.blobl"'`));
+		const uri = editor.document.uri;
+		assert.ok(parses().length > mark, 'no live parse');
+		assert.deepStrictEqual([...new Set(parses().slice(mark).map(([, cwd]) => cwd))], [fs.realpathSync(dir)]);
+		assert.deepStrictEqual(bloblangOf(uri), []);
+		const missing = `failed to read import: open ${blobl}: no such file or directory`;
+
+		// The .blobl removed, then an edit outside every mapping: the import is parsed again, not answered from the cache.
+		fs.rmSync(blobl);
+		await replace(editor, 'stdout: {}', 'stdout: {} # 1');
+		assert.ok(await waitFor(() => bloblangOf(uri).length === 1, 10_000), JSON.stringify(bloblangOf(uri)));
+		assert.deepStrictEqual(bloblangOf(uri).map((d) => d[4]), [missing]);
+		const statement = at(editor.document, 'from "./flows67');
+		assert.deepStrictEqual(bloblangOf(uri).map((d) => [d[0], d[1]]), [[statement.line, statement.character]], 'at the mapping\'s own position');
+
+		// Restored: the next edit outside the mapping clears the error.
+		fs.writeFileSync(blobl, 'root = this\n');
+		await replace(editor, 'stdout: {} # 1', 'stdout: {} # 2');
+		assert.ok(await waitFor(() => bloblangOf(uri).length === 0, 10_000), JSON.stringify(bloblangOf(uri)));
+	});
+
+	test('bug 67 NO_FOLDER scope: two folder-less pipelines in different folders with the same `from` text each show their own result, in either open order', async () => {
+		const text = CONFIG.replace('    - mapping: root.d = 1', `    - mapping: 'from "./m67.blobl"'`);
+		for (const sub of ['x67', 'y67']) {
+			fs.mkdirSync(path.join(dir, sub), { recursive: true });
+		}
+		fs.writeFileSync(path.join(dir, 'x67', 'm67.blobl'), 'root = this\n');
+		const missing = `failed to read import: open ${path.join(dir, 'y67', 'm67.blobl')}: no such file or directory`;
+		for (const order of [['x67', 'y67'], ['y67', 'x67']]) {
+			const uris = new Map<string, vscode.Uri>();
+			for (const sub of order) {
+				uris.set(sub, (await open(path.join(sub, 'q.yaml'), text)).document.uri);
+			}
+			await quiet();
+			assert.deepStrictEqual(bloblangOf(uris.get('x67')!), [], `x67 (opened ${order.join(', ')})`);
+			assert.deepStrictEqual(bloblangOf(uris.get('y67')!).map((d) => d[4]), [missing], `y67 (opened ${order.join(', ')})`);
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		}
 	});
 
 	test('the env file reaches blobl', async () => {

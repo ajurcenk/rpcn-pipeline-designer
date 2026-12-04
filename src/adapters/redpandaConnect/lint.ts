@@ -24,6 +24,8 @@ export type LintResult =
 export interface LintDependencies {
 	readonly argsEnvironment?: ArgsEnvironment;
 	readonly timeoutMs?: number;
+	/** The binary's working directory; a `from` import resolves against it (ticket 67). Unset: inherited. */
+	readonly cwd?: string;
 	readonly run?: (invocation: readonly string[], args: readonly string[], timeoutMs: number, options: SpawnOptions) => Promise<ProcessOutcome>;
 }
 
@@ -43,7 +45,7 @@ export async function lintFile(state: BinaryState, fsPath: string, deps: LintDep
 		return { kind: 'failed', logLine: `Lint ${name}: ${describeArgsFailure(built)}` };
 	}
 	const timeoutMs = deps.timeoutMs ?? LINT_TIMEOUT_MS;
-	const outcome = await (deps.run ?? runProcess)([built.command], built.args, timeoutMs, { env: built.env });
+	const outcome = await (deps.run ?? runProcess)([built.command], built.args, timeoutMs, { env: built.env, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}) });
 	switch (outcome.kind) {
 		case 'notFound':
 			return { kind: 'failed', logLine: `Lint ${name}: the Redpanda Connect binary was not found.` };

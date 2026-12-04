@@ -273,6 +273,55 @@ suite('adapters/redpandaConnect parseMapping (4.5, AD-21)', () => {
 		assert.deepStrictEqual(fs.readdirSync(storage), []);
 	});
 
+	test('bug 67: the spawn gets the given cwd (a `from` import resolves against it); none when unset', async () => {
+		const calls: ParseCall[] = [];
+		const ok: ProcessOutcome = { kind: 'exited', exitCode: 0, stdout: '', stderr: '' };
+		await parseMapping(OK, 'root = this', dir, { argsEnvironment: ENV, cwd: WS, run: fakeRun(ok, calls) });
+		await parseMapping(OK, 'root = this', dir, { argsEnvironment: ENV, run: fakeRun(ok, calls) });
+		assert.strictEqual(calls[0].options.cwd, WS);
+		assert.ok(!('cwd' in calls[1].options), 'no cwd key when unset');
+	});
+
+	test('bug 67 GONE_FOLDER: a working directory that does not exist is other with its message, nothing spawned, no file left', async () => {
+		const gone = path.join(dir, 'gone-67');
+		assert.deepStrictEqual(await parseMapping(OK, 'root = this', dir, { argsEnvironment: ENV, cwd: gone }),
+			{ kind: 'other', message: `Could not start Redpanda Connect: working directory "${gone}" does not exist` });
+		assert.deepStrictEqual(fs.readdirSync(dir), []);
+	});
+
+	test('bug 67 LIVE_IMPORT: the temp copy\'s relative from/import paths are absolute from the cwd; absolute ones and the user\'s text stay', async () => {
+		const calls: ParseCall[] = [];
+		const ok: ProcessOutcome = { kind: 'exited', exitCode: 0, stdout: '', stderr: '' };
+		const abs = path.resolve('/abs/m.blobl');
+		const source = `import "./lib/a.blobl"\nimport ${JSON.stringify(abs)}\nroot = this\n`;
+		await parseMapping(OK, 'from "./flows/p.clean.blobl"', dir, { argsEnvironment: ENV, cwd: WS, run: fakeRun(ok, calls) });
+		await parseMapping(OK, source, dir, { argsEnvironment: ENV, cwd: WS, run: fakeRun(ok, calls) });
+		assert.strictEqual(calls[0].text, `from ${JSON.stringify(path.join(WS, 'flows', 'p.clean.blobl'))}`);
+		assert.strictEqual(calls[1].text, `import ${JSON.stringify(path.join(WS, 'lib', 'a.blobl'))}\nimport ${JSON.stringify(abs)}\nroot = this\n`);
+	});
+
+	test('bug 67 IMPORT_POSITION: a parse error after a rewritten path on its line has the user\'s column; other lines are unchanged', async () => {
+		const source = 'import "./a.blobl" # x\nroot = 1';
+		const rewrittenLength = JSON.stringify(path.join(WS, 'a.blobl')).length;
+		const errAt = (line: number, char: number): ProcessOutcome => ({
+			kind: 'exited', exitCode: 1, stdout: '', stderr: `failed to parse mapping: line ${line} char ${char}: boom\n`,
+		});
+		const parse = (outcome: ProcessOutcome) => parseMapping(OK, source, dir, { argsEnvironment: ENV, cwd: WS, run: fakeRun(outcome, []) });
+		// Two columns past the closing quote (the path starts at column 8): 8 + its length + 2 in the temp copy, 8 + 11 + 2 = 21 in the user's line.
+		const after = await parse(errAt(1, 8 + rewrittenLength + 2));
+		assert.ok(after.kind === 'parseError');
+		assert.deepStrictEqual([after.line, after.char], [1, 21]);
+		const before = await parse(errAt(1, 1));
+		assert.ok(before.kind === 'parseError');
+		assert.deepStrictEqual([before.line, before.char], [1, 1]);
+		const inside = await parse(errAt(1, 12));
+		assert.ok(inside.kind === 'parseError');
+		assert.deepStrictEqual([inside.line, inside.char], [1, 8], 'inside the path: its opening quote');
+		const other = await parse(errAt(2, 5));
+		assert.ok(other.kind === 'parseError');
+		assert.deepStrictEqual([other.line, other.char], [2, 5]);
+	});
+
 	test('exit 0 parses; timeout, not found and spawn errors are other; the file is removed on every path', async () => {
 		const cases: [ProcessOutcome, unknown][] = [
 			[{ kind: 'exited', exitCode: 0, stdout: '', stderr: '' }, { kind: 'ok' }],

@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseBloblParseOutput } from '../../core/bloblangParse';
+import { parseBloblParseOutput, rewriteImports } from '../../core/bloblangParse';
 import { REPO_ROOT } from '../helpers/fakeBinary';
 
 const CAPTURES = path.join(REPO_ROOT, '_bmad-output', 'initiative-rpcn-vscode-designer', 'epic-bloblang-check-and-test',
@@ -56,5 +56,35 @@ suite('core/bloblangParse (4.5, AD-21)', () => {
 		assert.deepStrictEqual(parseBloblParseOutput(null, ''), { kind: 'other', message: 'blobl was stopped by a signal.' });
 		// The parse-error text not on the first line is not a parse error.
 		assert.strictEqual(parseBloblParseOutput(1, 'panic\nfailed to parse mapping: line 1 char 1: x').kind, 'other');
+	});
+});
+
+suite('core/bloblangParse rewriteImports (bug 67)', () => {
+	const resolve = (p: string) => (p.startsWith('/') ? undefined : `/w/${p.replace(/^\.\//, '')}`);
+
+	test('a from or import at a line\'s start (after spaces) is rewritten; the rest of the line and the other lines stay', () => {
+		const source = 'from "./flows/p.blobl"\n  import "lib/a.blobl" # c\nroot = this';
+		assert.strictEqual(rewriteImports(source, resolve).text, 'from "/w/flows/p.blobl"\n  import "/w/lib/a.blobl" # c\nroot = this');
+	});
+
+	test('kept: an absolute path, a from/import not at a line\'s start, a string that is not a valid literal', () => {
+		const source = 'import "/abs/a.blobl"\nroot = "from \\"x\\""\nroot.b = "import " + "y"\nfrom "bad\\q"';
+		assert.strictEqual(rewriteImports(source, resolve).text, source);
+	});
+
+	test('a path with a quote or backslash is written as a valid quoted string', () => {
+		const out = rewriteImports('from "./a\\"b.blobl"', () => 'C:\\w\\a"b.blobl').text;
+		assert.strictEqual(out, 'from "C:\\\\w\\\\a\\"b.blobl"');
+	});
+
+	test('positions: after the path shift back by the length change, inside it go to its quote, before it and on other lines stay', () => {
+		// "./x" (5 code points) becomes "/w/x" (6), at column 6.
+		const { positionIn } = rewriteImports('from "./x" # é\nroot = 1', resolve);
+		assert.deepStrictEqual(positionIn(1, 13), { line: 1, char: 12 });
+		assert.deepStrictEqual(positionIn(1, 12), { line: 1, char: 11 });
+		assert.deepStrictEqual(positionIn(1, 8), { line: 1, char: 6 });
+		assert.deepStrictEqual(positionIn(1, 6), { line: 1, char: 6 });
+		assert.deepStrictEqual(positionIn(1, 1), { line: 1, char: 1 });
+		assert.deepStrictEqual(positionIn(2, 4), { line: 2, char: 4 });
 	});
 });
