@@ -3,7 +3,7 @@ title: 'A project-root .blobl import resolves in the editor, lint and the pre-de
 type: 'bugfix'
 ticket: '67'
 created: '2026-12-04'
-status: 'built'
+status: done
 baseline_revision: '4f6c924b0c26d0699aab1414491e097114e5a6aa'
 route: 'full'
 route_source: 'auto'
