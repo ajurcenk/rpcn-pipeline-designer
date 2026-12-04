@@ -3,7 +3,7 @@ title: 'Start from an existing pipeline, and describe it'
 type: 'feature'
 ticket: '13'
 created: '2026-12-02'
-status: 'built'
+status: done
 baseline_revision: '5ec279f43d5ed01bb2e39fbc1de41d8159d4a4b3'
 route: 'full'
 route_source: 'auto'
