@@ -4,9 +4,8 @@
 // keys of `root.x = {"k": …}`) and read (`this.a.b`, `root.a`), the `let` variables and the
 // metadata keys (`meta k =`, `@k`). It knows what the config writes, not what messages contain.
 
-import { bloblangCode, bloblangRegions, BloblangContext, LiteralType, literalTypeAtStart } from './bloblang';
+import { bloblangCode, bloblangRegions, BloblangContext, type BloblangSource, LiteralType, literalTypeAtStart } from './bloblang';
 import { lineOf } from './textLines';
-import type { ParsedYaml } from './yamlPath';
 
 export type NameOrigin = 'set' | 'set-earlier' | 'read';
 
@@ -58,8 +57,11 @@ function objectKeys(source: string, open: number): string[] {
 	return keys;
 }
 
-/** The names written above `context` (its region up to the cursor's line, and earlier regions). */
-export function knownNames(parsed: ParsedYaml | undefined, text: string, offset: number, context: BloblangContext): KnownNames {
+/**
+ * The names written above `context` (its region up to the cursor's line, and earlier regions);
+ * story 68: `parsed` may be a `.blobl` file's regions (`wholeDocument`).
+ */
+export function knownNames(parsed: BloblangSource | undefined, text: string, offset: number, context: BloblangContext): KnownNames {
 	const fields: KnownField[] = [];
 	const variables: KnownName[] = [];
 	const metadata: KnownName[] = [];

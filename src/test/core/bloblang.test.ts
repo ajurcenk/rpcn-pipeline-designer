@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import {
 	BLOBLANG_FIELDS, BLOBLANG_KEY, bloblangCatalogOf, bloblangContext, bloblangHoverAt, bloblangItems, bloblangMarkdown, bloblangSnippet,
-	literalTypeAtStart, methodsFor,
+	literalTypeAtStart, methodsFor, wholeDocument,
 } from '../../core/bloblang';
 import { knownNames, typeOfPath } from '../../core/bloblangNames';
 import { JsonObject, transformSchema } from '../../core/schema';
@@ -200,5 +200,25 @@ suite('core/bloblang (2.19, 4.112.0 docs)', () => {
 		assert.deepStrictEqual(['"a"', ' [1]', '{}', '-1.5', 'true', 'this.x', 'now()'].map(literalTypeAtStart),
 			['string', 'array', 'object', 'number', 'boolean', undefined, undefined]);
 	});
-});
 
+	test('story 68 COMPLETE: a .blobl file is one region, the whole text: functions, methods, names and hover at its own offsets', () => {
+		const marked = '# a comment\nroot.id = uuid_v4()\nlet v = this.name.§\n';
+		const offset = marked.indexOf('§');
+		const text = marked.replace('§', '');
+		const regions = wholeDocument(text);
+		assert.deepStrictEqual(regions, [{ start: 0, end: text.length, literalBlock: true }]);
+		const method = bloblangContext(regions, text, offset);
+		assert.strictEqual(method?.kind, 'method');
+		assert.deepStrictEqual(method?.receiver, { base: 'this', path: ['name'] });
+		assert.strictEqual(method?.regionStart, 0);
+		const fn = bloblangContext(regions, 'root = ', 7);
+		assert.strictEqual(fn?.kind, 'function');
+		assert.strictEqual(bloblangContext(regions, text, text.indexOf('comment')), undefined, 'not in a comment');
+		const hover = bloblangHoverAt(CATALOG, regions, text, text.indexOf('uuid_v4') + 2);
+		assert.strictEqual(hover?.entry.name, 'uuid_v4');
+		assert.deepStrictEqual([hover?.start, hover?.end], [text.indexOf('uuid_v4'), text.indexOf('uuid_v4') + 'uuid_v4'.length]);
+		const names = knownNames(regions, text, offset, method!);
+		assert.ok(names.fields.some((f) => f.path.join('.') === 'id' && f.line === 2 && f.origin === 'set'), JSON.stringify(names.fields));
+		assert.ok(names.variables.length === 0, 'the cursor line is not read');
+	});
+});

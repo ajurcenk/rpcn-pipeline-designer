@@ -16,11 +16,15 @@
 // parse error, an unset env var); a timeout or spawn failure is parsed again on the next trigger.
 // Lint (AD-12) reads `liveErrorsFor` to hide its duplicate of a live error, and adds `diagnostics`
 // to the view the graph's node status reads (AD-17, ticket 6).
+// Story 68: a `bloblang` document (a `.blobl` file) is one entry, its whole text, with no YAML
+// parse and no detection: its errors are at its own line and column; it is scheduled on open.
 
 import * as vscode from 'vscode';
 import type { BloblParseOutcome } from '../../core/bloblangParse';
+import { plainPositions } from '../../core/bloblangPositions';
 import { bloblangProcessors } from '../../core/bloblangProcessors';
 import type { BinaryState } from '../redpandaConnect/binary';
+import { BLOBLANG_LANGUAGE_ID } from './bloblang';
 import type { DetectionView } from './diagnostics';
 import { parsedDocument } from './parseCache';
 
@@ -37,6 +41,8 @@ export interface BloblangDiagnosticsSource {
 	readonly textDocuments: readonly vscode.TextDocument[];
 	readonly onDidChangeTextDocument: vscode.Event<vscode.TextDocumentChangeEvent>;
 	readonly onDidCloseTextDocument: vscode.Event<vscode.TextDocument>;
+	/** Story 68: a `.blobl` file opened (a YAML config is scheduled when detection says so). */
+	readonly onDidOpenTextDocument?: vscode.Event<vscode.TextDocument>;
 	readonly onDidChangeConfiguration: vscode.Event<vscode.ConfigurationChangeEvent>;
 	createDiagnosticCollection(name: string): vscode.DiagnosticCollection;
 }
@@ -105,6 +111,7 @@ export function defaultBloblangDiagnosticsSource(): BloblangDiagnosticsSource {
 		get textDocuments() { return vscode.workspace.textDocuments; },
 		onDidChangeTextDocument: vscode.workspace.onDidChangeTextDocument,
 		onDidCloseTextDocument: vscode.workspace.onDidCloseTextDocument,
+		onDidOpenTextDocument: vscode.workspace.onDidOpenTextDocument,
 		onDidChangeConfiguration: vscode.workspace.onDidChangeConfiguration,
 		createDiagnosticCollection: (name) => vscode.languages.createDiagnosticCollection(name),
 	};
@@ -167,6 +174,14 @@ export class BloblangDiagnostics implements vscode.Disposable {
 				}
 			}),
 		);
+		const opened = this.source.onDidOpenTextDocument?.((doc) => {
+			if (isBloblangFile(doc)) {
+				this.schedule(doc);
+			}
+		});
+		if (opened) {
+			this.subscriptions.push(opened);
+		}
 		if (options.secretsChanged) {
 			this.subscriptions.push(options.secretsChanged(() => this.reset()));
 		}
@@ -209,7 +224,7 @@ export class BloblangDiagnostics implements vscode.Disposable {
 	}
 
 	private eligible(doc: vscode.TextDocument): boolean {
-		return doc.uri.scheme === 'file' && this.options.detection.isDetected(doc.uri);
+		return doc.uri.scheme === 'file' && (isBloblangFile(doc) || this.options.detection.isDetected(doc.uri));
 	}
 
 	/**
@@ -258,9 +273,14 @@ export class BloblangDiagnostics implements vscode.Disposable {
 			this.forget(doc.uri);
 			return;
 		}
-		const { parsed } = parsedDocument(doc);
 		state.current = new Map();
-		state.broken = !parses(doc);
+		if (isBloblangFile(doc)) {
+			// Story 68: the whole file is the mapping, at its own positions; it is never YAML.
+			const text = doc.getText();
+			state.current.set('', { source: text, keyStart: 0, offsetAt: plainPositions(text).offsetAt });
+		}
+		const parsed = isBloblangFile(doc) ? undefined : parsedDocument(doc).parsed;
+		state.broken = !isBloblangFile(doc) && !parses(doc);
 		if (parsed && !state.broken) {
 			for (const p of bloblangProcessors(parsed)) {
 				state.current.set(p.path, { source: p.source, keyStart: p.keyRange[0], offsetAt: p.positions.offsetAt });
@@ -472,6 +492,11 @@ export class BloblangDiagnostics implements vscode.Disposable {
 	private document(key: string): vscode.TextDocument | undefined {
 		return this.source.textDocuments.find((d) => d.uri.toString() === key);
 	}
+}
+
+/** Story 68: whether `doc` is a Bloblang file (a `.blobl`), the whole text one mapping. */
+function isBloblangFile(doc: vscode.TextDocument): boolean {
+	return doc.languageId === BLOBLANG_LANGUAGE_ID;
 }
 
 /** Whether the document's YAML parses (every YAML document without errors). */

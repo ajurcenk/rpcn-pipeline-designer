@@ -3,8 +3,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BloblangPanels, NO_MAPPING_AT_CURSOR } from '../../../adapters/bloblangPanel/panels';
-import { FakePanelSource, fakeDocument } from '../../helpers/fakePanelSource';
+import { BloblangPanels, NO_MAPPING_AT_CURSOR, type MappingTestRunner } from '../../../adapters/bloblangPanel/panels';
+import type { BloblImporter } from '../../../adapters/vscode/bloblImporters';
+import type { BloblangHostMessage } from '../../../shared/bloblangProtocol';
+import { FakePanelSource, fakeDocument, fakeEditor } from '../../helpers/fakePanelSource';
 
 // Story 55 (story 50 group B): the Bloblang test panel registry driven through a fake
 // `BloblangPanelsSource`, with no real panel, editor or tab: Test mapping with no mapping at the
@@ -102,5 +104,249 @@ suite('adapters/bloblangPanel BloblangPanels through a fake Source (story 55)', 
 		assert.strictEqual(panels.panelFor(uri, PROCESSOR), undefined);
 		assert.strictEqual(fake.created[0].disposed, false);
 		assert.strictEqual(fake.created[0].title, 'Bloblang: pipeline.processors[0]');
+	});
+});
+
+// Story 68: Test mapping on a `.blobl` file, through the fake Source with the importer finder, the
+// quick pick and the test run replaced by seams.
+suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () => {
+	const BLOBL = 'root.a = this.a\nroot.b = 1\n';
+	const IMPORTING = CONFIG.replace('    - mapping: root = this', '    - label: clean\n      mapping: \'from "./m.blobl"\'');
+	let fake: FakePanelSource;
+	let panels: BloblangPanels;
+	let dir: string;
+	let logs: string[];
+	let importers: BloblImporter[];
+	let picks: (readonly BloblImporter[])[];
+	let pick: (list: readonly BloblImporter[]) => BloblImporter | undefined;
+	let runs: { kind: string; source: string; content: string; cwd: string | undefined; located: unknown }[];
+	let blobl: { uri: vscode.Uri; text: string; doc: vscode.TextDocument };
+
+	setup(() => {
+		fake = new FakePanelSource();
+		logs = [];
+		importers = [];
+		picks = [];
+		pick = () => undefined;
+		runs = [];
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-bloblang-blobl-'));
+		const run: MappingTestRunner = (_state, kind, source, content, _meta, _storage, deps) => {
+			runs.push({ kind, source, content, cwd: deps.cwd, located: deps.locate?.(2, 3) });
+			return Promise.resolve({ result: { kind: 'ok', content, meta: {}, changes: { fields: [], meta: [] } } as never, durationMs: 1, binary: 'fake' });
+		};
+		panels = new BloblangPanels({
+			extensionUri: vscode.Uri.file('/fake/extension'),
+			log: (line) => logs.push(line),
+			binary: { state: { kind: 'ok', path: '/bin/rc', version: '4.112.0', invocation: ['/bin/rc'] }, onDidChange: () => ({ dispose: () => undefined }) },
+			actions: undefined,
+			storageDir: dir,
+			detection: { isDetected: (uri) => !uri.toString().endsWith('.blobl') },
+			showMessage: () => undefined,
+			source: fake.bloblang,
+			run,
+			findImporters: () => Promise.resolve(importers),
+			pickImporter: (list) => {
+				picks.push(list);
+				return Promise.resolve(pick(list));
+			},
+		});
+		// The .blobl, open with a text tab; its text can change.
+		const uri = vscode.Uri.file(path.join(dir, 'm.blobl'));
+		blobl = { uri, text: BLOBL, doc: undefined as unknown as vscode.TextDocument };
+		const holder = blobl;
+		blobl.doc = { uri, version: 1, isDirty: false, isUntitled: false, languageId: 'bloblang', getText: () => holder.text } as unknown as vscode.TextDocument;
+		fake.textDocuments.push(blobl.doc);
+		fake.tabGroups.all[0].addText(uri);
+	});
+
+	teardown(() => {
+		panels.dispose();
+		fake.dispose();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	/** A config `name` on disk only: the fake's `openTextDocument` opens it (in the background, no tab). */
+	const closedConfig = (name: string, text = IMPORTING) => {
+		const uri = vscode.Uri.file(path.join(dir, name));
+		const workspace = fake.workspace as { openTextDocument: (u?: unknown) => Promise<vscode.TextDocument> };
+		const open = workspace.openTextDocument;
+		workspace.openTextDocument = (u?: unknown) => {
+			if (u instanceof vscode.Uri && u.toString() === uri.toString() && !fake.textDocuments.some((d) => d.uri.toString() === uri.toString())) {
+				const doc = fakeDocument(uri, text);
+				fake.textDocuments.push(doc);
+				return Promise.resolve(doc);
+			}
+			return open(u);
+		};
+		return uri;
+	};
+	const importer = (uri: vscode.Uri, processorPath = PROCESSOR, title = 'clean'): BloblImporter => ({ uri, path: processorPath, title });
+	const snapshots = (posted: readonly BloblangHostMessage[]) => posted.filter((m): m is Extract<BloblangHostMessage, { type: 'snapshot' }> => m.type === 'snapshot');
+	const edit = () => fake.changeText.fire({ document: blobl.doc, contentChanges: [{} as vscode.TextDocumentContentChangeEvent], reason: undefined });
+
+	test('NO_IMPORTER: a standalone panel on the file: its whole text, an input, no samples; a second click reveals it', async () => {
+		const handle = await panels.testMapping(blobl.uri);
+		assert.ok(handle);
+		assert.strictEqual(handle.uri.toString(), blobl.uri.toString());
+		assert.strictEqual(handle.path, '');
+		assert.strictEqual(handle.panel.title, 'Bloblang: m.blobl');
+		assert.ok(!handle.panel.webview.html.includes('data-samples'), 'no samples file on the page');
+		await handle.receive({ type: 'ready' });
+		assert.deepStrictEqual(snapshots(handle.posted).at(-1), {
+			type: 'snapshot', title: 'Bloblang: m.blobl', kind: 'mapping', source: BLOBL, binary: 'ok', samples: [], selected: null, fileName: 'm.blobl',
+		});
+		await handle.receive({ type: 'run', content: '{"a":1}', meta: {} });
+		assert.deepStrictEqual(runs.map((r) => [r.kind, r.source, r.content, r.cwd, r.located]), [['mapping', BLOBL, '{"a":1}', dir, { line: 2, char: 3 }]]);
+		// The input lives in the panel only: an input edit is expected, a sample intent is refused and logged.
+		await handle.receive({ type: 'inputEdited', content: 'x', meta: {} });
+		assert.deepStrictEqual(logs.filter((l) => l.includes('ignored')), []);
+		await handle.receive({ type: 'sampleAdded', name: 's' });
+		assert.strictEqual(logs.filter((l) => l.includes('sampleAdded ignored')).length, 1);
+		assert.ok(!fs.existsSync(path.join(dir, 'm.samples.json')) && fs.readdirSync(dir).length === 0, 'nothing written');
+		// An edit of the file: a snapshot with its new text.
+		blobl.text = 'root = 2\n';
+		edit();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(snapshots(handle.posted).at(-1)?.source, 'root = 2\n');
+		assert.strictEqual(await panels.testMapping(blobl.uri), handle);
+		assert.strictEqual(fake.created.length, 1);
+		assert.deepStrictEqual(picks, [], 'no pick with no importer');
+	});
+
+	test('ONE_IMPORTER / BLOBL_EDIT: the processor\'s panel, its config opened in the background; runs inline the open .blobl; an edit sends a snapshot', async () => {
+		const config = closedConfig('p.yaml');
+		importers = [importer(config)];
+		const handle = await panels.testMapping(blobl.uri);
+		assert.ok(handle);
+		assert.deepStrictEqual([handle.uri.toString(), handle.path, handle.panel.title], [config.toString(), PROCESSOR, 'Bloblang: clean']);
+		assert.ok(fake.textDocuments.some((d) => d.uri.toString() === config.toString()), 'the config was opened');
+		assert.deepStrictEqual(picks, []);
+		await handle.receive({ type: 'ready' });
+		// The .blobl's text and name; the processor's samples file.
+		assert.deepStrictEqual(snapshots(handle.posted).at(-1), {
+			type: 'snapshot', title: 'Bloblang: clean', kind: 'mapping', source: BLOBL, binary: 'ok', samples: [], selected: null,
+			fileName: 'm.blobl', samplesFile: 'p.samples.json',
+		});
+		await handle.receive({ type: 'run', content: 'in', meta: {} });
+		// The .blobl's text in place of `from`, at its own positions, from the pipeline's working directory.
+		assert.deepStrictEqual(runs.map((r) => [r.kind, r.source, r.cwd, r.located]), [['mapping', BLOBL, dir, { line: 2, char: 3 }]]);
+		blobl.text = 'root.a = this.a\nroot.b = 2\n';
+		const before = snapshots(handle.posted).length;
+		edit();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(snapshots(handle.posted).length, before + 1);
+		assert.strictEqual(snapshots(handle.posted).at(-1)?.source, blobl.text);
+		await handle.receive({ type: 'run', content: 'in', meta: {} });
+		assert.strictEqual(runs.at(-1)?.source, blobl.text, 'unsaved edits are tested');
+	});
+
+	test('a .blobl that is not open runs as the processor\'s own `from`, in the config', async () => {
+		const config = closedConfig('p.yaml');
+		importers = [importer(config)];
+		const handle = await panels.testMapping(blobl.uri);
+		assert.ok(handle);
+		fake.textDocuments.splice(fake.textDocuments.indexOf(blobl.doc), 1);
+		await handle.receive({ type: 'run', content: 'in', meta: {} });
+		assert.strictEqual(runs.at(-1)?.source, 'from "./m.blobl"');
+	});
+
+	test('MANY_IMPORTERS: a pick names each processor and pipeline; Escape opens nothing, the chosen one\'s panel opens', async () => {
+		const a = closedConfig('a.yaml');
+		const b = closedConfig('b.yaml', IMPORTING.replace('label: clean', 'label: tidy'));
+		importers = [importer(a), importer(b, PROCESSOR, 'tidy')];
+		assert.strictEqual(await panels.testMapping(blobl.uri), undefined);
+		assert.strictEqual(fake.created.length, 0, 'Escape opens nothing');
+		assert.deepStrictEqual(picks.map((list) => list.map((i) => [path.basename(i.uri.fsPath), i.title])), [[['a.yaml', 'clean'], ['b.yaml', 'tidy']]]);
+		pick = (list) => list[1];
+		const handle = await panels.testMapping(blobl.uri);
+		assert.ok(handle);
+		assert.deepStrictEqual([handle.uri.toString(), handle.panel.title], [b.toString(), 'Bloblang: tidy']);
+		assert.ok(!fake.textDocuments.some((d) => d.uri.toString() === a.toString()), 'only the chosen config is opened');
+	});
+
+	test('the command in a .blobl editor tests that file', async () => {
+		fake.activeTextEditor = fakeEditor(blobl.doc);
+		const handle = await panels.testMapping();
+		assert.strictEqual(handle?.panel.title, 'Bloblang: m.blobl');
+	});
+
+	const settle = () => new Promise((r) => setTimeout(r, 20));
+
+	test('ONE_IMPORTER through the real finder: a closed pipeline on disk that loads the .blobl is found, opened in the background, and its panel opens', async () => {
+		const config = vscode.Uri.file(path.join(dir, 'disk.yaml'));
+		fake.disk.set(config.toString(), IMPORTING);
+		// A YAML on disk that is no pipeline, and one that loads another file: neither is an importer.
+		fake.disk.set(vscode.Uri.file(path.join(dir, 'other.yaml')).toString(), 'name: x\nmapping: \'from "./m.blobl"\'\n');
+		fake.disk.set(vscode.Uri.file(path.join(dir, 'else.yaml')).toString(), IMPORTING.replace('./m.blobl', './n.blobl'));
+		const real = new BloblangPanels({
+			extensionUri: vscode.Uri.file('/fake/extension'),
+			log: (line) => logs.push(line),
+			binary: { state: { kind: 'ok', path: '/bin/rc', version: '4.112.0', invocation: ['/bin/rc'] }, onDidChange: () => ({ dispose: () => undefined }) },
+			actions: undefined,
+			storageDir: dir,
+			detection: { isDetected: (uri) => !uri.toString().endsWith('.blobl') },
+			showMessage: () => undefined,
+			source: fake.bloblang,
+		});
+		try {
+			const handle = await real.testMapping(blobl.uri);
+			assert.ok(handle, logs.join('\n'));
+			assert.deepStrictEqual([handle.uri.toString(), handle.path, handle.panel.title], [config.toString(), PROCESSOR, 'Bloblang: clean']);
+			assert.deepStrictEqual(fake.textDocuments.map((d) => path.basename(d.uri.fsPath)), ['m.blobl', 'disk.yaml'], 'only the importer was opened, in the background');
+			assert.strictEqual(fake.tabGroups.all[0].tabs.length, 1, 'no tab for it');
+		} finally {
+			real.dispose();
+		}
+	});
+
+	test('a panel opened from the YAML lens is linked too: it shows and runs the open .blobl, and reruns on its edits', async () => {
+		const config = vscode.Uri.file(path.join(dir, 'p.yaml'));
+		fake.textDocuments.push(fakeDocument(config, IMPORTING));
+		fake.tabGroups.all[0].addText(config);
+		const handle = await panels.show(config, PROCESSOR);
+		assert.ok(handle);
+		await handle.receive({ type: 'ready' });
+		assert.deepStrictEqual([snapshots(handle.posted).at(-1)?.source, snapshots(handle.posted).at(-1)?.fileName], [BLOBL, 'm.blobl']);
+		await handle.receive({ type: 'run', content: 'in', meta: {} });
+		assert.strictEqual(runs.at(-1)?.source, BLOBL);
+		blobl.text = 'root = "edited"\n';
+		edit();
+		await settle();
+		assert.strictEqual(snapshots(handle.posted).at(-1)?.source, blobl.text);
+	});
+
+	test('the .blobl closed, then opened again: the linked panel shows the processor\'s `from`, then the .blobl\'s text', async () => {
+		const config = vscode.Uri.file(path.join(dir, 'p.yaml'));
+		fake.textDocuments.push(fakeDocument(config, IMPORTING));
+		fake.tabGroups.all[0].addText(config);
+		const handle = await panels.show(config, PROCESSOR);
+		assert.ok(handle);
+		await handle.receive({ type: 'ready' });
+		fake.textDocuments.splice(fake.textDocuments.indexOf(blobl.doc), 1);
+		fake.closeText.fire(blobl.doc);
+		await settle();
+		assert.deepStrictEqual([snapshots(handle.posted).at(-1)?.source, snapshots(handle.posted).at(-1)?.fileName], ['from "./m.blobl"', 'p.yaml']);
+		fake.textDocuments.push(blobl.doc);
+		fake.openText.fire(blobl.doc);
+		await settle();
+		assert.deepStrictEqual([snapshots(handle.posted).at(-1)?.source, snapshots(handle.posted).at(-1)?.fileName], [BLOBL, 'm.blobl']);
+	});
+
+	test('the background config closed by VS Code: the snapshot stays on the open .blobl, and a run reopens the config', async () => {
+		const config = closedConfig('p.yaml');
+		importers = [importer(config)];
+		const handle = await panels.testMapping(blobl.uri);
+		assert.ok(handle);
+		await handle.receive({ type: 'ready' });
+		const doc = fake.textDocuments.find((d) => d.uri.toString() === config.toString())!;
+		fake.textDocuments.splice(fake.textDocuments.indexOf(doc), 1);
+		fake.closeText.fire(doc);
+		blobl.text = 'root = "after close"\n';
+		edit();
+		await settle();
+		assert.deepStrictEqual([snapshots(handle.posted).at(-1)?.source, snapshots(handle.posted).at(-1)?.fileName], [blobl.text, 'm.blobl']);
+		await handle.receive({ type: 'run', content: 'in', meta: {} });
+		assert.strictEqual(runs.at(-1)?.source, blobl.text);
+		assert.ok(fake.textDocuments.some((d) => d.uri.toString() === config.toString()), 'the run reopened the config');
 	});
 });

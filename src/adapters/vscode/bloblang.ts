@@ -1,14 +1,29 @@
 // Bloblang completion and hover (AD-14 amended, ticket 2.19): functions and methods from the
 // binary's docs (carried in the served schema), inside Bloblang only. The context rules and
 // docs are pure (`src/core/bloblang.ts`); this module maps them to VS Code items.
+// Story 68: a `bloblang` document (a `.blobl` file) is one mapping, the whole text: it gets the same
+// items and hovers whether or not a pipeline loads it (no detection), and is never parsed as YAML.
 
 import * as vscode from 'vscode';
 import {
-	bloblangCatalogOf, bloblangContext, bloblangHoverAt, bloblangItems, bloblangMarkdown, bloblangSnippet, methodsFor,
+	bloblangCatalogOf, bloblangContext, bloblangHoverAt, bloblangItems, bloblangMarkdown, bloblangSnippet, methodsFor, wholeDocument,
+	type BloblangSource,
 } from '../../core/bloblang';
 import type { JsonObject } from '../../core/schema';
 import { fieldSuggestions, knownNames, nameSuggestions, NameSuggestion, originText, typeOfPath } from '../../core/bloblangNames';
 import { parsedDocument } from './parseCache';
+
+/** Story 68: the language of a `.blobl` file. */
+export const BLOBLANG_LANGUAGE_ID = 'bloblang';
+
+/** The document's text and where its Bloblang is: a `.blobl` file's whole text, else its parsed YAML. */
+function bloblangOf(doc: vscode.TextDocument): { readonly text: string; readonly parsed: BloblangSource | undefined } {
+	if (doc.languageId === BLOBLANG_LANGUAGE_ID) {
+		const text = doc.getText();
+		return { text, parsed: wholeDocument(text) };
+	}
+	return parsedDocument(doc);
+}
 
 export interface BloblangProviderOptions {
 	readonly schema: () => JsonObject | undefined;
@@ -20,14 +35,19 @@ export class BloblangProvider implements vscode.CompletionItemProvider, vscode.H
 
 	constructor(private readonly options: BloblangProviderOptions) {}
 
+	/** A detected config, or (story 68) any `.blobl` file. */
+	private applies(doc: vscode.TextDocument): boolean {
+		return doc.languageId === BLOBLANG_LANGUAGE_ID || this.options.isDetected(doc.uri);
+	}
+
 	provideCompletionItems(doc: vscode.TextDocument, position: vscode.Position): vscode.CompletionItem[] | undefined {
 		try {
 			const schema = this.options.schema();
-			const catalog = schema && this.options.isDetected(doc.uri) ? bloblangCatalogOf(schema) : undefined;
+			const catalog = schema && this.applies(doc) ? bloblangCatalogOf(schema) : undefined;
 			if (!catalog) {
 				return undefined;
 			}
-			const { text, parsed } = parsedDocument(doc);
+			const { text, parsed } = bloblangOf(doc);
 			const context = bloblangContext(parsed, text, doc.offsetAt(position));
 			if (!context) {
 				return undefined;
@@ -84,11 +104,11 @@ export class BloblangProvider implements vscode.CompletionItemProvider, vscode.H
 	provideHover(doc: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
 		try {
 			const schema = this.options.schema();
-			const catalog = schema && this.options.isDetected(doc.uri) ? bloblangCatalogOf(schema) : undefined;
+			const catalog = schema && this.applies(doc) ? bloblangCatalogOf(schema) : undefined;
 			if (!catalog) {
 				return undefined;
 			}
-			const { text, parsed } = parsedDocument(doc);
+			const { text, parsed } = bloblangOf(doc);
 			const found = bloblangHoverAt(catalog, parsed, text, doc.offsetAt(position));
 			return found
 				? new vscode.Hover(new vscode.MarkdownString(bloblangMarkdown(found.entry)),

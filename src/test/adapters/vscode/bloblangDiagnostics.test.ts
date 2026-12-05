@@ -10,9 +10,11 @@ import { makeTempDir } from '../../helpers/fakeBinary';
 class FakeSource implements BloblangDiagnosticsSource {
 	readonly change = new vscode.EventEmitter<vscode.TextDocumentChangeEvent>();
 	readonly close = new vscode.EventEmitter<vscode.TextDocument>();
+	readonly open = new vscode.EventEmitter<vscode.TextDocument>();
 	readonly configuration = new vscode.EventEmitter<vscode.ConfigurationChangeEvent>();
 	readonly onDidChangeTextDocument = this.change.event;
 	readonly onDidCloseTextDocument = this.close.event;
+	readonly onDidOpenTextDocument = this.open.event;
 	readonly onDidChangeConfiguration = this.configuration.event;
 	docs: vscode.TextDocument[] = [];
 	collection: vscode.DiagnosticCollection | undefined;
@@ -27,6 +29,7 @@ class FakeSource implements BloblangDiagnosticsSource {
 	dispose(): void {
 		this.change.dispose();
 		this.close.dispose();
+		this.open.dispose();
 		this.configuration.dispose();
 		this.collection?.dispose();
 	}
@@ -255,5 +258,54 @@ suite('adapters/vscode BloblangDiagnostics (4.5)', () => {
 		await tick(40);
 		assert.strictEqual(logs.length, 2, 'logged again after a reset');
 		assert.deepStrictEqual(service.diagnostics(d.uri), []);
+	});
+
+	test('story 68 LIVE_ERROR: a .blobl file opened later is parsed whole, undetected, its error at its own line and column, cleared when it parses', async () => {
+		const undetected = { isDetected: () => false, onDidChangeDetection: new vscode.EventEmitter<{ uri: string; detected: boolean }>().event };
+		const texts: string[] = [];
+		// A parse error at line 2 char 8 (the `E` of `ERR`).
+		const located = (text: string): Promise<BloblParseOutcome> => {
+			texts.push(text);
+			return Promise.resolve(text.includes('ERR') ? { kind: 'parseError', message: 'bad', line: 2, char: 8, excerpt: '' } : { kind: 'ok' });
+		};
+		service = new BloblangDiagnostics({ detection: undetected, binary, parse: located, log: (l) => logs.push(l), debounceMs: 10, source });
+		const s = service;
+		const file = path.join(dir, 'p.clean.blobl');
+		fs.writeFileSync(file, '# clean\nroot = ERR\n');
+		const blobl = await vscode.workspace.openTextDocument(file);
+		assert.strictEqual(blobl.languageId, 'bloblang');
+		source.docs.push(blobl);
+		source.open.fire(blobl);
+		await until(() => s.diagnostics(blobl.uri).length === 1);
+		assert.deepStrictEqual(texts, ['# clean\nroot = ERR\n'], 'the whole file, as it is');
+		const [d] = s.diagnostics(blobl.uri);
+		assert.deepStrictEqual([d.range.start.line, d.range.start.character, d.range.end.line, d.range.end.character, d.message, d.source],
+			[1, 7, 1, 8, 'bad', BLOBLANG_SOURCE]);
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(blobl.uri, new vscode.Range(1, 7, 1, 10), 'this');
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		source.edit(blobl);
+		await until(() => s.diagnostics(blobl.uri).length === 0);
+		await blobl.save();
+	});
+
+	test('story 68: an untitled Bloblang document and a .blobl with no usable binary show nothing', async () => {
+		binary.state = { kind: 'missing' };
+		const untitled = await vscode.workspace.openTextDocument({ language: 'bloblang', content: 'root = ERR\n' });
+		const file = path.join(dir, 'q.blobl');
+		fs.writeFileSync(file, 'root = ERR\n');
+		const blobl = await vscode.workspace.openTextDocument(file);
+		source.docs.push(untitled, blobl);
+		const s = start();
+		await tick(100);
+		assert.strictEqual(parse.calls.length, 0);
+		assert.deepStrictEqual([s.diagnostics(untitled.uri).length, s.diagnostics(blobl.uri).length], [0, 0]);
+		binary.state = { kind: 'ok', path: '/bin/rc', version: '4.112.0', invocation: ['/bin/rc'] };
+		binary.set(binary.state);
+		await until(() => parse.calls.length === 1);
+		assert.strictEqual(parse.calls[0].uri.toString(), blobl.uri.toString(), 'only the saved file');
+		parse.calls[0].release();
+		await until(() => s.diagnostics(blobl.uri).length === 1);
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 	});
 });

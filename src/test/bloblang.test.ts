@@ -150,5 +150,23 @@ suite('Bloblang highlighting (2.9, VS Code YAML grammar + our injection)', () =>
 			assert.ok(isBloblangProcessor || (field && field.bloblang > 0 && field.other === 0), `${key}: ${JSON.stringify(field)}`);
 		}
 	});
-});
 
+	test('story 68 OPEN: a .blobl file is the `bloblang` language, highlighted with the Bloblang grammar, and activates the extension', () => {
+		const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+			activationEvents: string[];
+			contributes: {
+				languages: { id: string; extensions: string[]; configuration: string }[];
+				grammars: { language?: string; scopeName: string }[];
+				menus: { commandPalette: { command: string; when?: string }[] };
+			};
+		};
+		assert.ok(pkg.activationEvents.includes('onLanguage:bloblang') && pkg.activationEvents.includes('onLanguage:yaml'));
+		const language = pkg.contributes.languages.find((l) => l.id === 'bloblang');
+		assert.deepStrictEqual(language?.extensions, ['.blobl']);
+		const configuration = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, language.configuration), 'utf8')) as { comments: { lineComment: string } };
+		assert.strictEqual(configuration.comments.lineComment, '#');
+		assert.strictEqual(pkg.contributes.grammars.find((g) => g.scopeName === 'source.bloblang')?.language, 'bloblang');
+		assert.strictEqual(pkg.contributes.menus.commandPalette.find((m) => m.command === 'redpandaConnect.testMapping')?.when,
+			'editorLangId == yaml || editorLangId == bloblang');
+	});
+});

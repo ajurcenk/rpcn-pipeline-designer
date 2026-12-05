@@ -800,4 +800,36 @@ suite('Live Bloblang diagnostics (integration, 4.5)', function () {
 			assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok', 15_000));
 		}
 	});
+
+	test('story 68 LIVE_ERROR: a .blobl file\'s syntax error at its own line and column, cleared when it parses; its `from` resolves from the working directory (bug 67); an untitled one shows nothing', async () => {
+		fs.mkdirSync(path.join(dir, 'flows68'), { recursive: true });
+		const editor = await open('flows68/live68.blobl', '# a mapping file\nroot.a = this.a ERR@2:17\n', false);
+		const doc = editor.document;
+		assert.strictEqual(doc.languageId, 'bloblang');
+		assert.ok(!api().detection.isDetected(doc.uri));
+		assert.ok(await waitFor(() => bloblangOf(doc.uri).length === 1, 5_000), JSON.stringify(bloblangOf(doc.uri)));
+		assert.deepStrictEqual(bloblangOf(doc.uri), [error(new vscode.Position(1, 16))]);
+		await replace(editor, ' ERR@2:17', '');
+		assert.ok(await waitFor(() => bloblangOf(doc.uri).length === 0, 5_000), 'the diagnostic clears once it parses');
+
+		// A folder-less file runs in its own folder: `./lib68.blobl` is the one beside it.
+		const parses = () => readCwdCapture(cwds).filter(([command]) => command === 'blobl');
+		const mark = parses().length;
+		const lib = path.join(dir, 'flows68', 'lib68.blobl');
+		await replace(editor, '# a mapping file', 'from "./lib68.blobl"');
+		const missing = `failed to read import: open ${lib}: no such file or directory`;
+		assert.ok(await waitFor(() => bloblangOf(doc.uri).length === 1, 10_000), JSON.stringify(bloblangOf(doc.uri)));
+		assert.deepStrictEqual(bloblangOf(doc.uri).map((d) => [d[0], d[1], d[4]]), [[0, 0, missing]]);
+		assert.deepStrictEqual([...new Set(parses().slice(mark).map(([, cwd]) => cwd))], [fs.realpathSync(path.join(dir, 'flows68'))]);
+		fs.writeFileSync(lib, 'map m {\n  root = this\n}\n');
+		await replace(editor, 'root.a = this.a', 'root.a = this.b');
+		assert.ok(await waitFor(() => bloblangOf(doc.uri).length === 0, 10_000), JSON.stringify(bloblangOf(doc.uri)));
+		await doc.save();
+
+		const untitled = await vscode.workspace.openTextDocument({ language: 'bloblang', content: 'root = ERR@1:8\n' });
+		await vscode.window.showTextDocument(untitled);
+		await quiet();
+		assert.deepStrictEqual(bloblangOf(untitled.uri), []);
+		await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+	});
 });

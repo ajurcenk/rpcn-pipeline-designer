@@ -1,5 +1,5 @@
 // Composition root (AD-15): creates the single "Redpanda Connect" output channel
-// and wires the adapters. Activated on `onLanguage:yaml`.
+// and wires the adapters. Activated on `onLanguage:yaml` and (story 68) `onLanguage:bloblang`.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -16,7 +16,7 @@ import { BloblangDiagnostics } from './adapters/vscode/bloblangDiagnostics';
 import { parseMapping } from './adapters/redpandaConnect/bloblang';
 import { LintQuickFix } from './adapters/vscode/quickFix';
 import { GapCompletionProvider } from './adapters/vscode/completion';
-import { BloblangProvider } from './adapters/vscode/bloblang';
+import { BLOBLANG_LANGUAGE_ID, BloblangProvider } from './adapters/vscode/bloblang';
 import { SnippetCompletionProvider } from './adapters/vscode/snippets';
 import { forgetDocument } from './adapters/vscode/parseCache';
 import { RunController } from './adapters/vscode/run';
@@ -216,6 +216,8 @@ export function createVsCodeNotifier(log: LogLine): BinaryNotifier {
  */
 function registerEditorProviders(schema: () => JsonObject | undefined, detection: DetectionRegistry): vscode.Disposable[] {
 	const yaml: vscode.DocumentSelector = { language: 'yaml' };
+	// Story 68: a `.blobl` file gets the Bloblang completion and hover too (only those).
+	const yamlAndBloblang: vscode.DocumentSelector = [yaml, { language: BLOBLANG_LANGUAGE_ID }];
 	const isDetected = (uri: vscode.Uri) => detection.isDetected(uri);
 	const bloblang = new BloblangProvider({ schema, isDetected });
 	return [
@@ -223,8 +225,8 @@ function registerEditorProviders(schema: () => JsonObject | undefined, detection
 			providedCodeActionKinds: LintQuickFix.providedCodeActionKinds,
 		}),
 		vscode.languages.registerCompletionItemProvider(yaml, new GapCompletionProvider({ schema, isDetected })),
-		vscode.languages.registerCompletionItemProvider(yaml, bloblang, ...BloblangProvider.triggerCharacters),
-		vscode.languages.registerHoverProvider(yaml, bloblang),
+		vscode.languages.registerCompletionItemProvider(yamlAndBloblang, bloblang, ...BloblangProvider.triggerCharacters),
+		vscode.languages.registerHoverProvider(yamlAndBloblang, bloblang),
 		vscode.languages.registerCompletionItemProvider(yaml, new SnippetCompletionProvider(isDetected)),
 		vscode.workspace.onDidCloseTextDocument((doc) => forgetDocument(doc.uri)),
 	];
@@ -406,7 +408,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		bloblangPanels,
 		...bloblangPanels.registerCommands(),
 		bloblangLens,
-		vscode.languages.registerCodeLensProvider({ language: 'yaml' }, bloblangLens),
+		// Story 68: a `.blobl` file's lens opens the panel of the processor that loads it.
+		vscode.languages.registerCodeLensProvider([{ language: 'yaml' }, { language: BLOBLANG_LANGUAGE_ID }], bloblangLens),
 	);
 
 	// The Environment view (ticket 31): reads the four sources for the active config; writes through the settings and `secrets`.

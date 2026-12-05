@@ -27,7 +27,8 @@
     "redhat.vscode-yaml"
   ],
   "activationEvents": [
-    "onLanguage:yaml"
+    "onLanguage:yaml",
+    "onLanguage:bloblang"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -483,7 +484,7 @@
         },
         {
           "command": "redpandaConnect.testMapping",
-          "when": "editorLangId == yaml"
+          "when": "editorLangId == yaml || editorLangId == bloblang"
         },
         {
           "command": "redpandaConnect.setSecret"
@@ -908,8 +909,22 @@
         }
       ]
     },
+    "languages": [
+      {
+        "id": "bloblang",
+        "aliases": [
+          "Bloblang",
+          "bloblang"
+        ],
+        "extensions": [
+          ".blobl"
+        ],
+        "configuration": "./language-configuration.bloblang.json"
+      }
+    ],
     "grammars": [
       {
+        "language": "bloblang",
         "scopeName": "source.bloblang",
         "path": "./syntaxes/bloblang.tmLanguage.json"
       },

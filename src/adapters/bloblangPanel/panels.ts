@@ -103,12 +103,28 @@
 // (the no-binary or removed state), nor a name that secret masking would change. A reloaded webview's
 // `ready` clears nothing (ticket 36): the id says which result the webview shows, so a result and a
 // `ready` that cross do not lose its Set NAME….
+// Story 68: Test mapping on a `.blobl` file (its lens, or the command in its editor) finds the
+// processors that load it (`from "<path>"` from their pipeline's working directory: the open detected
+// configs and the workspace's YAML files, `bloblImporters.ts`). One: that processor's panel opens, its
+// YAML opened in the background when it is not open, with its samples. Several: a quick pick names each
+// pipeline and processor (Esc opens nothing). None: a standalone panel on the file itself (key
+// `<blobl>#`, title `Bloblang: <file>`), a `mapping` with an input and no samples (as a generate panel
+// has none: no samples file, no watch, the sample intents refused, a save moves nothing). Every processor
+// panel, however it was opened, whose mapping is only `from "<path>"` of a `.blobl` (from the pipeline's
+// working directory) is linked to it: while the `.blobl` is open, each run inlines its text in place of
+// the `from` line (so unsaved edits are tested), the snapshot shows that text and the `.blobl`'s name
+// (also while VS Code has closed a config opened in the background), its error positions, Go to line,
+// Esc and the end-of-line hint are in the `.blobl`, and each edit, open or close of the `.blobl` sends
+// the panel a snapshot when it changes what it shows (the webview reruns with Run on change). Its run
+// still uses the pipeline's working directory and settings.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
 	bloblangProcessorAt, bloblangProcessorByPath, bloblangProcessors, previousSteps, stepTitle, type BloblangProcessor,
 } from '../../core/bloblangProcessors';
+import { fromPathOf } from '../../core/bloblImporters';
+import { plainPositions } from '../../core/bloblangPositions';
 import { documentLabels, labelError, labelInsertion, suggestLabel, type TextInsertion } from '../../core/labelEdit';
 import { mapRange, matchProcessors, parses, type OffsetRange, type TextChange, type TrackedProcessor } from '../../core/processorTracking';
 import { freeSampleName, inputMetaOf, linkOf, samplesFor, type RelinkMove, type SampleChange, type SampleRef } from '../../core/samples';
@@ -124,6 +140,8 @@ import type { BinaryActions } from '../redpandaConnect/notify';
 import { runMappingTest, type FilePosition, type MappingTestDependencies, type MappingTestOutcome } from '../redpandaConnect/bloblang';
 import { activeSecretValues, WINDOW_SCOPE } from '../redpandaConnect/secretEnv';
 import type { DetectionRegistry } from '../vscode/detection';
+import { BLOBLANG_LANGUAGE_ID } from '../vscode/bloblang';
+import { findImporters, importerSource, type BloblImporter } from '../vscode/bloblImporters';
 import { SET_MISSING_COMMAND } from '../vscode/environmentView';
 import { parsedDocument } from '../vscode/parseCache';
 import { workingDirectoryFor } from '../vscode/workingDirectory';
@@ -177,6 +195,8 @@ const SAMPLE_INTENTS: ReadonlySet<string> = new Set([
 ]);
 /** A generate mapping's panel's samples watch (16): none. */
 const NO_WATCH: vscode.Disposable = { dispose: () => undefined };
+/** The quick pick's placeholder when several processors load a `.blobl` (story 68). */
+export const PICK_IMPORTER_PLACEHOLDER = 'Several processors load this file: pick the one to test';
 /** How many of a panel's posted messages `posted` keeps (test seam). */
 export const MAX_BLOBLANG_POSTED = 50;
 
@@ -197,10 +217,12 @@ const targetKey = (from: vscode.Uri, to: vscode.Uri): string => `${from.toString
 export interface BloblangPanelsSource extends PanelSource {
 	readonly workspace: Pick<typeof vscode.workspace,
 		| 'onDidChangeTextDocument' | 'onDidSaveTextDocument' | 'onDidCloseTextDocument' | 'onDidOpenTextDocument'
-		| 'onWillRenameFiles' | 'onDidRenameFiles' | 'textDocuments' | 'openTextDocument' | 'applyEdit' | 'getWorkspaceFolder'>
-		& { readonly fs: Pick<vscode.FileSystem, 'stat'> };
+		| 'onWillRenameFiles' | 'onDidRenameFiles' | 'textDocuments' | 'openTextDocument' | 'applyEdit' | 'getWorkspaceFolder'
+		| 'findFiles' | 'asRelativePath'>
+		& { readonly fs: Pick<vscode.FileSystem, 'stat' | 'readFile'> };
 	readonly window: Pick<typeof vscode.window,
-		| 'tabGroups' | 'visibleTextEditors' | 'activeTextEditor' | 'onDidChangeActiveTextEditor' | 'showTextDocument' | 'createWebviewPanel'>;
+		| 'tabGroups' | 'visibleTextEditors' | 'activeTextEditor' | 'onDidChangeActiveTextEditor' | 'showTextDocument' | 'createWebviewPanel'
+		| 'showQuickPick'>;
 }
 
 /** Whether `uri` is a file (bug 24); `false` when it is missing or can't be read. */
@@ -318,6 +340,19 @@ export interface BloblangPanelsOptions {
 	readonly deleteFile?: DeleteFile;
 	/** The VS Code API the registry reaches (story 55). `undefined`: the real one. */
 	readonly source?: BloblangPanelsSource;
+	/**
+	 * Story 68: the processors that load a `.blobl` file. `undefined`: the open detected configs and
+	 * the workspace's YAML files (`findImporters`).
+	 */
+	readonly findImporters?: (blobl: vscode.Uri) => Promise<readonly BloblImporter[]>;
+	/** Story 68: picks one of several importers; `undefined` on Esc. `undefined`: a quick pick. */
+	readonly pickImporter?: (importers: readonly BloblImporter[]) => Promise<BloblImporter | undefined>;
+}
+
+/** Story 68: how a panel stands to a `.blobl` file. */
+interface PanelLink {
+	/** A standalone panel on a `.blobl` that no processor loads: the file itself is the mapping. */
+	readonly standalone?: boolean;
 }
 
 /** What Add label's input box shows and checks (4.16). */
@@ -340,7 +375,9 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * The latest `failed` result with a file line: its mapping line and that line's text in the
 	 * source the run used; `undefined`: no hint.
 	 */
-	private hint: { readonly line: number; readonly text: string } | undefined;
+	private hint: { readonly line: number; readonly text: string; readonly file: vscode.Uri } | undefined;
+	/** The file the latest posted result's positions are in (story 68: a linked `.blobl`, else the config). */
+	private resultFile: vscode.Uri | undefined;
 	private disposed = false;
 	/** While Add label writes the label and relinks (4.16): sample changes wait for it, documentChanged posts nothing. */
 	private labelling: Promise<void> | undefined;
@@ -377,6 +414,12 @@ class BloblangPanel implements BloblangPanelHandle {
 	hadTab: boolean;
 	/** The 0-based document line its hint is on now, if any (4.17: a rename re-sets it). */
 	private hintLine: number | undefined;
+	/** The file its hint is on (story 68: a linked `.blobl`'s hint stays there through a rename of the config). */
+	private hintFile: vscode.Uri | undefined;
+	/** Story 68: a standalone panel on a `.blobl` no processor loads (its `uri`): the whole file is the mapping. */
+	readonly standalone: boolean;
+	/** Story 68: the `.blobl` its processor's mapping is `from` (as last read): runs inline its open text. */
+	blobl: vscode.Uri | undefined;
 	/**
 	 * What links the panel to its saved samples: the processor's label at open, else its path (4.9);
 	 * the label Add label wrote (4.16); the processor's link at the last save that moved it (4.10).
@@ -396,7 +439,9 @@ class BloblangPanel implements BloblangPanelHandle {
 		processors: readonly BloblangProcessor[],
 		readonly panel: vscode.WebviewPanel,
 		private readonly owner: BloblangPanels,
+		link: PanelLink = {},
 	) {
+		this.standalone = link.standalone === true;
 		const { path, label } = processor;
 		this.path = path;
 		this.label = label;
@@ -404,21 +449,28 @@ class BloblangPanel implements BloblangPanelHandle {
 		this.source = processor.source;
 		this.range = processor.range;
 		this.last = { processor, text, processors };
-		const link: SampleRef = label !== undefined ? { label, path } : { path };
+		const ref: SampleRef = label !== undefined ? { label, path } : { path };
 		// A generate mapping has no samples (16): no link and no watch; its kind never changes (sameSide).
-		this.ref = this.generate ? undefined : link;
-		this.saved = link;
-		this.watch = this.generate ? NO_WATCH : owner.samples.watch(uri);
+		// Nor has a standalone `.blobl` panel (story 68).
+		this.ref = this.sampleless ? undefined : ref;
+		this.saved = ref;
+		this.watch = this.sampleless ? NO_WATCH : owner.samples.watch(uri);
 		this.hadTab = hasTextTab(uri.toString(), owner.source.window.tabGroups);
 		this.subscription = panel.webview.onDidReceiveMessage((m) => this.receive(m));
+		if (!this.standalone) {
+			this.linkedDocument(this.last);
+		}
 	}
 
 	async receive(message: unknown): Promise<void> {
 		try {
 			const msg = parseBloblangWebviewMessage(message);
-			if (msg && this.generate && SAMPLE_INTENTS.has(msg.type)) {
-				// A generate mapping has no samples and no Add label (16).
-				this.owner.log(`Test mapping: ${this.panel.title}: ${msg.type} ignored: a generate mapping has no samples.`);
+			if (msg && this.sampleless && SAMPLE_INTENTS.has(msg.type)) {
+				// A generate mapping has no samples and no Add label (16); nor has a standalone `.blobl` panel
+				// (story 68), whose input edits are expected (its input lives only in the panel).
+				if (!(this.standalone && msg.type === 'inputEdited')) {
+					this.owner.log(`Test mapping: ${this.panel.title}: ${msg.type} ignored: ${this.standalone ? 'a .blobl no processor loads' : 'a generate mapping'} has no samples.`);
+				}
 				return;
 			}
 			if (msg?.type === 'ready') {
@@ -426,9 +478,11 @@ class BloblangPanel implements BloblangPanelHandle {
 			} else if (msg?.type === 'run') {
 				await this.run({ content: msg.content, meta: msg.meta });
 			} else if (msg?.type === 'goToLine') {
-				await this.owner.goToLine(this.uri, msg.line);
+				// Story 68: in the file the result's positions are in (a linked `.blobl`).
+				await this.owner.goToLine(this.resultFile ?? this.uri, msg.line);
 			} else if (msg?.type === 'focusEditorRequested') {
-				await this.owner.focusEditor(this.uri);
+				// Story 68: a linked `.blobl`'s editor, else (none) the config's.
+				await this.owner.focusEditor(this.shown(this.current()).file, this.uri);
 			} else if (msg?.type === 'installGuideRequested') {
 				await this.owner.actions?.installGuide();
 			} else if (msg?.type === 'setPathRequested') {
@@ -471,12 +525,41 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * samples link; its samples watch follows. Synchronous, so the key is current at once.
 	 */
 	moveTo(uri: vscode.Uri): void {
+		const old = this.uri;
 		this.uri = uri;
 		const watch = this.watch;
-		this.watch = this.generate ? NO_WATCH : this.owner.samples.watch(uri);
+		this.watch = this.sampleless ? NO_WATCH : this.owner.samples.watch(uri);
 		watch.dispose();
-		// Its title (`Bloblang: <label ?? path>`) names no file: it stays.
-		this.owner.hints.set(this.hintKey, uri, this.hintLine);
+		if (this.resultFile?.toString() === old.toString()) {
+			this.resultFile = uri;
+		}
+		// Its title (`Bloblang: <label ?? path>`) names no file: it stays (a standalone one's follows, story 68).
+		if (this.standalone) {
+			this.panel.title = standaloneTitle(uri);
+		}
+		// A hint on a linked `.blobl` (story 68) stays there.
+		if (this.hintFile === undefined || this.hintFile.toString() === old.toString()) {
+			this.hintFile = uri;
+			this.owner.hints.set(this.hintKey, uri, this.hintLine);
+		}
+	}
+
+	/** Story 68: its linked `.blobl` was renamed to `to`: the link, the last result's file and the hint follow. */
+	moveBlobl(to: vscode.Uri): void {
+		const old = this.blobl?.toString();
+		this.blobl = to;
+		if (old === undefined) {
+			return;
+		}
+		if (this.resultFile?.toString() === old) {
+			this.resultFile = to;
+		}
+		if (this.hint?.file.toString() === old) {
+			this.hint = { ...this.hint, file: to };
+		}
+		if (this.hintFile?.toString() === old) {
+			this.setHint(this.hintLine, to);
+		}
 	}
 
 	/** What the panel tracks, for matching (4.10). */
@@ -522,6 +605,10 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * position (label and path) and is matched by it when the document opens again.
 	 */
 	reset(): void {
+		if (this.standalone) {
+			// Story 68: the file itself is its mapping; there is nothing to match again.
+			return;
+		}
 		this.path = this.saved.path;
 		this.label = this.saved.label;
 		this.range = undefined;
@@ -536,6 +623,11 @@ class BloblangPanel implements BloblangPanelHandle {
 	/** Whether it tests a `generate` input's mapping (16): output only, no samples. */
 	get generate(): boolean {
 		return this.kind === 'generate';
+	}
+
+	/** Whether it has no samples: a generate mapping's (16) or a standalone `.blobl`'s (story 68). */
+	get sampleless(): boolean {
+		return this.generate || this.standalone;
 	}
 
 	/** Its processor's link now (4.10): its label, else its path. */
@@ -586,8 +678,9 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * state (4.10) and the previous step (4.18).
 	 */
 	private sourceKey(current: Current): string {
+		const shown = this.shown(current);
 		return JSON.stringify([
-			this.panel.title, this.kind, this.source, this.unlabelled(current.processor) ? this.ref?.path : undefined, this.removed,
+			this.panel.title, this.kind, shown.source, shown.file.toString(), this.unlabelled(current.processor) ? this.ref?.path : undefined, this.removed,
 			previousStepOf(current),
 		]);
 	}
@@ -597,27 +690,29 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * now) has no label and the config has a samples file (it is not untitled).
 	 */
 	private unlabelled(processor: BloblangProcessor | undefined): boolean {
-		return !this.generate && this.ref !== undefined && this.ref.label === undefined && processor !== undefined && processor.label === undefined && samplesUri(this.uri) !== undefined;
+		return !this.sampleless && this.ref !== undefined && this.ref.label === undefined && processor !== undefined && processor.label === undefined && samplesUri(this.uri) !== undefined;
 	}
 
 	private async postSnapshot(): Promise<void> {
 		// A snapshot asked for during Add label shows its outcome (4.16).
 		await this.labelling;
 		const current = this.current();
-		const { kind, source, removed } = this;
+		const { kind, removed } = this;
+		// Story 68: a linked `.blobl`'s text and name, as the next run uses them.
+		const shown = this.shown(current);
 		this.sentSource = this.sourceKey(current);
 		const unlabelled = this.unlabelled(current.processor);
 		const previousStep = previousStepOf(current);
 		const samples = await this.samples();
-		// A generate mapping has no samples file (16).
-		const samplesFile = this.generate ? undefined : samplesUri(this.uri);
+		// A generate mapping has no samples file (16), nor has a standalone `.blobl` panel (story 68).
+		const samplesFile = this.sampleless ? undefined : samplesUri(this.uri);
 		await this.post({
-			type: 'snapshot', title: this.panel.title, kind, source, binary: this.owner.binaryStatus(), ...samples,
+			type: 'snapshot', title: this.panel.title, kind, source: shown.source, binary: this.owner.binaryStatus(), ...samples,
 			// The samples' link (4.10): until a save moves them, the path they are under.
 			...(unlabelled && this.ref ? { unlabelledPath: this.ref.path } : {}),
 			...(removed ? { removed: true as const } : {}),
 			// The names now (4.17: a rename changes them; the page's are the first paint's).
-			fileName: path.posix.basename(this.uri.path),
+			fileName: path.posix.basename(shown.file.path),
 			...(samplesFile ? { samplesFile: path.posix.basename(samplesFile.path) } : {}),
 			...(previousStep !== undefined ? { previousStep } : {}),
 		});
@@ -643,7 +738,7 @@ class BloblangPanel implements BloblangPanelHandle {
 	private async seed(): Promise<void> {
 		const current = this.current();
 		// The unfiltered list: a document's generate input can be the last step (23).
-		const steps = current.processor && !this.generate ? previousSteps(current.processors, this.path) : [];
+		const steps = current.processor && !this.sampleless ? previousSteps(current.processors, this.path) : [];
 		if (steps.length === 0 || samplesUri(this.uri) === undefined) {
 			// Nothing to offer any more: the webview gets the panel's state.
 			await this.postSnapshot();
@@ -857,8 +952,8 @@ class BloblangPanel implements BloblangPanelHandle {
 		await this.labelling;
 		// The link as it is when the read is asked for: the read is queued in that order (4.16).
 		const ref = this.ref;
-		if (this.generate) {
-			// A generate mapping (16) reads no samples file.
+		if (this.sampleless) {
+			// A generate mapping (16) reads no samples file, nor does a standalone `.blobl` panel (story 68).
 			return { samples: [], selected: null };
 		}
 		if (!ref) {
@@ -873,7 +968,7 @@ class BloblangPanel implements BloblangPanelHandle {
 
 	/** Posts `samples`: the file's state now (4.9). */
 	async postSamples(): Promise<void> {
-		if (this.generate) {
+		if (this.sampleless) {
 			// No samples (16): a processor panel's samples file changing is nothing to it.
 			return;
 		}
@@ -892,7 +987,7 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * config's panels get the file's state, so they match the disk.
 	 */
 	private async change(change: SampleChange, echo = false): Promise<void> {
-		if (this.generate) {
+		if (this.sampleless) {
 			// Refused in `receive` already (16): never a write for a generate mapping.
 			return;
 		}
@@ -952,8 +1047,16 @@ class BloblangPanel implements BloblangPanelHandle {
 						this.pending = undefined;
 						let outcome: MappingTestOutcome;
 						let current: Current | undefined;
+						let file = this.uri;
 						try {
-							current = this.current();
+							// Story 68: a config opened in the background may have been closed since.
+							if (!this.standalone && !this.document()) {
+								await this.owner.ensureOpen(this.uri);
+							}
+							// Story 68: a linked `.blobl`'s open text in place of the `from` line, at its own positions.
+							const effective = this.effective(this.current());
+							current = effective.current;
+							file = effective.file;
 							outcome = await this.owner.runTest(this.uri, current, this.path, next);
 						} catch (e) {
 							this.fail(e);
@@ -963,7 +1066,8 @@ class BloblangPanel implements BloblangPanelHandle {
 							const result = outcome.result;
 							const line = result.kind === 'failed' && result.fileLine !== undefined ? result.mappingLine : undefined;
 							const text = line === undefined ? undefined : mappingLineText(current?.processor?.source ?? '', line);
-							this.hint = line !== undefined && text !== undefined ? { line, text } : undefined;
+							this.hint = line !== undefined && text !== undefined ? { line, text, file } : undefined;
+							this.resultFile = file;
 							this.updateHint();
 							const shown = maskedResult(result, this.uri, this.owner.source);
 							const id = this.nextResultId++;
@@ -994,6 +1098,11 @@ class BloblangPanel implements BloblangPanelHandle {
 		if (!doc || this.removed) {
 			return { processor: undefined, text: '', processors: [] };
 		}
+		if (this.standalone) {
+			// Story 68: the file is the mapping, as it is now.
+			const text = doc.getText();
+			return { processor: wholeFileProcessor(this.uri, text), text, processors: [] };
+		}
 		const parsed = parsedDocument(doc).parsed;
 		if (!parses(parsed)) {
 			return this.last ?? { processor: undefined, text: '', processors: [] };
@@ -1005,7 +1114,55 @@ class BloblangPanel implements BloblangPanelHandle {
 	/** Whether its open document doesn't parse now (4.10: everything stays as it is). */
 	private frozen(): boolean {
 		const doc = this.document();
-		return doc !== undefined && !parses(parsedDocument(doc).parsed);
+		return !this.standalone && doc !== undefined && !parses(parsedDocument(doc).parsed);
+	}
+
+	/**
+	 * Story 68: what a run of `current` uses. A panel linked to a `.blobl`, whose processor is still only
+	 * `from "<path>"` of it (from the config's working directory) while the `.blobl` is open: its text in
+	 * place of the processor's, at the `.blobl`'s own positions, and the `.blobl` as the file. Else
+	 * `current` as is, in the panel's file.
+	 */
+	private effective(current: Current): { readonly current: Current; readonly file: vscode.Uri } {
+		const processor = current.processor;
+		const doc = this.standalone ? undefined : this.linkedDocument(current);
+		if (processor && doc) {
+			const text = doc.getText();
+			return {
+				current: { ...current, processor: { ...processor, source: text, positions: plainPositions(text), range: [0, text.length] }, text },
+				file: doc.uri,
+			};
+		}
+		return { current, file: this.uri };
+	}
+
+	/**
+	 * Story 68: the open `.blobl` the processor of `current` loads (its mapping only `from "<path>"`,
+	 * from the config's working directory), remembered in `blobl`. With no processor (the config closed
+	 * in the background; not removed), the one last remembered, while it is open.
+	 */
+	private linkedDocument(current: Current | undefined): vscode.TextDocument | undefined {
+		const processor = current?.processor;
+		if (!processor) {
+			return !this.removed && this.blobl ? this.owner.documentOf(this.blobl) : undefined;
+		}
+		const from = fromPathOf(processor.source);
+		this.blobl = from === undefined ? undefined : vscode.Uri.file(path.resolve(this.owner.workingDirectory(this.uri), from));
+		return this.blobl ? this.owner.openFile(this.blobl.fsPath) : undefined;
+	}
+
+	/** Story 68: whether `uri` is the `.blobl` the panel's processor loads. */
+	linkedTo(uri: vscode.Uri): boolean {
+		return !this.standalone && uri.scheme === 'file' && this.blobl !== undefined && path.resolve(this.blobl.fsPath) === path.resolve(uri.fsPath);
+	}
+
+	/** What the snapshot shows (story 68): the Bloblang the next run uses and the file it is in. */
+	private shown(current: Current): { readonly source: string; readonly file: vscode.Uri } {
+		if (this.standalone) {
+			return { source: current.processor?.source ?? this.source, file: this.uri };
+		}
+		const doc = this.linkedDocument(current);
+		return doc ? { source: doc.getText(), file: doc.uri } : { source: this.source, file: this.uri };
 	}
 
 	private document(): vscode.TextDocument | undefined {
@@ -1023,8 +1180,19 @@ class BloblangPanel implements BloblangPanelHandle {
 			return;
 		}
 		let line: number | undefined;
-		const doc = this.document();
 		const hint = this.hint;
+		if (hint && !this.standalone && hint.file.toString() !== this.uri.toString()) {
+			// Story 68: a linked `.blobl`'s line, while its text there is the failed run's.
+			const blobl = this.owner.documentOf(hint.file);
+			if (blobl && !this.removed && mappingLineText(blobl.getText(), hint.line) === hint.text) {
+				line = hint.line - 1;
+			} else {
+				this.hint = undefined;
+			}
+			this.setHint(line, hint.file);
+			return;
+		}
+		const doc = this.document();
 		const processor = hint && doc ? this.processor() : undefined;
 		if (doc && processor && hint && mappingLineText(processor.source, hint.line) === hint.text) {
 			const offset = processor.positions.lineStart(hint.line);
@@ -1039,10 +1207,11 @@ class BloblangPanel implements BloblangPanelHandle {
 		this.setHint(line);
 	}
 
-	/** Puts its hint on 0-based `line` of its file, or clears it (`undefined`). */
-	private setHint(line: number | undefined): void {
+	/** Puts its hint on 0-based `line` of its file (story 68: or of `file`, a linked `.blobl`), or clears it (`undefined`). */
+	private setHint(line: number | undefined, file: vscode.Uri = this.uri): void {
 		this.hintLine = line;
-		this.owner.hints.set(this.hintKey, this.uri, line);
+		this.hintFile = file;
+		this.owner.hints.set(this.hintKey, file, line);
 	}
 
 	/** `uri#path` of the processor it follows now (4.10). */
@@ -1126,6 +1295,10 @@ export class BloblangPanels implements vscode.Disposable {
 			// The shown Bloblang follows edits, so it always matches what the next run uses; each panel
 			// follows its processor (4.10).
 			this.source.workspace.onDidChangeTextDocument((e) => {
+				// Story 68: an edit of a `.blobl` reaches the panels linked to it (their next run inlines it).
+				if (e.contentChanges.length > 0) {
+					this.linkedChanged(e.document.uri);
+				}
 				const entries = this.panelsOf(e.document.uri);
 				if (entries.length === 0) {
 					return;
@@ -1168,6 +1341,8 @@ export class BloblangPanels implements vscode.Disposable {
 				if (this.renaming(doc.uri.toString())) {
 					return;
 				}
+				// Story 68: a `.blobl` closed: its linked panels show (and run) the processor's own `from` again.
+				this.linkedChanged(doc.uri);
 				if (this.dirty.delete(doc.uri.toString())) {
 					for (const entry of this.panelsOf(doc.uri)) {
 						entry.reset();
@@ -1175,6 +1350,8 @@ export class BloblangPanels implements vscode.Disposable {
 				}
 			}),
 			this.source.workspace.onDidOpenTextDocument((doc) => {
+				// Story 68: a `.blobl` opened: its linked panels show (and run) its text.
+				this.linkedChanged(doc.uri);
 				const entries = this.panelsOf(doc.uri);
 				if (entries.some((entry) => entry.isReset)) {
 					this.match(doc, entries, !doc.isDirty);
@@ -1277,6 +1454,13 @@ export class BloblangPanels implements vscode.Disposable {
 			this.samples.rekey(vscode.Uri.parse(from), vscode.Uri.parse(to));
 		}
 		movers.forEach(({ entry, uri }) => entry.moveTo(uri));
+		// Story 68: a linked `.blobl` that was renamed stays linked under its new name.
+		for (const entry of this.panels) {
+			const to = entry.blobl ? moved(entry.blobl.toString()) : undefined;
+			if (to !== undefined) {
+				entry.moveBlobl(vscode.Uri.parse(to));
+			}
+		}
 		const dirty = [...this.dirty];
 		this.dirty.clear();
 		for (const key of dirty) {
@@ -1352,6 +1536,15 @@ export class BloblangPanels implements vscode.Disposable {
 		await Promise.all(this.panelsOf(config).map((entry) => entry.postSamples()));
 	}
 
+	/** Story 68: the panels linked to the `.blobl` `uri` (not its own standalone one) follow its open, edit or close. */
+	private linkedChanged(uri: vscode.Uri): void {
+		for (const entry of this.panels) {
+			if (entry.linkedTo(uri) && entry.uri.toString() !== uri.toString()) {
+				void entry.documentChanged();
+			}
+		}
+	}
+
 	/** The open panels of `config`. */
 	private panelsOf(config: vscode.Uri): BloblangPanel[] {
 		const key = config.toString();
@@ -1364,9 +1557,11 @@ export class BloblangPanels implements vscode.Disposable {
 	 * is left with none, so two live panels never share one. `saved`: `doc` has no unsaved changes, so
 	 * the matched places are the saved ones (an edit's own event can't tell, bug 25).
 	 */
-	private match(doc: vscode.TextDocument, entries: readonly BloblangPanel[], saved: boolean): void {
-		const parsed = parsedDocument(doc).parsed;
-		if (parses(parsed)) {
+	private match(doc: vscode.TextDocument, all: readonly BloblangPanel[], saved: boolean): void {
+		// Story 68: a standalone `.blobl` panel follows its whole file; it is never matched.
+		const entries = all.filter((entry) => !entry.standalone);
+		const parsed = entries.length > 0 ? parsedDocument(doc).parsed : undefined;
+		if (entries.length > 0 && parses(parsed)) {
 			try {
 				const wasLive = new Set(entries.filter((entry) => !entry.removed && !entry.isReset));
 				// Generate mappings too (16): `matchProcessors` keeps each panel on its side of the kinds.
@@ -1392,7 +1587,7 @@ export class BloblangPanels implements vscode.Disposable {
 				this.log(`Test mapping: ${errorText(err)}`);
 			}
 		}
-		for (const entry of entries) {
+		for (const entry of all) {
 			void entry.documentChanged();
 		}
 	}
@@ -1419,7 +1614,7 @@ export class BloblangPanels implements vscode.Disposable {
 		const moved = new Set<BloblangPanel>();
 		try {
 			// A generate mapping's panel has no samples to move (16).
-			const live = entries.filter((entry) => !entry.removed && !entry.isReset && !entry.generate && this.panels.has(entry));
+			const live = entries.filter((entry) => !entry.removed && !entry.isReset && !entry.sampleless && this.panels.has(entry));
 			const movers: BloblangPanel[] = [];
 			const moves: RelinkMove[] = [];
 			const held: SampleRef[] = [];
@@ -1484,11 +1679,19 @@ export class BloblangPanels implements vscode.Disposable {
 			if (uri instanceof vscode.Uri && typeof processorPath === 'string') {
 				return await this.show(uri, processorPath);
 			}
+			if (uri instanceof vscode.Uri && processorPath === undefined && isBloblFile(uri, this.documentOf(uri))) {
+				// Story 68: the `.blobl` lens.
+				return await this.testBlobl(uri);
+			}
 			const editor = this.source.window.activeTextEditor;
 			const doc = editor?.document;
 			if (doc?.uri.scheme === 'untitled') {
 				this.tell(SAVE_TO_TEST);
 				return undefined;
+			}
+			if (doc && isBloblFile(doc.uri, doc)) {
+				// Story 68: the command in a `.blobl`'s editor.
+				return await this.testBlobl(doc.uri);
 			}
 			const processor = editor && doc && this.options.detection.isDetected(doc.uri)
 				? bloblangProcessorAt(bloblangProcessors(parsedDocument(doc).parsed), doc.offsetAt(editor.selection.active))
@@ -1540,14 +1743,139 @@ export class BloblangPanels implements vscode.Disposable {
 		return this.enqueue(() => this.open(uri, processorPath));
 	}
 
+	/**
+	 * Story 68: Test mapping on the `.blobl` `blobl`: the panel of the one processor that loads it (its
+	 * config opened in the background first when it is not open), of the one picked when several do
+	 * (none on Esc), or a standalone panel on the file when none does.
+	 */
+	async testBlobl(blobl: vscode.Uri): Promise<BloblangPanelHandle | undefined> {
+		if (blobl.scheme === 'untitled') {
+			this.tell(SAVE_TO_TEST);
+			return undefined;
+		}
+		const importers = await this.importersOf(blobl);
+		if (importers.length === 0) {
+			return this.enqueue(() => this.openStandalone(blobl));
+		}
+		const chosen = importers.length === 1 ? importers[0] : await this.pickImporter(importers);
+		if (!chosen) {
+			return undefined;
+		}
+		await this.ensureOpen(chosen.uri);
+		return this.enqueue(() => this.open(chosen.uri, chosen.path, blobl));
+	}
+
+	/** The processors that load `blobl` (story 68): the seam, else the open configs and the workspace's YAML files. */
+	private async importersOf(blobl: vscode.Uri): Promise<readonly BloblImporter[]> {
+		if (this.options.findImporters) {
+			return this.options.findImporters(blobl);
+		}
+		return findImporters(blobl, importerSource(this.source.workspace, (uri) => this.options.detection.isDetected(uri), (uri) => this.workingDirectory(uri)));
+	}
+
+	/** Picks one of several importers (story 68): the seam, else a quick pick naming each processor and pipeline. */
+	private async pickImporter(importers: readonly BloblImporter[]): Promise<BloblImporter | undefined> {
+		if (this.options.pickImporter) {
+			return this.options.pickImporter(importers);
+		}
+		const items = importers.map((importer) => ({
+			label: importer.title,
+			description: this.source.workspace.asRelativePath(importer.uri, true),
+			importer,
+		}));
+		const picked = await this.source.window.showQuickPick(items, { placeHolder: PICK_IMPORTER_PLACEHOLDER, matchOnDescription: true });
+		return picked?.importer;
+	}
+
+	/** The open document of the file at `fsPath`, if any (story 68). */
+	openFile(fsPath: string): vscode.TextDocument | undefined {
+		const target = path.resolve(fsPath);
+		return this.source.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && path.resolve(d.uri.fsPath) === target);
+	}
+
+	/** The open document of `uri`, if any. */
+	documentOf(uri: vscode.Uri): vscode.TextDocument | undefined {
+		const key = uri.toString();
+		return this.source.workspace.textDocuments.find((d) => d.uri.toString() === key);
+	}
+
+	/** Opens `uri`'s document in the background when it is not open (story 68); a failure is logged. */
+	async ensureOpen(uri: vscode.Uri): Promise<void> {
+		if (this.documentOf(uri)) {
+			return;
+		}
+		try {
+			await this.source.workspace.openTextDocument(uri);
+		} catch (e) {
+			this.log(`Test mapping: could not open ${path.posix.basename(uri.path)}: ${errorText(e)}`);
+		}
+	}
+
+	/** The working directory of a spawn about `uri` (bug 67's rule). */
+	workingDirectory(uri: vscode.Uri): string {
+		return workingDirectoryFor(uri, (u) => this.source.workspace.getWorkspaceFolder(u));
+	}
+
+	/** Story 68: `testBlobl`'s standalone panel on `blobl`, one at a time; a second one reveals it. */
+	private async openStandalone(blobl: vscode.Uri): Promise<BloblangPanelHandle | undefined> {
+		const open = this.live(blobl, '');
+		if (open) {
+			open.panel.reveal(undefined, true);
+			return open;
+		}
+		await this.ensureOpen(blobl);
+		const doc = this.documentOf(blobl);
+		if (!doc) {
+			this.tell(NO_LONGER_THERE);
+			return undefined;
+		}
+		const text = doc.getText();
+		const processor = wholeFileProcessor(blobl, text);
+		const title = standaloneTitle(blobl);
+		const yamlColumn = editorColumnOf(blobl, this.source);
+		const placed = await this.placement(blobl, yamlColumn);
+		const panel = this.createPanel(title, placed.column);
+		const entry = new BloblangPanel(blobl, processor, text, [], panel, this, { standalone: true });
+		this.panels.add(entry);
+		panel.onDidDispose(() => {
+			entry.dispose();
+			this.panels.delete(entry);
+		});
+		// No samples file (`data-samples`): the input lives only in the panel.
+		panel.webview.html = webviewHtml(panel.webview, this.options.extensionUri, 'bloblang', title, {
+			file: path.posix.basename(blobl.path),
+			kind: processor.kind,
+		});
+		const returnTo = !placed.movedFocus || yamlColumn === undefined ? undefined
+			: placed.created !== undefined && yamlColumn >= placed.created ? (yamlColumn + 1) as vscode.ViewColumn : yamlColumn;
+		if (returnTo !== undefined) {
+			await this.returnFocus(doc, returnTo, placed.through);
+		}
+		return entry;
+	}
+
+	/** A new test panel in `column`, without focus. */
+	private createPanel(title: string, column: vscode.ViewColumn): vscode.WebviewPanel {
+		return this.source.window.createWebviewPanel(
+			BLOBLANG_VIEW_TYPE,
+			title,
+			{ viewColumn: column, preserveFocus: true },
+			{
+				enableScripts: true,
+				retainContextWhenHidden: false,
+				localResourceRoots: [vscode.Uri.joinPath(this.options.extensionUri, 'dist')],
+			},
+		);
+	}
+
 	private enqueue<T>(run: () => Promise<T>): Promise<T> {
 		const next = this.queue.then(run, run);
 		this.queue = next.catch(() => undefined);
 		return next;
 	}
 
-	/** `show`, one at a time. */
-	private async open(uri: vscode.Uri, processorPath: string): Promise<BloblangPanelHandle | undefined> {
+	/** `show`, one at a time; story 68: `blobl`, the `.blobl` it was opened from, gets focus back and names the page's file. */
+	private async open(uri: vscode.Uri, processorPath: string, blobl?: vscode.Uri): Promise<BloblangPanelHandle | undefined> {
 		const open = this.live(uri, processorPath);
 		if (open) {
 			open.panel.reveal(undefined, true);
@@ -1567,18 +1895,11 @@ export class BloblangPanels implements vscode.Disposable {
 		} catch (e) {
 			this.log(`Test mapping: ${errorText(e)}`);
 		}
-		const yamlColumn = editorColumnOf(uri, this.source);
+		// Story 68: opened from a `.blobl`, focus returns to its editor (a config opened in the background has none).
+		const focusDoc = (blobl && this.documentOf(blobl)) ?? doc;
+		const yamlColumn = editorColumnOf(focusDoc!.uri, this.source);
 		const placed = await this.placement(uri, yamlColumn);
-		const panel = this.source.window.createWebviewPanel(
-			BLOBLANG_VIEW_TYPE,
-			title,
-			{ viewColumn: placed.column, preserveFocus: true },
-			{
-				enableScripts: true,
-				retainContextWhenHidden: false,
-				localResourceRoots: [vscode.Uri.joinPath(this.options.extensionUri, 'dist')],
-			},
-		);
+		const panel = this.createPanel(title, placed.column);
 		const entry = new BloblangPanel(uri, processor, doc!.getText(), processors, panel, this);
 		if (doc!.isDirty) {
 			this.dirty.add(uri.toString());
@@ -1591,7 +1912,8 @@ export class BloblangPanels implements vscode.Disposable {
 		// The file's name, for the error cards' "<file> line F" (4.8), and its samples file's (4.9).
 		const samplesFile = processor.kind === 'generate' ? undefined : samplesUri(uri);
 		panel.webview.html = webviewHtml(panel.webview, this.options.extensionUri, 'bloblang', title, {
-			file: path.posix.basename(uri.path),
+			// Story 68: a linked `.blobl`'s name (its positions are the run's); the snapshot's wins.
+			file: path.posix.basename((blobl && this.documentOf(blobl) ? blobl : uri).path),
 			// The kind (16), so a generate panel's first paint is already output only.
 			kind: processor.kind,
 			...(samplesFile ? { samples: path.posix.basename(samplesFile.path) } : {}),
@@ -1600,8 +1922,8 @@ export class BloblangPanels implements vscode.Disposable {
 		// before the YAML's renumbers the columns after it).
 		const returnTo = !placed.movedFocus || yamlColumn === undefined ? undefined
 			: placed.created !== undefined && yamlColumn >= placed.created ? (yamlColumn + 1) as vscode.ViewColumn : yamlColumn;
-		if (doc && returnTo !== undefined) {
-			await this.returnFocus(doc, returnTo, placed.through);
+		if (focusDoc && returnTo !== undefined) {
+			await this.returnFocus(focusDoc, returnTo, placed.through);
 		}
 		return entry;
 	}
@@ -1674,7 +1996,7 @@ export class BloblangPanels implements vscode.Disposable {
 				binary: null,
 			};
 		}
-		const cwd = workingDirectoryFor(uri, (u) => this.source.workspace.getWorkspaceFolder(u));
+		const cwd = this.workingDirectory(uri);
 		const locate = (line: number, char: number): FilePosition => positionIn(text, processor.positions.offsetAt(line, char));
 		// A generate mapping runs on no input of the panel's (16): `testConfig` gives it an empty message.
 		const { content, meta } = processor.kind === 'generate' ? { content: '', meta: {} } : input;
@@ -1699,9 +2021,13 @@ export class BloblangPanels implements vscode.Disposable {
 	 * focus; the cursor and selection stay as they were. With no editor or tab of it, nothing happens
 	 * (as the graph's).
 	 */
-	async focusEditor(uri: vscode.Uri): Promise<void> {
+	async focusEditor(uri: vscode.Uri, fallback?: vscode.Uri): Promise<void> {
 		const column = editorColumnOf(uri, this.source);
 		if (column === undefined) {
+			// Story 68: a linked `.blobl` with no editor: the config's.
+			if (fallback && fallback.toString() !== uri.toString()) {
+				await this.focusEditor(fallback);
+			}
 			return;
 		}
 		const doc = this.source.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString()) ?? await this.source.workspace.openTextDocument(uri);
@@ -1813,6 +2139,24 @@ function linkOfProcessor(processor: BloblangProcessor): SampleRef {
 /** A samples link as messages name it (4.10): its label, else its path. */
 function linkName(ref: SampleRef): string {
 	return ref.label ?? ref.path;
+}
+
+/** Story 68: whether `uri` is a `.blobl` file (its open document's language, else its name). */
+function isBloblFile(uri: vscode.Uri, doc: vscode.TextDocument | undefined): boolean {
+	return doc ? doc.languageId === BLOBLANG_LANGUAGE_ID : uri.path.endsWith('.blobl');
+}
+
+/** Story 68: a standalone `.blobl` panel's title, `Bloblang: <file>`. */
+function standaloneTitle(blobl: vscode.Uri): string {
+	return `Bloblang: ${path.posix.basename(blobl.path)}`;
+}
+
+/** Story 68: a `.blobl` file as one `mapping`: the whole text, at its own positions; no path. */
+function wholeFileProcessor(blobl: vscode.Uri, text: string): BloblangProcessor {
+	return {
+		path: '', kind: 'mapping', label: path.posix.basename(blobl.path), keyRange: [0, 0], range: [0, text.length], source: text,
+		positions: plainPositions(text),
+	};
 }
 
 function keyOf(uri: vscode.Uri, processorPath: string): string {

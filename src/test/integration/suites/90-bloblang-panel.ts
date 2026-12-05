@@ -3489,4 +3489,121 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			panels.dispose();
 		}
 	});
+
+	// Story 68: Test mapping on a `.blobl` file. With no workspace folder the importers are the open configs.
+	const IMPORTER = (blobl: string, label = 'clean') => [
+		'input:',
+		'  stdin: {}',
+		'pipeline:',
+		'  processors:',
+		`    - label: ${label}`,
+		`      mapping: 'from "./${blobl}"'`,
+		'output:',
+		'  stdout: {}',
+		'',
+	].join('\n');
+
+	/** Writes the `.blobl` `name` (under `dir`) and opens it in column One, pinned. */
+	async function openBlobl(name: string, text: string): Promise<vscode.TextDocument> {
+		const file = path.join(dir, name);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, text);
+		const doc = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: false });
+		assert.strictEqual(doc.languageId, 'bloblang');
+		return doc;
+	}
+
+	test('story 68 ONE_IMPORTER / BLOBL_EDIT: the .blobl lens opens the loading processor\'s panel with its samples; runs inline the unsaved .blobl, located in it, with Go to line there', async () => {
+		const s = (name: string, content: string) => ({ name, content, meta: {} });
+		fs.writeFileSync(path.join(dir, 'pipe68.samples.json'), JSON.stringify({ version: 1, mappings: [
+			{ label: 'clean', selected: 'one', samples: [s('one', '{"a":1}')] },
+		] }));
+		await open('pipe68.yaml', IMPORTER('flows68/pipe68.clean.blobl'));
+		const text = 'root.a = this.a\nroot.x = this.nope + 1 # FAIL_ON_2\n';
+		const doc = await openBlobl('flows68/pipe68.clean.blobl', text);
+		const lenses = (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', doc.uri))
+			.filter((l) => l.command?.command === TEST_MAPPING_COMMAND);
+		assert.deepStrictEqual(lenses.map((l) => [l.range.start.line, l.command?.title, (l.command?.arguments?.[0] as vscode.Uri).toString()]),
+			[[0, TEST_MAPPING_LENS_TITLE, doc.uri.toString()]]);
+		const handle = await vscode.commands.executeCommand<BloblangPanelHandle | undefined>(TEST_MAPPING_COMMAND, ...lenses[0].command!.arguments!);
+		assert.ok(handle);
+		assert.deepStrictEqual([path.basename(handle.uri.fsPath), handle.path, handle.panel.title], ['pipe68.yaml', FIRST, 'Bloblang: clean']);
+		assert.ok(await waitFor(() => lastSnapshot(handle) !== undefined, 15_000), 'the webview never posted ready');
+		assert.deepStrictEqual(lastSnapshot(handle), {
+			type: 'snapshot', title: 'Bloblang: clean', kind: 'mapping', source: text, binary: 'ok',
+			samples: [s('one', '{"a":1}')], selected: 'one', fileName: 'pipe68.clean.blobl', samplesFile: 'pipe68.samples.json',
+		});
+
+		// A run: the .blobl's text in place of `from`; the failure located in the .blobl, its hint there.
+		const failed = await run(handle, '{"a":1}');
+		assert.ok(lastRun().config.includes('root.x = this.nope + 1'), lastRun().config);
+		assert.ok(!lastRun().config.includes('from \\"./flows68'), 'the from line is replaced');
+		assert.deepStrictEqual(failed.result, {
+			kind: 'failed', message: 'failed assignment (line 2): expected number value, got null from field `this.nope`', mappingLine: 2, fileLine: 2,
+		});
+		const panels = api().bloblangPanels;
+		assert.deepStrictEqual(panels.hintRanges(doc.uri).map((r) => r.start.line), [1]);
+		assert.deepStrictEqual(panels.hintRanges(handle.uri), []);
+		await handle.receive({ type: 'goToLine', line: 2 });
+		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document === doc
+			&& vscode.window.activeTextEditor.selection.active.isEqual(new vscode.Position(1, 0)), 5_000), 'Go to line opened the .blobl at line 2');
+
+		// An unsaved edit of the .blobl: a snapshot with its text (the webview reruns), and the next run uses it.
+		const snapshots = handle.posted.filter((m) => m.type === 'snapshot').length;
+		const edit = new vscode.WorkspaceEdit();
+		edit.replace(doc.uri, new vscode.Range(0, 0, 0, 15), 'root.a = "EDITED"');
+		edit.delete(doc.uri, new vscode.Range(1, 22, 1, 34));
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		assert.ok(doc.isDirty);
+		assert.ok(await waitFor(() => handle.posted.filter((m) => m.type === 'snapshot').length > snapshots, 5_000), 'no snapshot after the .blobl edit');
+		assert.strictEqual(lastSnapshot(handle)?.source, doc.getText());
+		// The webview reruns on the snapshot (Run on change is on by default), with the selected sample.
+		assert.ok(await waitFor(() => argvLines().length > 0 && lastRun().config.includes('EDITED'), 10_000), 'the webview did not rerun the unsaved text');
+		assert.ok(await waitFor(() => panels.hintRanges(doc.uri).length === 0, 5_000), 'another result clears the hint');
+		await doc.save();
+	});
+
+	test('story 68 NO_IMPORTER / MANY_IMPORTERS: a standalone panel on a .blobl nothing loads; a pick between two loading processors', async () => {
+		const lone = await openBlobl('flows68/lone68.blobl', 'root.b = this.a\n');
+		const standalone = await vscode.commands.executeCommand<BloblangPanelHandle | undefined>(TEST_MAPPING_COMMAND, lone.uri);
+		assert.ok(standalone);
+		assert.deepStrictEqual([standalone.uri.toString(), standalone.path, standalone.panel.title], [lone.uri.toString(), '', 'Bloblang: lone68.blobl']);
+		assert.ok(await waitFor(() => lastSnapshot(standalone) !== undefined, 15_000), 'the webview never posted ready');
+		assert.deepStrictEqual(lastSnapshot(standalone), {
+			type: 'snapshot', title: 'Bloblang: lone68.blobl', kind: 'mapping', source: 'root.b = this.a\n', binary: 'ok', samples: [], selected: null, fileName: 'lone68.blobl',
+		});
+		await run(standalone, '{"a":1}');
+		assert.ok(lastRun().config.includes('root.b = this.a'), lastRun().config);
+		assert.ok(!fs.existsSync(path.join(dir, 'flows68', 'lone68.samples.json')), 'no samples file');
+
+		// Two processors load the same .blobl: the pick names both; Escape opens nothing, the second opens its panel.
+		await open('many68a.yaml', IMPORTER('flows68/many68.blobl', 'first68'));
+		await open('many68b.yaml', IMPORTER('flows68/many68.blobl', 'second68'));
+		const shared = await openBlobl('flows68/many68.blobl', 'root = this\n');
+		const picks: string[][] = [];
+		let choice: number | undefined;
+		const panels = new BloblangPanels({
+			extensionUri: vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri,
+			log: () => undefined,
+			binary: api().redpandaConnect,
+			actions: undefined,
+			storageDir: path.join(dir, 'storage'),
+			detection: api().detection,
+			pickImporter: (list) => {
+				picks.push(list.map((i) => `${path.basename(i.uri.fsPath)} ${i.title}`));
+				return Promise.resolve(choice === undefined ? undefined : list[choice]);
+			},
+		});
+		try {
+			assert.strictEqual(await panels.testMapping(shared.uri), undefined);
+			assert.strictEqual(panels.size, 0, 'Escape opens nothing');
+			choice = 1;
+			const chosen = await panels.testMapping(shared.uri);
+			assert.deepStrictEqual(picks, [['many68a.yaml first68', 'many68b.yaml second68'], ['many68a.yaml first68', 'many68b.yaml second68']]);
+			assert.deepStrictEqual([path.basename(chosen?.uri.fsPath ?? ''), chosen?.panel.title], ['many68b.yaml', 'Bloblang: second68']);
+		} finally {
+			panels.dispose();
+		}
+	});
 });

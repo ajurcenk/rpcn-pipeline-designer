@@ -133,9 +133,10 @@ export class FakeTabGroups implements vscode.TabGroups {
 	}
 }
 
-/** A minimal open text document of `uri` and `text`: what the registries read of one. */
+/** A minimal open text document of `uri` and `text`: what the registries read of one (story 68: a `.blobl` is `bloblang`). */
 export function fakeDocument(uri: vscode.Uri, text = ''): vscode.TextDocument {
-	return { uri, version: 1, isDirty: false, isUntitled: uri.scheme === 'untitled', languageId: 'yaml', getText: () => text } as unknown as vscode.TextDocument;
+	const languageId = uri.path.endsWith('.blobl') ? 'bloblang' : 'yaml';
+	return { uri, version: 1, isDirty: false, isUntitled: uri.scheme === 'untitled', languageId, getText: () => text } as unknown as vscode.TextDocument;
 }
 
 /** A visible text editor of `document` in `column`. */
@@ -178,6 +179,13 @@ export class FakePanelSource {
 	readonly commands: { readonly command: string; readonly args: readonly unknown[] }[] = [];
 	/** The `fs.stat` answer: a file for the URIs in it, else the call fails. */
 	readonly files = new Set<string>();
+	/**
+	 * Story 68: closed files on disk (URI string → text): what `findFiles` lists, `fs.readFile` reads and
+	 * `openTextDocument` opens (in the background: a document, no tab, and an open event).
+	 */
+	readonly disk = new Map<string, string>();
+	/** Story 68: what `showQuickPick` answers with (the items it got); `undefined`: Escape. */
+	quickPick: (items: readonly unknown[]) => unknown = () => undefined;
 
 	readonly workspace = live({
 		onDidChangeTextDocument: this.changeText.event,
@@ -189,11 +197,22 @@ export class FakePanelSource {
 		onDidRenameFiles: this.didRename.event,
 		openTextDocument: (uri?: unknown) => {
 			const doc = uri instanceof vscode.Uri ? this.textDocuments.find((d) => d.uri.toString() === uri.toString()) : undefined;
+			if (!doc && uri instanceof vscode.Uri && this.disk.has(uri.toString())) {
+				const opened = fakeDocument(uri, this.disk.get(uri.toString()));
+				this.textDocuments.push(opened);
+				this.openText.fire(opened);
+				return Promise.resolve(opened);
+			}
 			return doc ? Promise.resolve(doc) : Promise.reject(new Error(`no document ${String(uri)}`));
 		},
 		applyEdit: () => Promise.resolve(false),
 		getWorkspaceFolder: () => undefined,
+		findFiles: () => Promise.resolve([...this.disk.keys()].map((key) => vscode.Uri.parse(key))),
+		asRelativePath: (pathOrUri: string | vscode.Uri) => (typeof pathOrUri === 'string' ? pathOrUri : pathOrUri.path.split('/').pop() ?? ''),
 		fs: {
+			readFile: (uri: vscode.Uri) => (this.disk.has(uri.toString())
+				? Promise.resolve(new TextEncoder().encode(this.disk.get(uri.toString())))
+				: Promise.reject(vscode.FileSystemError.FileNotFound(uri))),
 			stat: (uri: vscode.Uri) => (this.files.has(uri.toString())
 				? Promise.resolve({ type: vscode.FileType.File, ctime: 0, mtime: 0, size: 0 })
 				: Promise.reject(vscode.FileSystemError.FileNotFound(uri))),
@@ -205,6 +224,7 @@ export class FakePanelSource {
 		onDidChangeActiveTextEditor: this.activeEditor.event,
 		onDidChangeVisibleTextEditors: this.visibleEditors.event,
 		tabGroups: this.tabGroups,
+		showQuickPick: ((items: readonly unknown[]) => Promise.resolve(this.quickPick(items))) as unknown as typeof vscode.window.showQuickPick,
 		createWebviewPanel: (viewType: string, title: string, show: vscode.ViewColumn | { readonly viewColumn: vscode.ViewColumn }) => {
 			const column = typeof show === 'object' ? show.viewColumn : show;
 			const panel = new FakeWebviewPanel(viewType, title, column);

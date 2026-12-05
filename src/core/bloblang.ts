@@ -3,6 +3,8 @@
 // `${! }` interpolation) and what to offer there: functions (expression positions), methods
 // (after a dot, narrowed by a known type), names (`$`, `@`), and hover docs for the name under
 // the cursor. The catalog itself is `./bloblangCatalog` (re-exported here).
+// Story 68: a `.blobl` file is Bloblang as a whole: its callers pass `wholeDocument(text)` in place
+// of the parsed YAML, and every rule here runs on that one region unchanged.
 
 import { isMap, isScalar, isSeq, visit } from 'yaml';
 import { BloblangCatalog, BloblangEntry, LiteralType } from './bloblangCatalog';
@@ -109,9 +111,29 @@ export interface Region {
 	readonly literalBlock?: boolean;
 }
 
-/** The Bloblang regions of the document: Bloblang field values and `${! }` interpolations. */
-export function bloblangRegions(parsed: ParsedYaml, text: string): readonly Region[] {
-	return regions(parsed, text);
+/**
+ * Where the Bloblang of a document is: its parsed YAML (the Bloblang fields and `${! }`
+ * interpolations), or (story 68) the regions themselves, as a `.blobl` file gives them
+ * (`wholeDocument`).
+ */
+export type BloblangSource = ParsedYaml | readonly Region[];
+
+/** Story 68: a `.blobl` file's one region, the whole text (its line breaks are Bloblang's). */
+export function wholeDocument(text: string): readonly Region[] {
+	return [{ start: 0, end: text.length, literalBlock: true }];
+}
+
+/** The Bloblang regions of the document: Bloblang field values and `${! }` interpolations, or the given regions (story 68). */
+export function bloblangRegions(source: BloblangSource, text: string): readonly Region[] {
+	return regionsOf(source, text);
+}
+
+function regionsOf(source: BloblangSource, text: string): readonly Region[] {
+	return isRegionList(source) ? source : regions(source, text);
+}
+
+function isRegionList(source: BloblangSource): source is readonly Region[] {
+	return Array.isArray(source);
 }
 
 function regions(parsed: ParsedYaml, text: string): Region[] {
@@ -230,9 +252,9 @@ function sourceUpTo(text: string, region: Region, offset: number): string {
 }
 
 /** Where the cursor is in Bloblang, if it is. Never throws. */
-export function bloblangContext(parsed: ParsedYaml | undefined, text: string, offset: number): BloblangContext | undefined {
+export function bloblangContext(parsed: BloblangSource | undefined, text: string, offset: number): BloblangContext | undefined {
 	try {
-		const region = parsed && regions(parsed, text).find((r) => offset >= r.start && offset <= r.end);
+		const region = parsed && regionsOf(parsed, text).find((r) => offset >= r.start && offset <= r.end);
 		if (!region) {
 			return undefined;
 		}
@@ -294,10 +316,10 @@ export function bloblangItems(catalog: BloblangCatalog, context: BloblangContext
 
 /** The function or method named at `offset` in Bloblang, for hover; with its range. */
 export function bloblangHoverAt(
-	catalog: BloblangCatalog, parsed: ParsedYaml | undefined, text: string, offset: number,
+	catalog: BloblangCatalog, parsed: BloblangSource | undefined, text: string, offset: number,
 ): { readonly entry: BloblangEntry; readonly start: number; readonly end: number } | undefined {
 	try {
-		const region = parsed && regions(parsed, text).find((r) => offset >= r.start && offset <= r.end);
+		const region = parsed && regionsOf(parsed, text).find((r) => offset >= r.start && offset <= r.end);
 		if (!region) {
 			return undefined;
 		}

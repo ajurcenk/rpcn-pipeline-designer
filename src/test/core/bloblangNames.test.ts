@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { bloblangContext } from '../../core/bloblang';
+import { bloblangContext, wholeDocument } from '../../core/bloblang';
 import { fieldSuggestions, knownNames, nameSuggestions, originText } from '../../core/bloblangNames';
 import { parseYaml } from '../../core/yamlPath';
 
@@ -86,5 +86,18 @@ suite('core/bloblangNames (2.20)', () => {
 	test('interpolations are read too', () => {
 		const marked = 'pipeline:\n  processors:\n    - log:\n        message: "${! this.order.id }"\n    - mapping: |\n        root = this.order.§\n';
 		assert.deepStrictEqual(fields(marked, ['order']), ['id']);
+	});
+
+	test('story 68: in a .blobl file the names come from the file above the cursor, at its own line numbers', () => {
+		const marked = 'let user = this.user\nmeta src = "x"\nroot.a = $\nroot.b = @§\nroot.c = this.later\n';
+		const offset = marked.indexOf('§');
+		const text = marked.replace('§', '');
+		const regions = wholeDocument(text);
+		const context = bloblangContext(regions, text, offset)!;
+		assert.strictEqual(context.kind, 'metadata');
+		const names = knownNames(regions, text, offset, context);
+		assert.deepStrictEqual(nameSuggestions(names.metadata).map((s) => [s.name, s.line, s.origin]), [['src', 2, 'set']]);
+		assert.deepStrictEqual(nameSuggestions(names.variables).map((s) => [s.name, s.line, s.origin]), [['user', 1, 'set']]);
+		assert.deepStrictEqual(fieldSuggestions(names, []).map((s) => s.name), ['a', 'user'], 'this.later is below the cursor');
 	});
 });

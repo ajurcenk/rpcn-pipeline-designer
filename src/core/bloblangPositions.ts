@@ -47,6 +47,22 @@ export function bloblangPositions(text: string, value: unknown, keyStart: number
 	}
 }
 
+/**
+ * Story 68: the position map of a Bloblang text that is the whole document (a `.blobl` file), where
+ * the mapping's positions are the document's own: `offsetAt(line, char)` is the UTF-16 offset of
+ * that 1-based line and code-point column (a `char` past its line's end gives the line's end, a
+ * `line` past the last the text's end). Never throws.
+ */
+export function plainPositions(text: string): BloblangPositions {
+	const starts: number[] = [];
+	const ends: number[] = [];
+	for (let i = 0; i < text.length; i++) {
+		starts.push(i);
+		ends.push(i + 1);
+	}
+	return text === '' ? constant(text, 0) : mapped({ text, starts, ends });
+}
+
 /** Every position at `offset`. */
 function constant(text: string, offset: number): BloblangPositions {
 	return { text, offsetAt: () => offset, lineStart: () => offset };

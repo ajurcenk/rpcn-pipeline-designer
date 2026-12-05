@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { waitForAsync } from '../helpers';
 import { completionOffers, hoverText, openYaml, schemaFrom, useSchemaBinary } from '../schemaHarness';
@@ -68,5 +70,30 @@ suite('Bloblang completion and hover (integration)', function () {
 		assert.strictEqual((upper.insertText as vscode.SnippetString).value, 'uppercase');
 		const range = upper.range as { inserting: vscode.Range; replacing: vscode.Range };
 		assert.deepStrictEqual([range.replacing.start.character, range.replacing.end.character], [24, 27]);
+	});
+
+	test('story 68 OPEN / COMPLETE: a .blobl file is Bloblang: functions, methods, the names above the cursor and hover, as in a mapping field', async () => {
+		await schemaFrom(h.fakeBinary, '4.112.0');
+		const file = path.join(h.dir, 'names68.clean.blobl');
+		fs.writeFileSync(file, 'this.test = content().string()\nmeta src = "x"\nroot.n = this.\nroot.v = $\nroot.m = @\nroot.at = now()\nroot.id = \n');
+		const doc = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(doc);
+		assert.strictEqual(doc.languageId, 'bloblang');
+		const at = async (line: number, ch: number, trigger?: string) => (await vscode.commands.executeCommand<vscode.CompletionList>(
+			'vscode.executeCompletionItemProvider', doc.uri, new vscode.Position(line, ch), trigger)).items;
+		let afterDot: vscode.CompletionItem[] = [];
+		assert.ok(await waitForAsync(async () => {
+			afterDot = await at(2, 14, '.');
+			return afterDot.some((it) => it.label === 'test');
+		}, 30_000), afterDot.slice(0, 10).map((it) => it.label).join(','));
+		assert.strictEqual(afterDot.find((it) => it.label === 'test')?.detail, 'assigned on line 1');
+		assert.ok(afterDot.some((it) => it.label === 'uppercase'), 'methods after the dot');
+		assert.ok((await at(4, 10)).some((it) => it.label === 'src'), '@src');
+		await completionOffers(doc, new vscode.Position(6, 10), ['uuid_v4', 'now', 'random_int']);
+		let text = '';
+		assert.ok(await waitForAsync(async () => {
+			text = await hoverText(doc, new vscode.Position(5, 11));
+			return text.includes('**now** function');
+		}, 30_000), text);
 	});
 });

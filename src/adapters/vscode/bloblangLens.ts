@@ -9,6 +9,8 @@
 // entry). Lenses also refresh after the store writes a samples file, on any create, change or delete
 // of a `*.samples.json` (one workspace watcher, plus a folder watcher for a config outside every
 // workspace folder while it is open), and on a VS Code save of one.
+// Story 68: a `.blobl` file (language `bloblang`, saved: untitled gets none) has one plain lens on its
+// first line; it runs Test mapping on the file (the panel of the processor that loads it).
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -16,6 +18,7 @@ import { bloblangProcessors } from '../../core/bloblangProcessors';
 import { sampleCount, type SamplesFile } from '../../core/samples';
 import { TEST_MAPPING_COMMAND } from '../bloblangPanel/panels';
 import type { SampleStore } from '../bloblangPanel/sampleStore';
+import { BLOBLANG_LANGUAGE_ID } from './bloblang';
 import type { DetectionRegistry } from './detection';
 import { parsedDocument } from './parseCache';
 
@@ -65,6 +68,12 @@ export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Dis
 	}
 
 	async provideCodeLenses(doc: vscode.TextDocument): Promise<vscode.CodeLens[]> {
+		if (doc.languageId === BLOBLANG_LANGUAGE_ID) {
+			// Story 68: which processor loads it is found when the lens is clicked.
+			return doc.uri.scheme === 'file'
+				? [new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), { title: TEST_MAPPING_LENS_TITLE, command: TEST_MAPPING_COMMAND, arguments: [doc.uri] })]
+				: [];
+		}
 		if (doc.uri.scheme === 'untitled' || doc.uri.scheme === 'redpanda-cloud' || !this.detection.isDetected(doc.uri)) {
 			return [];
 		}
