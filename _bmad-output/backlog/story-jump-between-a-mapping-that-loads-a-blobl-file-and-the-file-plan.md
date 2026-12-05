@@ -3,7 +3,7 @@ title: 'Jump between a mapping that loads a .blobl file and the file'
 type: 'feature'
 ticket: '69'
 created: '2026-12-05'
-status: 'built'
+status: done
 baseline_revision: 'b7278b2d97958aa9a9158c8aeec17f722c5b07b5'
 route: 'full'
 route_source: 'auto'

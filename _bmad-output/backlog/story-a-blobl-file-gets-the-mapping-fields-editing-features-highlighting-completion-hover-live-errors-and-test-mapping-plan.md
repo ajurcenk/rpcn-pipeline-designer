@@ -3,7 +3,7 @@ title: 'A .blobl file gets the mapping field''s editing features'
 type: 'feature'
 ticket: '68'
 created: '2026-12-04'
-status: 'built'
+status: done
 baseline_revision: '5d5600aedb9f4087df43e4812202008fa1a26a24'
 route: 'full'
 route_source: 'auto'
