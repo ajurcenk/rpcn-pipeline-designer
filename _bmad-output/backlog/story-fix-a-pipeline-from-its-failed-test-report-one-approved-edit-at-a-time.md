@@ -23,7 +23,7 @@ When rpcn-test fails a pipeline, its `<name>.test-report.md` holds a **Proposed 
 1. **The way in**
    **Given** a pipeline whose `<name>.test-report.md` has verdict `fail` and at least one Proposed changes item
    **When** a Test turn ends with that verdict, or the user clicks the pipeline's **test failed** design-links lens or its status bar quick pick
-   **Then** a **Fix from the report** action is offered; with no Proposed changes item, or a report that is stale (the pipeline changed since it was tested), it is not offered and the reason is shown
+   **Then** a **Fix from the report** action is offered, which asks whether to fix all the Proposed changes items or one the user picks; with no Proposed changes item, or a report that is stale (the pipeline changed since it was tested), it is not offered and the reason is shown
 2. **One approved edit at a time**
    **Given** **Fix from the report** was chosen
    **When** rpcn-author's change mode applies the report
@@ -31,7 +31,7 @@ When rpcn-test fails a pipeline, its `<name>.test-report.md` holds a **Proposed 
 3. **Lint, then test again**
    **Given** the edits were applied or skipped
    **When** the turn ends
-   **Then** lint runs on the changed files (8.14), the turn lists the files changed with +N/−N and Keep / Undo, and **Test again** reruns rpcn-test; the new report's verdict updates the Test stage and the design-links marks
+   **Then** lint runs on the changed files (8.14), the turn lists the files changed with +N/−N and Keep / Undo, and a **Test again** chip reruns rpcn-test when the user clicks it (never by itself); the new report's verdict updates the Test stage and the design-links marks
 4. **The design note**
    **Given** an applied edit that makes the pipeline differ from its design note
    **When** the turn ends
@@ -39,7 +39,7 @@ When rpcn-test fails a pipeline, its `<name>.test-report.md` holds a **Proposed 
 5. **Tests cover it**
    **Given** the fake host and fake-model suites
    **When** they run
-   **Then** they cover a fail report with two proposed items (one applied, one skipped), a report with none, a stale report, Undo, and Test again to a pass, each failing before this work; one real run is in the user's manual check
+   **Then** they cover a fail report with two proposed items (fix all: one applied, one skipped; fix one: only the picked item's cards), a report with none, a stale report, Undo, and Test again to a pass, each failing before this work; one real run is in the user's manual check
 
 ## Boundaries
 
@@ -60,5 +60,5 @@ When rpcn-test fails a pipeline, its `<name>.test-report.md` holds a **Proposed 
 - Decision (the user, 2026-12-05): filed as a backlog story, outside epic 8's scope.
 - Prerequisite: epic 8 story 8.14 must be done first (its diff cards, lint and Undo). A backlog ticket cannot name an epic's entry in `after`, so it is recorded here; do not start this before 8.14 is done.
 - The bundled rpcn-skills (`3b66fdb`) already let rpcn-author's change mode apply a named test report; no change request to rpcn-skills is expected. Confirm against the pin when this starts.
-- Open question: whether **Fix from the report** applies all proposed items in one turn or lets the user pick which items to apply first; the default is all items, each still approved or skipped on its own card.
-- Open question: whether **Test again** runs by itself after the last card or waits for the user; the default is a chip the user clicks.
+- Decision (the user, 2026-12-05): **Fix from the report** asks which items to fix: **all** of the report's Proposed changes items, or **one** the user picks from the list (by its title). Each chosen item's edits are still approved or skipped on their own cards.
+- Decision (the user, 2026-12-05): **Test again** runs only on the user's action (a chip after the last card), never by itself.
