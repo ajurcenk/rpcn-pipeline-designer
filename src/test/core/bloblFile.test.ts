@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as path from 'path';
-import { fromPathOf, importersOf, loadsFile } from '../../core/bloblImporters';
+import { fromPathOf, fromTargetOf, importersOf, loadsFile } from '../../core/bloblImporters';
 import { plainPositions } from '../../core/bloblangPositions';
 import { bloblangProcessors } from '../../core/bloblangProcessors';
 import { parseYaml } from '../../core/yamlPath';
@@ -63,5 +63,31 @@ suite('core: .blobl files (story 68)', () => {
 		assert.deepStrictEqual(found.map((p) => [p.path, p.label]), [
 			['input.generate', undefined], ['pipeline.processors[0]', 'clean'], ['pipeline.processors[2]', undefined],
 		]);
+	});
+
+	test('LINK / NO_FILE / INLINE (story 69): fromTargetOf resolves the path and places it between its quotes, in every YAML style', () => {
+		const cwd = path.resolve('/work');
+		const styles = [
+			['single-quoted', "      mapping: 'from \"./flows/a.clean.blobl\"'"],
+			['plain', '      mapping: from "./flows/a.clean.blobl"'],
+			['double-quoted', '      mapping: "from \\"./flows/a.clean.blobl\\""'],
+			['block', '      mapping: |\n        from "./flows/a.clean.blobl"'],
+		];
+		for (const [style, line] of styles) {
+			const text = `pipeline:\n  processors:\n    - label: clean\n${line}\n`;
+			const [p] = bloblangProcessors(parseYaml(text));
+			const target = fromTargetOf(p, cwd);
+			assert.strictEqual(target?.file, path.join(cwd, 'flows/a.clean.blobl'), style);
+			assert.ok(target.range, style);
+			assert.strictEqual(text.slice(target.range[0], target.range[1]), './flows/a.clean.blobl', style);
+		}
+		// An absolute path stays as it is.
+		const abs = bloblangProcessors(parseYaml('pipeline:\n  processors:\n    - mapping: \'from "/x/y.blobl"\'\n'))[0];
+		assert.strictEqual(fromTargetOf(abs, cwd)?.file, path.resolve('/x/y.blobl'));
+		// INLINE: any other mapping has no target.
+		const inline = bloblangProcessors(parseYaml('pipeline:\n  processors:\n    - mapping: root = this\n'))[0];
+		assert.strictEqual(fromTargetOf(inline, cwd), undefined);
+		const mixed = bloblangProcessors(parseYaml('pipeline:\n  processors:\n    - mapping: |\n        from "x.blobl"\n        root.a = 1\n'))[0];
+		assert.strictEqual(fromTargetOf(mixed, cwd), undefined);
 	});
 });

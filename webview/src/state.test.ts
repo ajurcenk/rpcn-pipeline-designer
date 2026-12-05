@@ -322,3 +322,19 @@ describe('NODE_FIGURES (ticket 7.3): stored, replaced, cleared; never announced'
 		expect(next.view.nodeFigures).toEqual(FIGURES);
 	});
 });
+
+describe('NODE_FILES (story 69): stored, replaced, cleared; never announced', () => {
+	const FILES = { 'path:pipeline.processors[0]': 'p.clean.blobl' } as const;
+	it('a nodeFiles replaces them; {} clears them; a model and a parse error keep them; a snapshot carries them', () => {
+		const view = fold([snapshot(A), { type: 'nodeFiles', byId: FILES }]);
+		expect(view.nodeFiles).toEqual(FILES);
+		expect(fold([{ type: 'model', model: B }, { type: 'parseError', ...ERROR }], view).nodeFiles).toEqual(FILES);
+		const cleared = reduce(view, { type: 'nodeFiles', byId: {} });
+		expect(cleared.nodeFiles).toBeUndefined();
+		expect(reduce(cleared, { type: 'nodeFiles', byId: {} })).toBe(cleared);
+		expect(reduce(view, snapshot(A)).nodeFiles).toBeUndefined();
+		expect(reduce(INITIAL_VIEW, { ...snapshot(A), nodeFiles: FILES } as HostMessage).nodeFiles).toEqual(FILES);
+		const shown = [snapshot(A)].reduce(reduceLive, INITIAL_LIVE_VIEW);
+		expect(reduceLive(shown, { type: 'nodeFiles', byId: FILES }).live).toBe(shown.live);
+	});
+});

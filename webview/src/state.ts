@@ -17,9 +17,11 @@
 // does not parse, so a schema drop and return repeats nothing either.
 // Node figures (ticket 7.3, AD-17, AD-25): a `nodeFigures` replaces them, a snapshot carries them (absent:
 // none); a model and a parse error keep them. They are never announced: they change every reading.
+// Story 69: the node files (`nodeFiles`, the `.blobl` a processor node loads) the same way: a
+// `nodeFiles` replaces them, a snapshot carries them, a model and a parse error keep them.
 // Pure: no DOM, no React (vitest runs it in plain Node).
 
-import type { HostMessage, HostStatus, NodeFiguresById, NodeStatusById, ParseError, PipelineModel, WebviewMessage } from '../../src/shared/protocol';
+import type { HostMessage, HostStatus, NodeFiguresById, NodeFilesById, NodeStatusById, ParseError, PipelineModel, WebviewMessage } from '../../src/shared/protocol';
 import { errorKeys, newErrorAnnouncements } from './layout';
 
 export interface ViewModel {
@@ -35,6 +37,8 @@ export interface ViewModel {
 	readonly hostStatus: HostStatus;
 	/** Each node's figures line, as the host mapped the run's metrics (7.3); absent or empty: none. */
 	readonly nodeFigures?: NodeFiguresById;
+	/** Story 69: the `.blobl` file name each processor node loads, as the host found it; absent or empty: none. */
+	readonly nodeFiles?: NodeFilesById;
 }
 
 export const INITIAL_VIEW: ViewModel = {
@@ -92,6 +96,7 @@ export function reduce(state: ViewModel, message: HostMessage): ViewModel {
 				nodeStatus: message.nodeStatus,
 				hostStatus: message.hostStatus,
 				...(message.nodeFigures && Object.keys(message.nodeFigures).length > 0 ? { nodeFigures: message.nodeFigures } : {}),
+				...(message.nodeFiles && Object.keys(message.nodeFiles).length > 0 ? { nodeFiles: message.nodeFiles } : {}),
 			};
 		case 'model':
 			return { ...state, model: message.model, parseError: null };
@@ -108,6 +113,16 @@ export function reduce(state: ViewModel, message: HostMessage): ViewModel {
 				return rest;
 			}
 			return { ...state, nodeFigures: message.byId };
+		}
+		case 'nodeFiles': {
+			if (Object.keys(message.byId).length === 0) {
+				if (state.nodeFiles === undefined) {
+					return state;
+				}
+				const { nodeFiles: _, ...rest } = state;
+				return rest;
+			}
+			return { ...state, nodeFiles: message.byId };
 		}
 		case 'selection':
 			return message.nodeId === state.selection ? state : { ...state, selection: message.nodeId };

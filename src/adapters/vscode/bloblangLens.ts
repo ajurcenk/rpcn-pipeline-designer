@@ -11,6 +11,10 @@
 // workspace folder while it is open), and on a VS Code save of one.
 // Story 68: a `.blobl` file (language `bloblang`, saved: untitled gets none) has one plain lens on its
 // first line; it runs Test mapping on the file (the panel of the processor that loads it).
+// Story 69: after each Test mapping lens of a processor whose mapping is only `from "<path>"` of an
+// existing file, an **Open <file>** lens opens that file in the YAML's editor group; the lenses refresh
+// when a `*.blobl` is created or deleted (an Open lens comes or goes). The `.blobl`'s back lens is
+// `BloblBackLensProvider`'s (bloblBackLens.ts), so its workspace scan never holds this one up.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -19,6 +23,7 @@ import { sampleCount, type SamplesFile } from '../../core/samples';
 import { TEST_MAPPING_COMMAND } from '../bloblangPanel/panels';
 import type { SampleStore } from '../bloblangPanel/sampleStore';
 import { BLOBLANG_LANGUAGE_ID } from './bloblang';
+import { bloblTargetOf, OPEN_BLOBL_COMMAND, openBloblTitle } from './bloblLinks';
 import type { DetectionRegistry } from './detection';
 import { parsedDocument } from './parseCache';
 
@@ -48,6 +53,9 @@ export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Dis
 		if (detectionChanged) {
 			this.subscriptions.push(detectionChanged);
 		}
+		// Story 69: an Open lens comes or goes with its file.
+		const blobls = vscode.workspace.createFileSystemWatcher('**/*.blobl', false, true, false);
+		this.subscriptions.push(blobls, blobls.onDidCreate(refresh), blobls.onDidDelete(refresh));
 		if (samples) {
 			const watcher = vscode.workspace.createFileSystemWatcher(SAMPLES_GLOB);
 			this.subscriptions.push(
@@ -79,15 +87,21 @@ export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Dis
 		}
 		const processors = bloblangProcessors(parsedDocument(doc).parsed);
 		const file = processors.some((p) => p.kind !== 'generate') ? await this.samplesOf(doc.uri) : undefined;
-		return processors.map((p) => {
+		return processors.flatMap((p) => {
 			const start = doc.positionAt(p.keyRange[0]);
+			const range = new vscode.Range(start, start);
 			// A generate mapping has no samples (ticket 16): no count.
 			const count = p.kind === 'generate' ? 0 : sampleCount(file, p.label !== undefined ? { label: p.label, path: p.path } : { path: p.path });
-			return new vscode.CodeLens(new vscode.Range(start, start), {
+			const test = new vscode.CodeLens(range, {
 				title: testMappingLensTitle(count),
 				command: TEST_MAPPING_COMMAND,
 				arguments: [doc.uri, p.path],
 			});
+			// Story 69: the file its `from "<path>"` loads, when it exists.
+			const target = bloblTargetOf(doc.uri, p);
+			return target
+				? [test, new vscode.CodeLens(range, { title: openBloblTitle(target.name), command: OPEN_BLOBL_COMMAND, arguments: [target.uri, doc.uri] })]
+				: [test];
 		});
 	}
 

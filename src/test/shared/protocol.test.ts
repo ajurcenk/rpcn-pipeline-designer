@@ -60,6 +60,11 @@ const HOST_MESSAGES: readonly HostMessage[] = [
 	} },
 	{ type: 'snapshot', model: EMPTY_MODEL, nodeStatus: {}, selection: null, hostStatus: { binary: 'ok', schema: 'ok' },
 		nodeFigures: { 'path:input': { kind: 'input', outRate: null } } },
+	// Story 69: the node files, and a snapshot that carries them.
+	{ type: 'nodeFiles', byId: {} },
+	{ type: 'nodeFiles', byId: { 'label:clean': 'p.clean.blobl' } },
+	{ type: 'snapshot', model: EMPTY_MODEL, nodeStatus: {}, selection: null, hostStatus: { binary: 'ok', schema: 'ok' },
+		nodeFiles: { 'path:pipeline.processors[0]': 'x.blobl' } },
 ];
 
 const WEBVIEW_MESSAGES: readonly WebviewMessage[] = [
@@ -73,6 +78,7 @@ const WEBVIEW_MESSAGES: readonly WebviewMessage[] = [
 	{ type: 'focusEditorRequested' },
 	{ type: 'metricsRequested' },
 	{ type: 'askAssistantRequested' },
+	{ type: 'openFileRequested', nodeId: 'label:clean' },
 ];
 
 /** Every message, as the other side receives it: a structured-clone-like copy. */
@@ -91,6 +97,7 @@ suite('shared/protocol (3.2)', () => {
 		}
 		// Only the message's own fields are kept.
 		assert.deepStrictEqual(parseWebviewMessage({ type: 'ready', extra: 1 }), { type: 'ready' });
+		assert.deepStrictEqual(parseWebviewMessage({ type: 'openFileRequested', nodeId: 'a', path: '/etc/passwd' }), { type: 'openFileRequested', nodeId: 'a' });
 	});
 
 	test('MALFORMED: anything else is undefined, and nothing throws', () => {
@@ -155,6 +162,12 @@ suite('shared/protocol (3.2)', () => {
 			{ type: 'nodeFigures', byId: { a: { kind: 'component', inRate: 1, outRate: 1, errorRate: 0, p50: 1, p99: 1, share: 0.5, slowest: false } } },
 			{ type: 'nodeFigures', byId: { a: { kind: 'component', inRate: 1, outRate: 1, errorRate: 0, p50: 1, p99: 1, share: 0.5, hasErrors: 1 } } },
 			{ ...snapshot, nodeFigures: [] },
+			// Story 69: malformed node files.
+			{ type: 'nodeFiles' },
+			{ type: 'nodeFiles', byId: [] },
+			{ type: 'nodeFiles', byId: { a: 1 } },
+			{ type: 'nodeFiles', byId: { a: '' } },
+			{ ...snapshot, nodeFiles: { a: null } },
 		];
 		for (const message of hostBad) {
 			assert.strictEqual(parseHostMessage(message), undefined, JSON.stringify(message));
@@ -168,6 +181,8 @@ suite('shared/protocol (3.2)', () => {
 			{ type: 'nodeActivated', via: 'keyboard' },
 			{ type: 'Ready' },
 			{ type: 'focusEditor' },
+			{ type: 'openFileRequested' },
+			{ type: 'openFileRequested', nodeId: 3 },
 		];
 		for (const message of webviewBad) {
 			assert.strictEqual(parseWebviewMessage(message), undefined, JSON.stringify(message));

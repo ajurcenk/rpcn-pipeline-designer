@@ -6,7 +6,7 @@ import type { GraphPanelHandle, GraphPanels } from '../../../adapters/graphPanel
 import type { HostMessage, NodeStatusById } from '../../../shared/protocol';
 import { runOnEditor, waitFor } from '../helpers';
 import {
-	graphDir, ids, live, settle, SWITCH, MAPPING_ID, VALID, withGraph, insert, open, showGraph, testPanels, fakeMemento, loseBinary,
+	graphDir, ids, live, settle, SWITCH, MAPPING_ID, VALID, withGraph, insert, open, replace, showGraph, testPanels, fakeMemento, loseBinary,
 	restoreBinary, useGraphSuite, autoOpened,
 } from '../graphHelpers';
 import { api } from '../schemaHarness';
@@ -1059,5 +1059,78 @@ suite('Pipeline graph: interactions across tickets (E3 retro, integration)', fun
 			fake.dispose();
 			await restoreBinary();
 		}
+	});
+
+	test('story 69 NODE_ACTION / INLINE / NO_FILE: the node files go with the model; the action opens the .blobl in the YAML\'s group, never the graph\'s', async () => {
+		fs.writeFileSync(path.join(dir, 'node69.clean.blobl'), 'root = this\n');
+		const text = [
+			'input:',
+			'  stdin: {}',
+			'pipeline:',
+			'  processors:',
+			'    - label: clean69',
+			'      mapping: \'from "./node69.clean.blobl"\'',
+			'    - label: inline69',
+			'      mapping: root = this',
+			'    - label: gone69',
+			'      mapping: \'from "./gone69.blobl"\'',
+			'output:',
+			'  stdout: {}',
+			'',
+		].join('\n');
+		const { doc, editor, handle } = await withGraph('node69.yaml', text);
+		const snapshot = handle.posted.filter((m) => m.type === 'snapshot').at(-1);
+		assert.ok(snapshot?.type === 'snapshot');
+		assert.deepStrictEqual(snapshot.nodeFiles, { 'label:clean69': 'node69.clean.blobl' });
+		const graphColumn = handle.panel.viewColumn;
+		assert.notStrictEqual(graphColumn, editor.viewColumn);
+		// An inline or missing file's node: nothing opens.
+		for (const nodeId of ['label:inline69', 'label:gone69', 'label:nope']) {
+			await handle.receive({ type: 'openFileRequested', nodeId });
+		}
+		await settle();
+		assert.ok(!vscode.workspace.textDocuments.some((d) => d.uri.fsPath.endsWith('gone69.blobl')), 'nothing opens');
+		await handle.receive({ type: 'openFileRequested', nodeId: 'label:clean69' });
+		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === path.join(dir, 'node69.clean.blobl'), 5_000));
+		assert.strictEqual(vscode.window.activeTextEditor?.viewColumn, editor.viewColumn, 'in the YAML\'s group');
+		assert.strictEqual(handle.panel.viewColumn, graphColumn, 'the graph stays where it is');
+		// An edit that makes the mapping inline sends the node files without it.
+		const count = handle.posted.length;
+		const at = doc.getText().indexOf('\'from "./node69.clean.blobl"\'');
+		await replace(doc, at, at + '\'from "./node69.clean.blobl"\''.length, 'root = 1');
+		assert.ok(await waitFor(() => handle.posted.slice(count).some((m) => m.type === 'nodeFiles'), 10_000), JSON.stringify(handle.posted.slice(count).map((m) => m.type)));
+		const files = handle.posted.slice(count).find((m) => m.type === 'nodeFiles');
+		assert.deepStrictEqual(files, { type: 'nodeFiles', byId: {} });
+		await doc.save();
+	});
+
+	test('story 69 PREVIEW: the node action on a YAML open as a preview tab does not replace it; its graph stays open', async () => {
+		fs.writeFileSync(path.join(dir, 'preview69.clean.blobl'), 'root = this\n');
+		const file = path.join(dir, 'preview69.yaml');
+		fs.writeFileSync(file, [
+			'input:',
+			'  stdin: {}',
+			'pipeline:',
+			'  processors:',
+			'    - label: preview69',
+			'      mapping: \'from "./preview69.clean.blobl"\'',
+			'output:',
+			'  stdout: {}',
+			'',
+		].join('\n'));
+		const doc = await vscode.workspace.openTextDocument(file);
+		const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preview: true });
+		const yamlTab = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs)
+			.find((t) => t.input instanceof vscode.TabInputText && t.input.uri.toString() === doc.uri.toString());
+		assert.strictEqual(yamlTab()?.isPreview, true, 'the YAML is a preview tab');
+		const handle = await showGraph(doc);
+		await handle.receive({ type: 'ready' });
+		assert.strictEqual(yamlTab()?.isPreview, true, 'still a preview tab beside its graph');
+		await handle.receive({ type: 'openFileRequested', nodeId: 'label:preview69' });
+		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === path.join(dir, 'preview69.clean.blobl'), 5_000));
+		assert.strictEqual(vscode.window.activeTextEditor?.viewColumn, editor.viewColumn);
+		await settle();
+		assert.ok(yamlTab(), 'the YAML\'s tab is still open');
+		assert.strictEqual(api().graphPanels.panelFor(doc.uri), handle, 'its graph is still open');
 	});
 });

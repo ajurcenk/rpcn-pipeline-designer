@@ -133,15 +133,44 @@ export class FakeTabGroups implements vscode.TabGroups {
 	}
 }
 
+/** Story 69: a file system watcher whose events a test fires. */
+export class FakeWatcher {
+	readonly created = new vscode.EventEmitter<vscode.Uri>();
+	readonly changed = new vscode.EventEmitter<vscode.Uri>();
+	readonly deleted = new vscode.EventEmitter<vscode.Uri>();
+	readonly onDidCreate = this.created.event;
+	readonly onDidChange = this.changed.event;
+	readonly onDidDelete = this.deleted.event;
+	readonly ignoreCreateEvents = false;
+	readonly ignoreChangeEvents = false;
+	readonly ignoreDeleteEvents = false;
+	disposed = false;
+
+	constructor(readonly glob: string) {}
+
+	dispose(): void {
+		this.disposed = true;
+		this.created.dispose();
+		this.changed.dispose();
+		this.deleted.dispose();
+	}
+}
+
 /** A minimal open text document of `uri` and `text`: what the registries read of one (story 68: a `.blobl` is `bloblang`). */
 export function fakeDocument(uri: vscode.Uri, text = ''): vscode.TextDocument {
 	const languageId = uri.path.endsWith('.blobl') ? 'bloblang' : 'yaml';
-	return { uri, version: 1, isDirty: false, isUntitled: uri.scheme === 'untitled', languageId, getText: () => text } as unknown as vscode.TextDocument;
+	// Story 69: `positionAt` (line breaks at `\n`), for a cursor placed from an offset.
+	const positionAt = (offset: number) => {
+		const before = text.slice(0, Math.max(0, Math.min(offset, text.length)));
+		const line = before.split('\n').length - 1;
+		return new vscode.Position(line, before.length - (before.lastIndexOf('\n') + 1));
+	};
+	return { uri, version: 1, isDirty: false, isUntitled: uri.scheme === 'untitled', languageId, getText: () => text, positionAt } as unknown as vscode.TextDocument;
 }
 
 /** A visible text editor of `document` in `column`. */
 export function fakeEditor(document: vscode.TextDocument, column: vscode.ViewColumn = vscode.ViewColumn.One): vscode.TextEditor {
-	return { document, viewColumn: column, selection: new vscode.Selection(0, 0, 0, 0), selections: [], visibleRanges: [] } as unknown as vscode.TextEditor;
+	return { document, viewColumn: column, selection: new vscode.Selection(0, 0, 0, 0), selections: [], visibleRanges: [], revealRange: () => undefined } as unknown as vscode.TextEditor;
 }
 
 /** What the fake's parts must be: both registries' slices at once, so a member added to a Source is missed here. */
@@ -186,6 +215,10 @@ export class FakePanelSource {
 	readonly disk = new Map<string, string>();
 	/** Story 68: what `showQuickPick` answers with (the items it got); `undefined`: Escape. */
 	quickPick: (items: readonly unknown[]) => unknown = () => undefined;
+	/** Story 69: the file system watchers `createFileSystemWatcher` made, with their globs. */
+	readonly watchers: FakeWatcher[] = [];
+	/** Story 69: the documents `showTextDocument` showed, in order, with their options. */
+	readonly shownDocuments: { readonly uri: vscode.Uri; readonly options: vscode.TextDocumentShowOptions | undefined }[] = [];
 
 	readonly workspace = live({
 		onDidChangeTextDocument: this.changeText.event,
@@ -206,6 +239,11 @@ export class FakePanelSource {
 			return doc ? Promise.resolve(doc) : Promise.reject(new Error(`no document ${String(uri)}`));
 		},
 		applyEdit: () => Promise.resolve(false),
+		createFileSystemWatcher: (glob: vscode.GlobPattern) => {
+			const watcher = new FakeWatcher(String(glob));
+			this.watchers.push(watcher);
+			return watcher as unknown as vscode.FileSystemWatcher;
+		},
 		getWorkspaceFolder: () => undefined,
 		findFiles: () => Promise.resolve([...this.disk.keys()].map((key) => vscode.Uri.parse(key))),
 		asRelativePath: (pathOrUri: string | vscode.Uri) => (typeof pathOrUri === 'string' ? pathOrUri : pathOrUri.path.split('/').pop() ?? ''),
@@ -236,6 +274,7 @@ export class FakePanelSource {
 			if (!doc) {
 				return Promise.reject(new Error(`no document ${document.toString()}`));
 			}
+			this.shownDocuments.push({ uri: doc.uri, options: typeof options === 'object' ? options : undefined });
 			return Promise.resolve(fakeEditor(doc, typeof options === 'object' ? options.viewColumn : options));
 		},
 	} satisfies Omit<FakeWindow, 'visibleTextEditors' | 'activeTextEditor'>, {

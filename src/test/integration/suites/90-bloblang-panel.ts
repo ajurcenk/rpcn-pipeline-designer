@@ -36,7 +36,7 @@ import {
 	ADD_LABEL_TITLE, addLabelPrompt, BLOBLANG_VIEW_TYPE, BloblangPanels, couldNotAddLabel, couldNotMoveSamples, couldNotSaveSamples, deleteSampleMessage,
 	LABEL_PROCESSOR_CHANGED, labelInSamples, labelSamplesNotSaved, labelSamplesUnreadable, SAMPLES_USE_IT, SAMPLES_WAIT_FOR_SAVE,
 	NO_LONGER_THERE, NO_MAPPING_AT_CURSOR, PREVIOUS_FILE_CHANGED, PREVIOUS_NAME_TAKEN, previousDeleted, previousFailed, previousHasNoSample, saveFirst,
-	samplesNotMoved, samplesUnreadable, TEST_MAPPING_COMMAND,
+	OPEN_IMPORTER_COMMAND, PICK_PIPELINE_PLACEHOLDER, samplesNotMoved, samplesUnreadable, TEST_MAPPING_COMMAND,
 	type BloblangPanelHandle, type LabelRequest, type MappingTestRunner,
 } from '../../../adapters/bloblangPanel/panels';
 import { samplesUri, type DeleteFile } from '../../../adapters/bloblangPanel/sampleStore';
@@ -46,6 +46,8 @@ import { INSTALL_GUIDE_URL, type BinaryActions } from '../../../adapters/redpand
 import { WINDOW_SCOPE } from '../../../adapters/redpandaConnect/secretEnv';
 import type { EnvironmentUi } from '../../../adapters/vscode/environmentView';
 import { TEST_MAPPING_LENS_TITLE, testMappingLensTitle } from '../../../adapters/vscode/bloblangLens';
+import { OPEN_IN_PIPELINE_TITLE } from '../../../adapters/vscode/bloblBackLens';
+import { OPEN_BLOBL_COMMAND } from '../../../adapters/vscode/bloblLinks';
 import { LABEL_IN_SAMPLES_ERROR, LABEL_RULE_ERROR, LABEL_TAKEN_ERROR } from '../../../core/labelEdit';
 import { bloblangString } from '../../../core/bloblangRun';
 import { type ExtensionApi } from '../../../extension';
@@ -3602,6 +3604,110 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			const chosen = await panels.testMapping(shared.uri);
 			assert.deepStrictEqual(picks, [['many68a.yaml first68', 'many68b.yaml second68'], ['many68a.yaml first68', 'many68b.yaml second68']]);
 			assert.deepStrictEqual([path.basename(chosen?.uri.fsPath ?? ''), chosen?.panel.title], ['many68b.yaml', 'Bloblang: second68']);
+		} finally {
+			panels.dispose();
+		}
+	});
+
+	// Story 69: from a processor whose mapping is `from "<path>"` to the file, and back.
+	const LINKED69 = [
+		'input:',
+		'  stdin: {}',
+		'pipeline:',
+		'  processors:',
+		'    - label: clean69',
+		'      mapping: \'from "./flows69/link69.blobl"\'',
+		'    - mapping: root = this',
+		'    - label: gone69',
+		'      mapping: \'from "./flows69/missing69.blobl"\'',
+		'output:',
+		'  stdout: {}',
+		'',
+	].join('\n');
+	const lensesOf = async (uri: vscode.Uri) => (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', uri)) ?? [];
+	const targetOf = (r: vscode.Location | vscode.LocationLink) => ('targetUri' in r ? r.targetUri : r.uri);
+
+	test('story 69 LINK / NO_FILE / INLINE / LENS: the path is a link and a definition, the processor has an Open lens; a missing file or an inline mapping has none', async () => {
+		const blobl = await openBlobl('flows69/link69.blobl', 'root = this\n');
+		const editor = await open('link69.yaml', LINKED69);
+		const doc = editor.document;
+		const text = doc.getText();
+		const pathAt = (needle: string) => doc.positionAt(text.indexOf(needle) + 3);
+		// LINK: Ctrl+click.
+		const links = ((await vscode.commands.executeCommand<vscode.DocumentLink[]>('vscode.executeLinkProvider', doc.uri)) ?? [])
+			.filter((l) => l.target?.fsPath.endsWith('.blobl'));
+		assert.deepStrictEqual(links.map((l) => [doc.getText(l.range), l.target?.fsPath]), [['./flows69/link69.blobl', blobl.uri.fsPath]]);
+		// LINK: F12; NO_FILE: none on the missing path.
+		const definitions = async (at: vscode.Position) =>
+			((await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', doc.uri, at)) ?? [])
+				.map(targetOf).filter((u) => u.fsPath.endsWith('.blobl')).map((u) => u.fsPath);
+		assert.deepStrictEqual(await definitions(pathAt('./flows69/link69')), [blobl.uri.fsPath]);
+		assert.deepStrictEqual(await definitions(pathAt('./flows69/missing69')), []);
+		// LENS: beside the Test mapping lens of the processor that loads an existing file, only.
+		const lenses = await lensesOf(doc.uri);
+		const open69 = lenses.filter((l) => l.command?.command === OPEN_BLOBL_COMMAND);
+		assert.deepStrictEqual(open69.map((l) => [l.command?.title, l.range.start.line]), [['Open link69.blobl', text.split('\n').findIndex((l) => l.includes('link69.blobl'))]]);
+		assert.strictEqual(lenses.filter((l) => l.command?.command === TEST_MAPPING_COMMAND).length, 3, 'the Test mapping lenses are unchanged');
+		// The lens opens the file in the YAML's group.
+		await vscode.commands.executeCommand(OPEN_BLOBL_COMMAND, ...(open69[0].command?.arguments ?? []));
+		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.toString() === blobl.uri.toString(), 5_000), focusState());
+		assert.strictEqual(vscode.window.activeTextEditor?.viewColumn, editor.viewColumn);
+		// The missing file, once it exists, gets its link and lens.
+		fs.writeFileSync(path.join(dir, 'flows69', 'missing69.blobl'), 'root = 1\n');
+		assert.ok(await waitForAsync(async () => (await lensesOf(doc.uri)).some((l) => l.command?.title === 'Open missing69.blobl'), 5_000));
+		assert.strictEqual(doc.getText(), LINKED69, 'nothing written');
+	});
+
+	test('story 69 BACK_ONE: the .blobl\'s line-1 lens opens the pipeline with the cursor on the mapping line', async () => {
+		const blobl = await openBlobl('flows69/back69.blobl', 'root = this\n');
+		const editor = await open('back69.yaml', IMPORTER('flows69/back69.blobl', 'back69'));
+		let lens: vscode.CodeLens | undefined;
+		assert.ok(await waitForAsync(async () => (lens = (await lensesOf(blobl.uri)).find((l) => l.command?.command === OPEN_IMPORTER_COMMAND)) !== undefined, 10_000));
+		assert.strictEqual(lens!.command?.title, 'Open in back69.yaml › back69');
+		assert.strictEqual(lens!.range.start.line, 0);
+		assert.ok((await lensesOf(blobl.uri)).some((l) => l.command?.title === TEST_MAPPING_LENS_TITLE), 'beside Test mapping');
+		await vscode.window.showTextDocument(blobl, { viewColumn: vscode.ViewColumn.One });
+		await vscode.commands.executeCommand(OPEN_IMPORTER_COMMAND, ...(lens!.command?.arguments ?? []));
+		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.toString() === editor.document.uri.toString(), 5_000), focusState());
+		const mappingLine = editor.document.getText().split('\n').findIndex((l) => l.includes('mapping:'));
+		assert.deepStrictEqual([vscode.window.activeTextEditor!.selection.active.line, vscode.window.activeTextEditor!.selection.active.character], [mappingLine, 0]);
+	});
+
+	test('story 69 BACK_MANY / BACK_NONE: Open in pipeline… and a pick (Escape opens nothing); a .blobl nothing loads has no back lens', async () => {
+		await open('back69a.yaml', IMPORTER('flows69/shared69.blobl', 'first69'));
+		const second = await open('back69b.yaml', IMPORTER('flows69/shared69.blobl', 'second69'));
+		const shared = await openBlobl('flows69/shared69.blobl', 'root = this\n');
+		assert.ok(await waitForAsync(async () => (await lensesOf(shared.uri)).some((l) => l.command?.title === OPEN_IN_PIPELINE_TITLE), 10_000));
+		const lone = await openBlobl('flows69/lone69.blobl', 'root = 1\n');
+		// Test mapping is there at once, before the back lens's scan has ended; ask again once it has.
+		assert.deepStrictEqual((await lensesOf(lone.uri)).map((l) => l.command?.title), [TEST_MAPPING_LENS_TITLE]);
+		await settle();
+		const loneLenses = await lensesOf(lone.uri);
+		assert.deepStrictEqual(loneLenses.map((l) => l.command?.title), [TEST_MAPPING_LENS_TITLE], 'no back lens');
+		const picks: string[][] = [];
+		let choice: number | undefined;
+		const panels = new BloblangPanels({
+			extensionUri: vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri,
+			log: () => undefined,
+			binary: api().redpandaConnect,
+			actions: undefined,
+			storageDir: path.join(dir, 'storage'),
+			detection: api().detection,
+			pickImporter: (list, placeHolder) => {
+				picks.push([placeHolder, ...list.map((i) => `${path.basename(i.uri.fsPath)} ${i.title}`)]);
+				return Promise.resolve(choice === undefined ? undefined : list[choice]);
+			},
+		});
+		try {
+			await vscode.window.showTextDocument(lone, { viewColumn: vscode.ViewColumn.One });
+			await panels.openImporter(shared.uri);
+			await settle();
+			assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), lone.uri.toString(), 'Escape opens nothing');
+			choice = 1;
+			await panels.openImporter(shared.uri);
+			assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.toString() === second.document.uri.toString(), 5_000), focusState());
+			assert.deepStrictEqual(picks.map((p) => p.slice(1)), [['back69a.yaml first69', 'back69b.yaml second69'], ['back69a.yaml first69', 'back69b.yaml second69']]);
+			assert.deepStrictEqual(picks.map((p) => p[0]), [PICK_PIPELINE_PLACEHOLDER, PICK_PIPELINE_PLACEHOLDER]);
 		} finally {
 			panels.dispose();
 		}

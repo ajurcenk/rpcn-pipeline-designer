@@ -595,3 +595,51 @@ describe('ticket 9, GRAPH TOOLBAR', () => {
 		expect(host.querySelector('[role="toolbar"]')).toBeNull();
 	});
 });
+
+describe('NODE_ACTION (story 69): a processor node\'s Open <file> action', () => {
+	const FILES = { [MAPPING]: 'p.clean.blobl' };
+	const openButton = (id: string) => node(id)?.querySelector<HTMLButtonElement>('.rpcn-node-open') ?? null;
+	async function showWithFiles(): Promise<void> {
+		await send({ type: 'snapshot', model: MODEL, nodeStatus: {}, selection: null, hostStatus: { binary: 'ok', schema: 'ok' }, nodeFiles: FILES });
+		await until(() => nodes().length === MODEL.nodes.length && openButton(MAPPING) !== null, 'the graph draws with the action');
+	}
+	it('a button (go-to-file, named, out of the Tab order) on the node that loads a file only; a click posts openFileRequested, never nodeActivated', async () => {
+		await showWithFiles();
+		const button = openButton(MAPPING)!;
+		expect(button.getAttribute('aria-label')).toBe('Open p.clean.blobl');
+		expect(button.title).toBe('Open p.clean.blobl');
+		expect(button.tabIndex).toBe(-1);
+		expect(button.querySelector('.codicon-go-to-file')).not.toBeNull();
+		expect(openButton(LOG)).toBeNull();
+		expect(openButton(INPUT)).toBeNull();
+		vscodeStub.posted.length = 0;
+		await act(async () => {
+			button.click();
+		});
+		expect(vscodeStub.posted).toEqual([{ type: 'openFileRequested', nodeId: MAPPING }]);
+	});
+	it('O on the focused node posts openFileRequested; on a node with no file nothing; the name says the file', async () => {
+		await showWithFiles();
+		expect(label(MAPPING)).toBe('Processor mapping, loads p.clean.blobl');
+		expect(label(LOG)).not.toContain('loads');
+		node(INPUT)!.focus();
+		vscodeStub.posted.length = 0;
+		await press('o');
+		expect(vscodeStub.posted).toEqual([]);
+		for (const key of ['ArrowRight', 'ArrowDown', 'ArrowDown']) {
+			await press(key);
+		}
+		expect(focusedId()).toBe(MAPPING);
+		await press('O');
+		expect(vscodeStub.posted).toEqual([{ type: 'openFileRequested', nodeId: MAPPING }]);
+		// The other keys are unchanged.
+		await press('Enter');
+		expect(vscodeStub.posted.at(-1)).toEqual({ type: 'nodeActivated', nodeId: MAPPING, via: 'keyboard' });
+	});
+	it('a nodeFiles of {} removes the action and the name\'s file', async () => {
+		await showWithFiles();
+		await send({ type: 'nodeFiles', byId: {} });
+		await until(() => openButton(MAPPING) === null, 'the action goes');
+		expect(label(MAPPING)).toBe('Processor mapping');
+	});
+});

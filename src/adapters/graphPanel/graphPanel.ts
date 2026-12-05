@@ -9,22 +9,28 @@
 // Ticket 7.7: each component's figures carry its share and marks (slowest, errors), the same as the tab's.
 // Ticket 9: the toolbar's Open Pipeline Metrics (`metricsRequested`) runs Show Pipeline Metrics on the file.
 // Story 13: its Ask RPCN Assistant (`askAssistantRequested`) runs Ask RPCN Assistant on the file.
+// Story 69: with each model (and in a snapshot) the panel sends, when they changed, the file names of
+// the `.blobl` files its processor nodes load (`nodeFiles`: a mapping only `from "<path>"` of a file on
+// disk, `bloblTargetOf`); a node's Open <file> action (`openFileRequested`) opens that file, found again
+// from the current document, in the file's driving editor group (never the graph's). Only navigation.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { ComponentCatalog } from '../../core/catalogue';
 import { buildPipelineModel, componentPaths, nodeAt } from '../../core/graph';
+import { bloblangProcessors } from '../../core/bloblangProcessors';
 import { nodeFiguresOf } from '../../core/metrics';
 import { nodeStatusOf } from '../../core/nodeStatus';
 import { errorSelection, parseErrorOf } from '../../core/parseError';
 import type { BinaryActions } from '../redpandaConnect/notify';
 import { errorText } from '../../shared/errorText';
 import {
-	parseWebviewMessage, type HostMessage, type HostStatus, type NodeFiguresById, type NodeStatusById, type ParseError, type PipelineModel,
+	parseWebviewMessage, type HostMessage, type HostStatus, type NodeFiguresById, type NodeFilesById, type NodeStatusById, type ParseError, type PipelineModel,
 } from '../../shared/protocol';
 import type { MetricsFeeds, MetricsSubscription, MetricsUpdate } from '../vscode/metricsFeed';
 import { SHOW_METRICS_COMMAND } from '../vscode/metricsPanel';
 import { ASK_ASSISTANT_COMMAND } from '../../shared/assistantProtocol';
+import { bloblTargetOf, type BloblTarget } from '../vscode/bloblLinks';
 import { parsedDocument } from '../vscode/parseCache';
 import { statusDiagnostics } from './status';
 import type { GraphPanelSource } from './groups';
@@ -126,6 +132,9 @@ export class GraphPanel implements GraphPanelHandle {
 	/** The node figures last mapped and sent (in a snapshot or a `nodeFigures`), with its serialisation. */
 	private figures: NodeFiguresById = {};
 	private sentFigures = '{}';
+	/** Story 69: the node files last computed and sent (in a snapshot or a `nodeFiles`), with its serialisation. */
+	private files: NodeFilesById = {};
+	private sentFiles = '{}';
 	private fileUri: vscode.Uri;
 
 	constructor(
@@ -258,6 +267,8 @@ export class GraphPanel implements GraphPanelHandle {
 			} else if (msg?.type === 'askAssistantRequested') {
 				// Story 13: the assistant with this file attached (the command checks it is a pipeline).
 				await vscode.commands.executeCommand(ASK_ASSISTANT_COMMAND, this.uri);
+			} else if (msg?.type === 'openFileRequested') {
+				await this.openFile(msg.nodeId);
 			}
 		} catch (e) {
 			this.fail(e);
@@ -296,6 +307,12 @@ export class GraphPanel implements GraphPanelHandle {
 		// The current figures (GRAPH_REOPENED), only when there are any.
 		const figures = this.figures;
 		this.sentFigures = JSON.stringify(figures);
+		// Story 69: the node files of the current model, else the last ones.
+		if (doc && state.model) {
+			this.files = this.nodeFilesOf(doc, state.model);
+		}
+		const files = this.files;
+		this.sentFiles = JSON.stringify(files);
 		const delivered = await this.post({
 			type: 'snapshot',
 			model,
@@ -304,6 +321,7 @@ export class GraphPanel implements GraphPanelHandle {
 			selection,
 			hostStatus,
 			...(Object.keys(figures).length > 0 ? { nodeFigures: figures } : {}),
+			...(Object.keys(files).length > 0 ? { nodeFiles: files } : {}),
 		});
 		this.statusPosted(seq, serialised, delivered);
 	}
@@ -512,6 +530,70 @@ export class GraphPanel implements GraphPanelHandle {
 		await this.sendStatus(doc, model);
 		// Ticket 7.3: the last reading's figures on the new model's ids (a node gone loses its line).
 		await this.sendFigures();
+		// Story 69: the files its processor nodes load.
+		await this.sendFiles(doc, model);
+	}
+
+	/**
+	 * Story 69: a `.blobl` file was created or deleted: the node files of the current model are sent
+	 * again when they changed. Nothing while the YAML does not parse or the document is closed.
+	 */
+	async filesChanged(): Promise<void> {
+		try {
+			const doc = openDocument(this.uri.toString(), this.source.workspace.textDocuments);
+			const model = doc ? this.state(doc).model : undefined;
+			if (doc && model) {
+				await this.sendFiles(doc, model);
+			}
+		} catch (e) {
+			this.fail(e);
+		}
+	}
+
+	/** Posts `nodeFiles` for `model` when they changed (story 69). */
+	private async sendFiles(doc: vscode.TextDocument, model: PipelineModel): Promise<void> {
+		const files = this.nodeFilesOf(doc, model);
+		this.files = files;
+		const serialised = JSON.stringify(files);
+		if (serialised === this.sentFiles) {
+			return;
+		}
+		this.sentFiles = serialised;
+		await this.post({ type: 'nodeFiles', byId: files });
+	}
+
+	/** By node id, the `.blobl` each processor node of `model` loads (story 69). */
+	private targetsOf(doc: vscode.TextDocument, model: PipelineModel): Map<string, BloblTarget> {
+		const out = new Map<string, BloblTarget>();
+		for (const p of bloblangProcessors(parsedDocument(doc).parsed, model)) {
+			const target = p.id === undefined ? undefined : bloblTargetOf(doc.uri, p);
+			if (p.id !== undefined && target) {
+				out.set(p.id, target);
+			}
+		}
+		return out;
+	}
+
+	/** The file names of `targetsOf` (story 69). */
+	private nodeFilesOf(doc: vscode.TextDocument, model: PipelineModel): NodeFilesById {
+		return Object.fromEntries([...this.targetsOf(doc, model)].map(([id, target]) => [id, target.name]));
+	}
+
+	/**
+	 * Story 69: a node's Open <file> action: the `.blobl` the node's processor loads now, shown in the
+	 * file's driving editor group (else a visible editor's, else column One), focused. An id with no
+	 * such file does nothing.
+	 */
+	private async openFile(nodeId: string): Promise<void> {
+		const doc = await this.document();
+		const model = this.state(doc).model;
+		const target = model ? this.targetsOf(doc, model).get(nodeId) : undefined;
+		if (!target) {
+			return;
+		}
+		const blobl = await this.source.workspace.openTextDocument(target.uri);
+		// Not a preview: it would replace a preview tab of the YAML, and its graph would close with it (TAB_CLOSE).
+		await this.source.window.showTextDocument(blobl, { viewColumn: this.editor()?.viewColumn ?? vscode.ViewColumn.One, preserveFocus: false, preview: false });
 	}
 
 	/** Sends `selection` for the cursor in `model`, unless the webview already has it. */

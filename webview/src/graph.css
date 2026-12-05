@@ -51,6 +51,48 @@ body {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* Story 69: a processor that loads a `.blobl` has an Open <file> button in its bottom-right corner
+   (the status icon keeps the top-right); its name line leaves room for it. */
+.rpcn-node-with-file {
+	position: relative;
+}
+.rpcn-node-with-file .rpcn-node-name,
+.rpcn-node-with-file .rpcn-node-figures,
+.rpcn-node-with-file .rpcn-node-band {
+	padding-right: 16px;
+}
+.rpcn-node-open {
+	position: absolute;
+	right: 2px;
+	bottom: 2px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	cursor: pointer;
+}
+/* Hover: the toolbar hover background; in high contrast (no such background) a dashed
+   contrast-active border instead. A focused button (it is out of the Tab order: a click focuses it)
+   gets the focus ring. */
+.rpcn-node-open:hover {
+	background: var(--vscode-toolbar-hoverBackground, transparent);
+	color: var(--vscode-editor-foreground);
+	outline: 1px dashed var(--vscode-contrastActiveBorder, transparent);
+	outline-offset: -1px;
+}
+.rpcn-node-open:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+.rpcn-node-open .codicon {
+	font-size: 14px;
+}
 /* The figures line of a live run (ticket 7.3, design board 2): muted, one line, tabular digits. */
 .rpcn-node-figures {
 	color: var(--vscode-descriptionForeground);

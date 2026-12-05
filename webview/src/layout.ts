@@ -59,6 +59,8 @@ export interface ViewData extends Record<string, unknown> {
 	readonly slowest?: string;
 	/** Ticket 7.7: the box's component had errors over the window. */
 	readonly metricErrors?: true;
+	/** Story 69: the `.blobl` file name the box's processor loads: its Open <file> action. */
+	readonly file?: string;
 }
 
 /** What a box shows of its node status (DESIGN pipeline-node-error / -warning): a border plus an icon, and the messages on hover. */
@@ -429,12 +431,17 @@ export const NAVIGATION_UNAVAILABLE = 'navigation unavailable while the YAML has
  * "{role} {type}{, label}{, summary, expanded|collapsed}{, has error: message}{, has warning: message}".
  * A component group adds what it holds and its state; the marker is the one drawn on the box.
  * While the YAML does not parse (`broken`, the banner over the last valid graph), the name ends
- * with ", navigation unavailable while the YAML has errors" (F8).
+ * with ", navigation unavailable while the YAML has errors" (F8). Story 69: a processor that loads a
+ * `.blobl` (`file`) adds ", loads {file}" after its name.
  */
-export function nodeAnnouncement(model: PipelineModel, node: PipelineNode, collapsed: boolean, marker: Marker | undefined, broken = false): string {
+export function nodeAnnouncement(model: PipelineModel, node: PipelineNode, collapsed: boolean, marker: Marker | undefined, broken = false, file?: string): string {
 	const parts = [nodeSpokenName(node)];
 	if (node.group === true) {
 		parts.push(collapsedSummary(model, node), collapsed ? 'collapsed' : 'expanded');
+	}
+	// Story 69: the file its Open action opens (the key O).
+	if (file !== undefined) {
+		parts.push(`loads ${file}`);
 	}
 	if (marker) {
 		parts.push(markerSpoken(marker));

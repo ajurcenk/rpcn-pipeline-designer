@@ -24,6 +24,8 @@ import { lintFile } from './adapters/redpandaConnect/lint';
 import { GraphPanels } from './adapters/graphPanel/panels';
 import { BloblangPanels } from './adapters/bloblangPanel/panels';
 import { BloblangLensProvider } from './adapters/vscode/bloblangLens';
+import { BloblBackLensProvider } from './adapters/vscode/bloblBackLens';
+import { BloblLinkProvider, OPEN_BLOBL_COMMAND, openBlobl } from './adapters/vscode/bloblLinks';
 import { SecretVariables } from './adapters/vscode/secrets';
 import { EnvHoverProvider } from './adapters/vscode/envHover';
 import { UnsetVariables } from './adapters/vscode/unsetVariables';
@@ -404,12 +406,21 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 	});
 	// The lens counts each processor's samples (4.16) through the panels' store; it disposes its watchers.
 	const bloblangLens = new BloblangLensProvider(detection, bloblangPanels.samples);
+	// Story 69: a `.blobl`'s back lens, from the processors that load it (its own provider: the scan never holds up Test mapping).
+	const bloblBackLens = new BloblBackLensProvider((blobl) => bloblangPanels.importersOf(blobl), detection);
+	// Story 69: a `from "<path>"` path of an existing file is a link and a definition.
+	const bloblLinks = new BloblLinkProvider(detection);
 	context.subscriptions.push(
 		bloblangPanels,
 		...bloblangPanels.registerCommands(),
 		bloblangLens,
 		// Story 68: a `.blobl` file's lens opens the panel of the processor that loads it.
 		vscode.languages.registerCodeLensProvider([{ language: 'yaml' }, { language: BLOBLANG_LANGUAGE_ID }], bloblangLens),
+		bloblBackLens,
+		vscode.languages.registerCodeLensProvider({ language: BLOBLANG_LANGUAGE_ID }, bloblBackLens),
+		vscode.languages.registerDocumentLinkProvider({ language: 'yaml' }, bloblLinks),
+		vscode.languages.registerDefinitionProvider({ language: 'yaml' }, bloblLinks),
+		vscode.commands.registerCommand(OPEN_BLOBL_COMMAND, (blobl?: unknown, pipeline?: unknown) => openBlobl(blobl, pipeline, log)),
 	);
 
 	// The Environment view (ticket 31): reads the four sources for the active config; writes through the settings and `secrets`.

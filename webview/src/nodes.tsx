@@ -11,6 +11,8 @@
 // box shows the band "SLOWEST · N% of the time" under its figures, with its border and latency in a
 // warning-like theme colour; a box whose component had errors shows an "ERRORS" mark and its errors in
 // an error-like one. Both are text as well as colour, and never AD-17's lint marker classes.
+// Story 69: a component box whose processor loads a `.blobl` (`data.file`) has an Open <file> button
+// (codicon go-to-file) in its bottom-right corner; it only navigates (`OpenFileContext`).
 
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { createContext, useContext, type MouseEvent } from 'react';
@@ -22,6 +24,28 @@ export const ToggleContext = createContext<(id: string) => void>(() => undefined
 
 /** Reports a node's activation (a click), by id. */
 export const ActivateContext = createContext<(id: string) => void>(() => undefined);
+
+/** Story 69: opens the `.blobl` a node's processor loads, by node id. */
+export const OpenFileContext = createContext<(id: string) => void>(() => undefined);
+
+/** Story 69: the Open action's name and tooltip for the file `name`. */
+export function openFileLabel(name: string): string {
+	return `Open ${name}`;
+}
+
+/** Story 69: the Open <file> button (bottom-right; the status icon keeps the top-right). */
+function OpenFileButton({ id, file }: { readonly id: string; readonly file: string }) {
+	const open = useContext(OpenFileContext);
+	const onClick = (event: MouseEvent) => {
+		event.stopPropagation();
+		open(id);
+	};
+	return (
+		<button type="button" className="rpcn-node-open nopan" aria-label={openFileLabel(file)} title={openFileLabel(file)} tabIndex={-1} onClick={onClick}>
+			<span className="codicon codicon-go-to-file" aria-hidden="true" />
+		</button>
+	);
+}
 
 /** The class list of a node's box: `base`, plus its selected modifier when `selected`, plus its marker's. */
 function boxClass(base: string, selected: boolean | undefined, extra = '', marker?: Marker): string {
@@ -70,15 +94,16 @@ function FiguresLine({ figures }: { readonly figures: string }) {
 }
 
 function ComponentView({ data }: NodeProps<ViewNode>) {
-	const { node, selected, marker, figures, slowest, metricErrors } = data;
+	const { node, selected, marker, figures, slowest, metricErrors, file } = data;
 	const base = `${nodeKind(node)}: ${nodeName(node)}`;
 	const marks = [...(slowest !== undefined ? [slowest] : []), ...(metricErrors ? [ERRORS_MARK] : [])];
 	const hover = figures === undefined ? base : `${base}\n${figures}${marks.length > 0 ? `\n${marks.join(' · ')}` : ''}`;
-	const metricsClass = `${slowest !== undefined ? ' rpcn-node-slowest' : ''}${metricErrors ? ' rpcn-node-metric-errors' : ''}`;
+	const metricsClass = `${slowest !== undefined ? ' rpcn-node-slowest' : ''}${metricErrors ? ' rpcn-node-metric-errors' : ''}${file !== undefined ? ' rpcn-node-with-file' : ''}`;
 	return (
 		<div className={boxClass('rpcn-node', selected, ` rpcn-node-${node.role}${metricsClass}`, marker)} title={nodeTitle(hover, marker)}>
 			<Handles node={node} />
 			<MarkerIcon marker={marker} />
+			{file !== undefined && <OpenFileButton id={node.id} file={file} />}
 			<div className="rpcn-node-kind">
 				<span className="rpcn-node-role">{node.role}</span>
 				{node.label !== undefined && <> · <span className="rpcn-node-label">{node.label}</span></>}

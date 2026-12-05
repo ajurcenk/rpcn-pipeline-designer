@@ -3,7 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BloblangPanels, NO_MAPPING_AT_CURSOR, type MappingTestRunner } from '../../../adapters/bloblangPanel/panels';
+import {
+	BloblangPanels, NO_MAPPING_AT_CURSOR, PICK_IMPORTER_PLACEHOLDER, PICK_PIPELINE_PLACEHOLDER, type MappingTestRunner,
+} from '../../../adapters/bloblangPanel/panels';
 import type { BloblImporter } from '../../../adapters/vscode/bloblImporters';
 import type { BloblangHostMessage } from '../../../shared/bloblangProtocol';
 import { FakePanelSource, fakeDocument, fakeEditor } from '../../helpers/fakePanelSource';
@@ -118,6 +120,7 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 	let logs: string[];
 	let importers: BloblImporter[];
 	let picks: (readonly BloblImporter[])[];
+	let placeholders: string[];
 	let pick: (list: readonly BloblImporter[]) => BloblImporter | undefined;
 	let runs: { kind: string; source: string; content: string; cwd: string | undefined; located: unknown }[];
 	let blobl: { uri: vscode.Uri; text: string; doc: vscode.TextDocument };
@@ -127,6 +130,7 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 		logs = [];
 		importers = [];
 		picks = [];
+		placeholders = [];
 		pick = () => undefined;
 		runs = [];
 		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-bloblang-blobl-'));
@@ -145,8 +149,9 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 			source: fake.bloblang,
 			run,
 			findImporters: () => Promise.resolve(importers),
-			pickImporter: (list) => {
+			pickImporter: (list, placeHolder) => {
 				picks.push(list);
+				placeholders.push(placeHolder);
 				return Promise.resolve(pick(list));
 			},
 		});
@@ -262,6 +267,48 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 		assert.ok(handle);
 		assert.deepStrictEqual([handle.uri.toString(), handle.panel.title], [b.toString(), 'Bloblang: tidy']);
 		assert.ok(!fake.textDocuments.some((d) => d.uri.toString() === a.toString()), 'only the chosen config is opened');
+	});
+
+	test('story 69: the Test mapping pick keeps its own placeholder', async () => {
+		importers = [importer(closedConfig('a.yaml')), importer(closedConfig('b.yaml'))];
+		await panels.testMapping(blobl.uri);
+		assert.deepStrictEqual(placeholders, [PICK_IMPORTER_PLACEHOLDER]);
+	});
+
+	test('BACK_ONE (story 69): the back command opens the importing pipeline, the cursor at the start of the mapping line; nothing is written', async () => {
+		const config = closedConfig('p.yaml');
+		const one = importer(config);
+		// The lens names its one importer.
+		await panels.openImporter(blobl.uri, one);
+		const mappingLine = IMPORTING.split('\n').findIndex((l) => l.includes('mapping:'));
+		assert.deepStrictEqual(fake.shownDocuments.map((s) => [s.uri.toString(), s.options?.selection?.start.line, s.options?.selection?.start.character, s.options?.preserveFocus]),
+			[[config.toString(), mappingLine, 0, false]]);
+		assert.deepStrictEqual(picks, [], 'no pick for a named importer');
+		// With no importer named, the finder's one.
+		importers = [one];
+		await panels.openImporter(blobl.uri);
+		assert.strictEqual(fake.shownDocuments.length, 2);
+		assert.strictEqual(fake.shownDocuments[1].options?.selection?.start.line, mappingLine);
+		assert.strictEqual(fake.created.length, 0, 'no panel opens');
+		assert.deepStrictEqual(fs.readdirSync(dir), [], 'nothing written');
+	});
+
+	test('BACK_MANY / BACK_NONE (story 69): a pick with the navigation placeholder, Escape opens nothing; with none nothing opens', async () => {
+		const a = closedConfig('a.yaml');
+		const b = closedConfig('b.yaml', IMPORTING.replace('label: clean', 'label: tidy'));
+		importers = [importer(a), importer(b, PROCESSOR, 'tidy')];
+		await panels.openImporter(blobl.uri);
+		assert.deepStrictEqual(placeholders, [PICK_PIPELINE_PLACEHOLDER]);
+		assert.strictEqual(fake.shownDocuments.length, 0, 'Escape opens nothing');
+		pick = (list) => list[1];
+		await panels.openImporter(blobl.uri);
+		assert.deepStrictEqual(fake.shownDocuments.map((s) => s.uri.toString()), [b.toString()]);
+		importers = [];
+		await panels.openImporter(blobl.uri);
+		assert.strictEqual(fake.shownDocuments.length, 1, 'none: nothing opens');
+		// Not a URI: nothing, and nothing throws.
+		await panels.openImporter('x');
+		assert.strictEqual(fake.shownDocuments.length, 1);
 	});
 
 	test('the command in a .blobl editor tests that file', async () => {

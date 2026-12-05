@@ -117,6 +117,8 @@
 // Esc and the end-of-line hint are in the `.blobl`, and each edit, open or close of the `.blobl` sends
 // the panel a snapshot when it changes what it shows (the webview reruns with Run on change). Its run
 // still uses the pipeline's working directory and settings.
+// Story 69: the `.blobl` back lens's command (`openImporter`) opens the importing pipeline with the
+// cursor on the processor's mapping line, through the same finder and pick (its own placeholder).
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -197,6 +199,12 @@ const SAMPLE_INTENTS: ReadonlySet<string> = new Set([
 const NO_WATCH: vscode.Disposable = { dispose: () => undefined };
 /** The quick pick's placeholder when several processors load a `.blobl` (story 68). */
 export const PICK_IMPORTER_PLACEHOLDER = 'Several processors load this file: pick the one to test';
+
+/** Story 69: the `.blobl` back lens's command: `[blobl, importer?]`. */
+export const OPEN_IMPORTER_COMMAND = 'redpandaConnect.openBloblImporter';
+
+/** Story 69: the back lens's quick pick placeholder when several processors load a `.blobl`. */
+export const PICK_PIPELINE_PLACEHOLDER = 'Several processors load this file: pick the one to open';
 /** How many of a panel's posted messages `posted` keeps (test seam). */
 export const MAX_BLOBLANG_POSTED = 50;
 
@@ -346,7 +354,7 @@ export interface BloblangPanelsOptions {
 	 */
 	readonly findImporters?: (blobl: vscode.Uri) => Promise<readonly BloblImporter[]>;
 	/** Story 68: picks one of several importers; `undefined` on Esc. `undefined`: a quick pick. */
-	readonly pickImporter?: (importers: readonly BloblImporter[]) => Promise<BloblImporter | undefined>;
+	readonly pickImporter?: (importers: readonly BloblImporter[], placeHolder: string) => Promise<BloblImporter | undefined>;
 }
 
 /** Story 68: how a panel stands to a `.blobl` file. */
@@ -1666,6 +1674,7 @@ export class BloblangPanels implements vscode.Disposable {
 	registerCommands(): vscode.Disposable[] {
 		return [
 			vscode.commands.registerCommand(TEST_MAPPING_COMMAND, (uri?: unknown, processorPath?: unknown) => this.testMapping(uri, processorPath)),
+			vscode.commands.registerCommand(OPEN_IMPORTER_COMMAND, (blobl?: unknown, importer?: unknown) => this.openImporter(blobl, importer)),
 		];
 	}
 
@@ -1766,25 +1775,58 @@ export class BloblangPanels implements vscode.Disposable {
 	}
 
 	/** The processors that load `blobl` (story 68): the seam, else the open configs and the workspace's YAML files. */
-	private async importersOf(blobl: vscode.Uri): Promise<readonly BloblImporter[]> {
+	async importersOf(blobl: vscode.Uri): Promise<readonly BloblImporter[]> {
 		if (this.options.findImporters) {
 			return this.options.findImporters(blobl);
 		}
 		return findImporters(blobl, importerSource(this.source.workspace, (uri) => this.options.detection.isDetected(uri), (uri) => this.workingDirectory(uri)));
 	}
 
-	/** Picks one of several importers (story 68): the seam, else a quick pick naming each processor and pipeline. */
-	private async pickImporter(importers: readonly BloblImporter[]): Promise<BloblImporter | undefined> {
+	/**
+	 * Picks one of several importers (story 68): the seam, else a quick pick naming each processor and
+	 * pipeline, with `placeHolder` (story 69: Test mapping's, or the back lens's navigation one).
+	 */
+	private async pickImporter(importers: readonly BloblImporter[], placeHolder = PICK_IMPORTER_PLACEHOLDER): Promise<BloblImporter | undefined> {
 		if (this.options.pickImporter) {
-			return this.options.pickImporter(importers);
+			return this.options.pickImporter(importers, placeHolder);
 		}
 		const items = importers.map((importer) => ({
 			label: importer.title,
 			description: this.source.workspace.asRelativePath(importer.uri, true),
 			importer,
 		}));
-		const picked = await this.source.window.showQuickPick(items, { placeHolder: PICK_IMPORTER_PLACEHOLDER, matchOnDescription: true });
+		const picked = await this.source.window.showQuickPick(items, { placeHolder, matchOnDescription: true });
 		return picked?.importer;
+	}
+
+	/**
+	 * Story 69: the `.blobl` back lens. Opens the pipeline of `importer` (given by a lens naming one),
+	 * else of the one processor that loads `blobl`, else of the one picked when several do (none on
+	 * Esc), with the cursor at the start of that processor's mapping line. With none, nothing opens.
+	 * Never throws.
+	 */
+	async openImporter(blobl?: unknown, importer?: unknown): Promise<void> {
+		try {
+			if (!(blobl instanceof vscode.Uri)) {
+				return;
+			}
+			let chosen = isImporter(importer) ? importer : undefined;
+			if (!chosen) {
+				const importers = await this.importersOf(blobl);
+				chosen = importers.length <= 1 ? importers[0] : await this.pickImporter(importers, PICK_PIPELINE_PLACEHOLDER);
+			}
+			if (!chosen) {
+				return;
+			}
+			const doc = this.documentOf(chosen.uri) ?? await this.source.workspace.openTextDocument(chosen.uri);
+			const processor = bloblangProcessorByPath(bloblangProcessors(parsedDocument(doc).parsed), chosen.path);
+			const at = processor ? new vscode.Position(doc.positionAt(processor.keyRange[0]).line, 0) : new vscode.Position(0, 0);
+			const range = new vscode.Range(at, at);
+			const editor = await this.source.window.showTextDocument(doc, { viewColumn: editorColumn(chosen.uri, this.source), preserveFocus: false, selection: range });
+			editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+		} catch (e) {
+			this.log(`Open in pipeline: ${errorText(e)}`);
+		}
 	}
 
 	/** The open document of the file at `fsPath`, if any (story 68). */
@@ -2094,6 +2136,12 @@ function editorColumnOf(uri: vscode.Uri, source: BloblangPanelsSource): vscode.V
 	}
 	return source.window.visibleTextEditors.find((e) => e.document.uri.toString() === key && e.viewColumn !== undefined)?.viewColumn
 		?? groups.all.find((g) => g.tabs.some((t) => isTextTabOf(t, key)))?.viewColumn;
+}
+
+/** Whether `value` is a `BloblImporter` (a back lens's argument, story 69). */
+function isImporter(value: unknown): value is BloblImporter {
+	const v = value as Partial<BloblImporter> | null | undefined;
+	return typeof v === 'object' && v !== null && v.uri instanceof vscode.Uri && typeof v.path === 'string' && typeof v.title === 'string';
 }
 
 /** The text of the mapping's 1-based `line`; `undefined` past its lines (a final line break starts none). */

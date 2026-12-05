@@ -93,7 +93,7 @@ export function graphTitle(uri: vscode.Uri): string {
 export interface GraphPanelsSource extends PanelSource, GraphPanelSource {
 	readonly workspace: Pick<typeof vscode.workspace,
 		| 'onDidChangeTextDocument' | 'onDidCreateFiles' | 'onDidSaveTextDocument' | 'onWillRenameFiles' | 'onDidRenameFiles'
-		| 'textDocuments' | 'openTextDocument'>;
+		| 'textDocuments' | 'openTextDocument' | 'createFileSystemWatcher'>;
 	readonly window: Pick<typeof vscode.window,
 		| 'onDidChangeTextEditorSelection' | 'onDidChangeActiveTextEditor' | 'onDidChangeVisibleTextEditors'
 		| 'visibleTextEditors' | 'activeTextEditor' | 'tabGroups' | 'createWebviewPanel' | 'showTextDocument'>;
@@ -321,6 +321,14 @@ export class GraphPanels implements vscode.Disposable {
 			}),
 			this.source.workspace.onDidRenameFiles((e) => this.renamed(e.files)),
 		];
+		// Story 69: a node's Open <file> action comes or goes with its `.blobl` on disk.
+		const blobls = this.source.workspace.createFileSystemWatcher('**/*.blobl', false, true, false);
+		const filesChanged = () => {
+			for (const graph of this.panels.values()) {
+				void graph.filesChanged();
+			}
+		};
+		this.subscriptions.push(blobls, blobls.onDidCreate(filesChanged), blobls.onDidDelete(filesChanged));
 		this.shown(this.source.window.visibleTextEditors);
 		this.updateContext();
 	}

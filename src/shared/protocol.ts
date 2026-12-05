@@ -112,6 +112,12 @@ export type NodeFigures =
 /** Node figures by node id; empty while no local run of the config is live. */
 export type NodeFiguresById = Readonly<Record<string, NodeFigures>>;
 
+/**
+ * Story 69: by node id, the file name of the `.blobl` a processor node's mapping loads (only
+ * `from "<path>"`, the file on disk); a node with none is absent.
+ */
+export type NodeFilesById = Readonly<Record<string, string>>;
+
 export type BinaryStatus = 'ok' | 'missing' | 'invalid' | 'unresolved';
 export type SchemaStatus = 'ok' | 'loading' | 'none';
 
@@ -133,6 +139,8 @@ export interface SnapshotMessage {
 	readonly hostStatus: HostStatus;
 	/** The current node figures (ticket 7.3); absent: none. */
 	readonly nodeFigures?: NodeFiguresById;
+	/** Story 69: the files the processor nodes load; absent: none. */
+	readonly nodeFiles?: NodeFilesById;
 }
 
 /** Messages from the host to the webview. */
@@ -148,6 +156,8 @@ export type HostMessage =
 	| { readonly type: 'nodeStatus'; readonly byId: NodeStatusById }
 	/** Ticket 7.3: the figures of each node, beside `nodeStatus` (AD-17); `{}` clears them. */
 	| { readonly type: 'nodeFigures'; readonly byId: NodeFiguresById }
+	/** Story 69: the files the processor nodes load, sent when they changed; `{}` clears them. */
+	| { readonly type: 'nodeFiles'; readonly byId: NodeFilesById }
 	| { readonly type: 'selection'; readonly nodeId: string | null }
 	| ({ readonly type: 'hostStatus' } & HostStatus);
 
@@ -170,7 +180,9 @@ export type WebviewMessage =
 	/** Ticket 9: the toolbar's Open Pipeline Metrics: the tab on the file's source (as Show Pipeline Metrics for it). */
 	| { readonly type: 'metricsRequested' }
 	/** Story 13: the toolbar's Ask RPCN Assistant: the assistant with the file attached (as the command for it). */
-	| { readonly type: 'askAssistantRequested' };
+	| { readonly type: 'askAssistantRequested' }
+	/** Story 69: a node's Open <file> action: the `.blobl` its processor loads, in the YAML's editor group. */
+	| { readonly type: 'openFileRequested'; readonly nodeId: string };
 
 // ---------------------------------------------------------------------------------------------
 // Validators: pure, never throw; the typed message, or `undefined` for anything malformed.
@@ -272,6 +284,10 @@ function isNodeFiguresById(value: unknown): value is NodeFiguresById {
 	return isObject(value) && Object.values(value).every(isNodeFigures);
 }
 
+function isNodeFilesById(value: unknown): value is NodeFilesById {
+	return isObject(value) && Object.values(value).every((v) => isString(v) && v !== '');
+}
+
 const isNodeIdOrNull = (v: unknown): boolean => v === null || isString(v);
 
 function isValidHostMessage(m: Obj): boolean {
@@ -282,7 +298,8 @@ function isValidHostMessage(m: Obj): boolean {
 				&& isNodeStatusById(m.nodeStatus)
 				&& isNodeIdOrNull(m.selection)
 				&& isHostStatus(m.hostStatus)
-				&& isOptional(m.nodeFigures, isNodeFiguresById);
+				&& isOptional(m.nodeFigures, isNodeFiguresById)
+				&& isOptional(m.nodeFiles, isNodeFilesById);
 		case 'model':
 			return isPipelineModel(m.model);
 		case 'parseError':
@@ -291,6 +308,8 @@ function isValidHostMessage(m: Obj): boolean {
 			return isNodeStatusById(m.byId);
 		case 'nodeFigures':
 			return isNodeFiguresById(m.byId);
+		case 'nodeFiles':
+			return isNodeFilesById(m.byId);
 		case 'selection':
 			return isNodeIdOrNull(m.nodeId);
 		case 'hostStatus':
@@ -325,6 +344,8 @@ export function parseWebviewMessage(message: unknown): WebviewMessage | undefine
 			case 'metricsRequested':
 			case 'askAssistantRequested':
 				return { type: message.type };
+			case 'openFileRequested':
+				return isString(message.nodeId) ? { type: 'openFileRequested', nodeId: message.nodeId } : undefined;
 			case 'nodeActivated':
 				return isString(message.nodeId) && (message.via === 'click' || message.via === 'keyboard')
 					? { type: 'nodeActivated', nodeId: message.nodeId, via: message.via }

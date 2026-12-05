@@ -11,12 +11,12 @@
 // (F3): the graph container, the no-binary empty state, or, with no model to draw (loading, no
 // schema, a first open on broken YAML), an empty canvas region.
 // Ticket 9: the graph's toolbar, Open Pipeline Metrics, posts `metricsRequested`. Story 13: its Ask RPCN
-// Assistant posts `askAssistantRequested`.
+// Assistant posts `askAssistantRequested`. Story 69: a node's Open <file> action posts `openFileRequested`.
 
 import '@vscode/codicons/dist/codicon.css';
 import '@xyflow/react/dist/style.css';
 import './graph.css';
-import { StrictMode, useEffect, useReducer, useRef, type KeyboardEvent } from 'react';
+import { StrictMode, useCallback, useEffect, useReducer, useRef, type KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { parseHostMessage, type ParseError } from '../../src/shared/protocol';
 import { Graph } from './Graph';
@@ -114,6 +114,8 @@ export function App() {
 	const [{ view, live }, dispatch] = useReducer(reduceLive, INITIAL_LIVE_VIEW);
 	// Whether keyboard focus was in the graph when it unmounted, so it returns when it draws again (F5).
 	const graphFocus = useRef(false);
+	// Story 69: one callback for the mount, so the drawn nodes keep their identity across host messages.
+	const openFile = useCallback((nodeId: string) => post({ type: 'openFileRequested', nodeId }), []);
 	useEffect(() => {
 		const onMessage = (event: MessageEvent<unknown>) => {
 			const message = parseHostMessage(event.data);
@@ -146,6 +148,8 @@ export function App() {
 					selection={view.selection}
 					nodeStatus={view.nodeStatus}
 					nodeFigures={view.nodeFigures}
+					nodeFiles={view.nodeFiles}
+					onOpenFile={openFile}
 					onActivate={(nodeId, via) => post({ type: 'nodeActivated', nodeId, via })}
 					onFocusEditor={() => post({ type: 'focusEditorRequested' })}
 					onOpenMetrics={() => post({ type: 'metricsRequested' })}

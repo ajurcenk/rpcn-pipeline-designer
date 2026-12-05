@@ -92,6 +92,14 @@ components:
     border: '2px solid {colors.warning-border}'
     icon: 'codicon-warning in {colors.warning}'
     note: 'Error wins when a node has both'
+  pipeline-node-open-file:
+    # Story 69: a processor that loads a `.blobl`; only navigates.
+    icon: 'codicon-go-to-file, 14px, in {colors.on-surface-muted}'
+    size: '18px x 18px, no border, transparent, radius {rounded.sm}'
+    position: 'bottom-right corner, 2px in (the status icon keeps the top-right); the name, figures and band lines keep 16px on the right for it'
+    hover: 'background var(--vscode-toolbar-hoverBackground), icon {colors.on-surface}; high contrast: 1px dashed var(--vscode-contrastActiveBorder) outline'
+    focus: '1px solid {colors.focus} outline (out of the Tab order; the key O on the focused node is the keyboard path)'
+    label: 'Open <file name> (accessible name and tooltip)'
   group-box:
     background: 'transparent'
     border: '1px solid {colors.group-border}'
@@ -202,6 +210,7 @@ Corners are `{rounded.md}` on nodes and group boxes and `{rounded.sm}` on the ba
 - **Pipeline node.** Shows a codicon `[ASSUMPTION: Codicons for all icons]`, the component type as the title, and the `label` (if set) as a muted subtitle `[ASSUMPTION]`. The selected state uses VS Code's list-selection tokens, and the focused state adds a `{colors.focus}` outline.
 - **Pipeline node (error).** A 2px `{colors.error-border}` border plus a `codicon-error` in the node's top-right corner. Never signal by color alone. Mock: [mockups/key-editor-and-graph.html](mockups/key-editor-and-graph.html).
 - **Pipeline node (warning).** A 2px `{colors.warning-border}` border plus a `codicon-warning` (distinct from the error icon) in the same top-right position. Error treatment wins if both apply. Mock: [mockups/key-editor-and-graph.html](mockups/key-editor-and-graph.html).
+- **Pipeline node (Open file).** A processor whose mapping loads a `.blobl` has a small `codicon-go-to-file` button (18px, muted icon) in its bottom-right corner, named and titled "Open <file name>"; hover gives the toolbar hover background (a dashed contrast-active outline in high contrast), focus the `{colors.focus}` outline. Story 69.
 - **Group box.** For `switch`, `branch`, `try`/`catch`, `workflow`, and brokers: a transparent box with a `{colors.group-border}` outline and a header row (chevron codicon + block type). Children are nested inside.
 - **Graph edge.** A `{colors.edge}` stroke. Edges have no labels, except `switch` cases, which show the case index or `check` excerpt in `{typography.code}` `[ASSUMPTION]`.
 - **Invalid-YAML banner.** A full-width strip across the top of the graph panel, using banner tokens and a `codicon-warning`. Mock: alt state in [mockups/key-editor-and-graph.html](mockups/key-editor-and-graph.html).

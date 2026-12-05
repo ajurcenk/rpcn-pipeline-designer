@@ -25,17 +25,19 @@
 // Node figures (ticket 7.3): each component box shows the figures line the host mapped for it
 // (`markFigures`, node identity kept when its line is unchanged). The graph is laid out again only
 // when figures start or stop (the boxes are taller while a run is live), never on each reading.
+// Story 69: a component box whose processor loads a `.blobl` (`nodeFiles`) gets an Open <file> button
+// (`onOpenFile`), and `O` on the focused node does the same; its name adds ", loads <file>".
 
 import { Background, ReactFlow, type AriaLabelConfig, type Edge, type ReactFlowInstance } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MutableRefObject } from 'react';
-import type { ActivationVia, NodeFiguresById, NodeStatusById, PipelineModel } from '../../src/shared/protocol';
+import type { ActivationVia, NodeFiguresById, NodeFilesById, NodeStatusById, PipelineModel } from '../../src/shared/protocol';
 import { ASK_ASSISTANT_LABEL } from '../../src/shared/assistantProtocol';
 import { loadViewState, saveViewState } from './host';
 import {
 	focusChain, focusTarget, hasFigures, highlightDrawn, layout, markFigures, markStatus, motionDuration, nextFocus, nodeAnnouncement, pruneCollapsed,
 	toggleCollapsed, type ArrowKey, type Collapsed, type Drawn, type Figured, type ViewNode,
 } from './layout';
-import { ActivateContext, nodeTypes, ToggleContext } from './nodes';
+import { ActivateContext, nodeTypes, OpenFileContext, ToggleContext } from './nodes';
 import { firstView, GRAPH_NAME } from './state';
 
 /**
@@ -93,7 +95,7 @@ function fitReadable(instance: ReactFlowInstance<ViewNode, Edge>, width: number)
 	});
 }
 
-export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, onFocusEditor, onOpenMetrics, onAskAssistant, describedBy, broken = false, focusReturn }: {
+export function Graph({ model, selection, nodeStatus, nodeFigures, nodeFiles, onOpenFile, onActivate, onFocusEditor, onOpenMetrics, onAskAssistant, describedBy, broken = false, focusReturn }: {
 	readonly model: PipelineModel;
 	/** The node under the cursor in the driving editor (`null`: none). */
 	readonly selection: string | null;
@@ -101,6 +103,10 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, o
 	readonly nodeStatus: NodeStatusById;
 	/** Each node's figures, while the config's local run is live (7.3); absent or empty: none. */
 	readonly nodeFigures?: NodeFiguresById;
+	/** Story 69: the `.blobl` each processor node loads; absent or empty: none. */
+	readonly nodeFiles?: NodeFilesById;
+	/** Story 69: a node's Open <file> action (absent: no such action). */
+	readonly onOpenFile?: (nodeId: string) => void;
 	readonly onActivate: (nodeId: string, via: ActivationVia) => void;
 	/** Esc on the graph container (ticket 3.11): the host focuses the YAML editor. */
 	readonly onFocusEditor: () => void;
@@ -246,11 +252,17 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, o
 	}, [focusReturn]);
 	/** The drawn node holding the Tab stop (TAB_IN, MODEL_CHANGE). */
 	const roving = useMemo(() => (laidOut ? focusTarget(laidOut.model, laidOut.collapsed, focused) : undefined), [laidOut, focused]);
-	const named = useMemo(() => highlighted.map((n): ViewNode => ({
-		...n,
-		ariaLabel: nodeAnnouncement(laidOut!.model, n.data.node, n.data.collapsed === true, n.data.marker, broken),
-		domAttributes: { tabIndex: n.id === roving ? 0 : -1 },
-	})), [highlighted, laidOut, roving, broken]);
+	/** Story 69: the file a drawn node's action opens: a component box's, with an action to run. */
+	const fileOf = useCallback((n: ViewNode) => (onOpenFile && n.type === 'component' ? nodeFiles?.[n.id] : undefined), [nodeFiles, onOpenFile]);
+	const named = useMemo(() => highlighted.map((n): ViewNode => {
+		const file = fileOf(n);
+		return {
+			...n,
+			...(file !== undefined ? { data: { ...n.data, file } } : {}),
+			ariaLabel: nodeAnnouncement(laidOut!.model, n.data.node, n.data.collapsed === true, n.data.marker, broken, file),
+			domAttributes: { tabIndex: n.id === roving ? 0 : -1 },
+		};
+	}), [highlighted, laidOut, roving, broken, fileOf]);
 
 	/** Keeps the node in view, at the current zoom, when focus lands on it off screen. */
 	const reveal = useCallback((id: string) => {
@@ -367,6 +379,13 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, o
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
 			container.current?.focus();
+		} else if (event.key === 'o' || event.key === 'O') {
+			// Story 69: the node's Open <file> action.
+			const drawn = named.find((n) => n.id === id);
+			if (drawn?.data.file !== undefined && onOpenFile) {
+				event.preventDefault();
+				onOpenFile(id);
+			}
 		}
 	};
 
@@ -393,6 +412,7 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, o
 				{laidOut && (
 					<ToggleContext.Provider value={toggle}>
 						<ActivateContext.Provider value={(id) => onActivate(id, 'click')}>
+						<OpenFileContext.Provider value={(id) => onOpenFile?.(id)}>
 							<ReactFlow
 								nodes={named}
 								edges={laidOut.edges}
@@ -419,6 +439,7 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, onActivate, o
 							>
 								<Background />
 							</ReactFlow>
+						</OpenFileContext.Provider>
 						</ActivateContext.Provider>
 					</ToggleContext.Provider>
 				)}

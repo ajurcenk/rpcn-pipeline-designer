@@ -443,6 +443,10 @@ describe('KEYBOARD (ticket 11)', () => {
 		expect(nodeAnnouncement(model, byId.get(SW)!, true, undefined)).toBe('Processor switch, 2 cases, collapsed');
 		expect(nodeAnnouncement(model, byId.get(SW)!, false, undefined)).toBe('Processor switch, 2 cases, expanded');
 		expect(nodeAnnouncement(model, byId.get(CASE1)!, false, undefined)).toBe('Case 1');
+		// Story 69: a processor that loads a `.blobl` names it after its name, before its marker.
+		expect(nodeAnnouncement(model, byId.get(MAPPING)!, false, undefined, false, 'p.clean.blobl')).toBe('Processor mapping, loads p.clean.blobl');
+		expect(nodeAnnouncement(model, byId.get(MAPPING)!, false, { severity: 'error', messages: ['x'] }, false, 'p.clean.blobl'))
+			.toBe('Processor mapping, loads p.clean.blobl, has error: x');
 		// F8_BROKEN: while the YAML does not parse, every name ends with the note, after the marker.
 		expect(nodeAnnouncement(model, byId.get(MAPPING)!, false, { severity: 'error', messages: ['field x is required'] }, true))
 			.toBe('Processor mapping, has error: field x is required, navigation unavailable while the YAML has errors');
