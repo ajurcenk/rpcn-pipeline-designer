@@ -3,7 +3,7 @@ title: 'A pipeline''s own resources file beside it is passed to lint, Run and De
 type: 'feature'
 ticket: '71'
 created: '2026-12-05'
-status: 'built'
+status: done
 baseline_revision: 'b59ccaa237a0938adad42c2d44ab1c52028bd9d5'
 route: 'full'
 route_source: 'auto'
