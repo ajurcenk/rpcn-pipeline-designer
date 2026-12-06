@@ -200,13 +200,18 @@ Waiting on the model with nothing happening for 30 seconds, the turn adds "Still
 - `python3 -I -c <code>` reading the output of an earlier program in the pipeline (its code is not checked).
 - the skills' own check, `uv run <the skills copy>/…/rpcn_check.py <subcommand> …`, when the call is not in its plain form (for example with `2>&1 | head`). It is remembered as `rpcn_check <subcommand>`, such as "Allow `rpcn_check lint` for this session". Its script must be an absolute path into the skills copy in use. The plain form runs without asking, as before.
 
+Two more shapes can be remembered:
+
+- a command that writes only into the assistant's own temporary folder (its `TMPDIR`, in the extension's storage) with `>` or `>>`, for example `printf '%s\n' 'x' > "$TMPDIR/a.jsonl"`. The target may be `$TMPDIR/…`, `~/…` or an absolute path, and must resolve inside the folder (`..` and symlinks followed). It is remembered as `printf > TMPDIR` (`>` and `>>` alike). An argument `$TMPDIR/…` inside the folder is accepted as a workspace path is (`cat "$TMPDIR/a.jsonl"`); any other variable still always asks;
+- a chain joined by a new line, `;` or `&&` when each part could be remembered on its own: its key is the parts' keys joined with ` ; `, for example "Allow `printf > TMPDIR ; echo` for this session" for a fixture write followed by `echo done`.
+
 These always ask ("This command always asks.", no session choice):
 
-- a command that chains (`;`, `&&`, `||`, `&`, a new line) or substitutes (`` ` ``, `$(…)`, `<(…)`, `>(…)`);
-- one that redirects to or from a file (`>`, `>>` except to `/dev/null`, `<`);
+- a command that chains with `||` or `&`, or with a new line, `;` or `&&` and a part that always asks, or that substitutes (`` ` ``, `$(…)`, `<(…)`, `>(…)`);
+- one that redirects to or from a file (`>`, `>>`, `2>` or `&>` except to `/dev/null`, `<`), apart from `>` and `>>` into the assistant's temporary folder;
 - one that starts with a variable assignment (`PATH=… grep`, `env VAR=… cat`);
-- one with an argument that is a path outside the workspace folder and the skills (`~`, `/etc/…`, `../…`) or that expands a variable (`$HOME`);
-- a program given by a path that is in the workspace folder or does not exist, or any program not listed above;
+- one with an argument that is a path outside the workspace folder and the skills (`~`, `/etc/…`, `../…`) or that expands a variable (`$HOME`), except a `$TMPDIR/…` inside the assistant's temporary folder;
+- a program given by a path that is in the workspace folder or the assistant's temporary folder, or does not exist, or any program not listed above;
 - `rpk connect run`, `--watch`, `blobl server`, `tail -f`, `sort -o`/`-T`/`--compress-program`, `uniq <in> <out>`, `wc --files0-from`, and `jq --rawfile`, `--slurpfile` or `--args`;
 - a write under `.git/` or `.vscode/`, or to `.envrc` or a `.env*` file, even after Allow for this session for that tool.
 

@@ -548,6 +548,153 @@ suite('assistant rules (story 8.1)', () => {
 		assert.deepStrictEqual(asked, { kind: 'ask', sessionKey: 'rpcn_check lint' });
 	});
 
+	test('story 70: a redirect into the run\'s TMPDIR is keyed "> TMPDIR"; a chain of keyed parts is keyed with " ; "; anything else as before', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp', '4242');
+		fs.mkdirSync(tmp, { recursive: true });
+		// A symlink inside the folder that points out of it.
+		fs.symlinkSync(root, path.join(tmp, 'out'));
+		fs.writeFileSync(path.join(tmp, 'rpk'), '#!/bin/sh\n', { mode: 0o755 });
+		fs.symlinkSync(path.join(root, 'nowhere', 'x'), path.join(tmp, 'dangle'));
+		const tilde = `~/${path.relative(root, tmp)}`;
+		const table: [string, string | null][] = [
+			// TMP_REDIRECT: absolute, `~/…`, `$TMPDIR/…` (unquoted, in double quotes, braced); `>` and `>>` share one key.
+			[`printf '%s\\n' 'x' > ${path.join(tmp, 'a.jsonl')}`, 'printf > TMPDIR'],
+			[`printf '%s\\n' 'x' >> ${path.join(tmp, 'a.jsonl')}`, 'printf > TMPDIR'],
+			[`printf '%s\\n' 'x' > ${tilde}/a.jsonl`, 'printf > TMPDIR'],
+			['printf \'%s\\n\' \'x\' > $TMPDIR/a.jsonl', 'printf > TMPDIR'],
+			['printf \'%s\\n\' \'x\' >> "$TMPDIR/a.jsonl"', 'printf > TMPDIR'],
+			['printf x > "${TMPDIR}"/sub/a.jsonl', 'printf > TMPDIR'],
+			['printf x >$TMPDIR/a', 'printf > TMPDIR'],
+			['echo x > $TMPDIR/a 2>/dev/null', 'echo > TMPDIR'],
+			['cat a.yaml | jq . > $TMPDIR/a.json', 'cat | jq > TMPDIR'],
+			[`uv run ${script} lint a.yaml > $TMPDIR/lint.json`, 'rpcn_check lint > TMPDIR'],
+			// USER_COMMAND: the user's exact command (a redirect, a newline, `echo done`).
+			['printf \'%s\\n\' \'not a json payload\' > $TMPDIR/nonjson.jsonl\necho done', 'printf > TMPDIR ; echo'],
+			[`printf '%s\\n' 'not a json payload' > ${path.join(tmp, 'nonjson.jsonl')}\necho done`, 'printf > TMPDIR ; echo'],
+			// OUTSIDE: the workspace, .git/, .vscode/, the home folder, /tmp, a relative path.
+			[`echo x > ${path.join(ws, 'a.jsonl')}`, null],
+			['echo x > a.jsonl', null],
+			[`echo x > ${path.join(ws, '.git', 'hooks', 'pre-commit')}`, null],
+			[`echo x > ${path.join(ws, '.vscode', 'tasks.json')}`, null],
+			['echo x > ~/a.jsonl', null],
+			['echo x > /tmp/a.jsonl', null],
+			[`echo x > ${path.dirname(tmp)}/a.jsonl`, null],
+			// ESCAPE: `..`, a symlink out of the folder, a quoted `~`, another variable, a glob.
+			['echo x > $TMPDIR/../x', null],
+			[`echo x > ${path.join(tmp, '..', 'x')}`, null],
+			['echo x > $TMPDIR/out/x', null],
+			[`echo x > "${tilde}/a"`, null],
+			['echo x > \'$TMPDIR/a\'', null],
+			['echo x > $TMPDIR/$NAME', null],
+			['echo x > $HOME/a', null],
+			['echo x > ${TMPDIR:-/etc}/a', null],
+			['echo x > $TMPDIRX/a', null],
+			['echo x > $TMPDIR/*', null],
+			// Other redirects into the folder: only `>` and `>>`.
+			['echo x 2> $TMPDIR/err', null],
+			['echo x &> $TMPDIR/out', null],
+			['cat < $TMPDIR/a', null],
+			// The program list is unchanged: a program off it, `tee`, a redirect does not help.
+			['rm -rf x > $TMPDIR/a', null],
+			['tee $TMPDIR/a', null],
+			['curl https://example.com > $TMPDIR/a', null],
+			// A program the agent wrote into the folder is not the program it is named after.
+			[`${path.join(tmp, 'rpk')} connect list`, null],
+			['$TMPDIR/rpk connect list', null],
+			['printf \'input: {}\' | timeout 60 rpk connect run x.yaml > $TMPDIR/out', null],
+			// CHAIN_OK: a newline, `;` or `&&`, every part keyed.
+			['ls && echo x', 'ls ; echo'],
+			['ls; wc -l f', 'ls ; wc'],
+			['ls ;wc -l f;', 'ls ; wc'],
+			['ls\n\necho x\n', 'ls ; echo'],
+			['rpk connect list | python3 -I -c "x" && echo done', 'rpk connect list | python3 ; echo'],
+			[`uv run ${script} lint a.yaml 2>&1 | head -5; echo done`, 'rpcn_check lint ; echo'],
+			// CHAIN_BAD: `||`, `&`, a part off the list or with no key, substitutions.
+			['ls || rm x', null],
+			['ls & rm x', null],
+			['ls; rm x', null],
+			['ls; $(x)', null],
+			['ls; echo `id`', null],
+			['ls && cat <(echo x)', null],
+			['ls && echo x >(cat)', null],
+			['ls\nrm x', null],
+			['ls && echo x > ~/a', null],
+			['ls; FOO=1 cat a', null],
+			['ls; cat /etc/passwd', null],
+			// A line continuation is no newline: `ls rm`, one command.
+			['ls \\\nrm', 'ls'],
+			['ls # \'\nrm -rf x\n\'', null],
+			['echo "a\nb" # x', null],
+			['echo "unterminated; ls', null],
+			// TMP_ARG: a `$TMPDIR` (or absolute, or `~/…`) argument inside the folder; another `$VAR` still none.
+			['cat $TMPDIR/a.jsonl', 'cat'],
+			['wc -l "$TMPDIR/a"', 'wc'],
+			[`cat ${path.join(tmp, 'a.jsonl')}`, 'cat'],
+			[`head -n 3 ${tilde}/a.jsonl`, 'head'],
+			['cat $TMPDIR/../a', null],
+			['cat $TMPDIR/out/a', null],
+			['cat $HOME/a', null],
+			['cat "$TMPDIR/$X"', null],
+			['cat $TMPDIR/a $X', null],
+			[`uv run ${script} lint $TMPDIR/x.yaml | head`, 'rpcn_check lint'],
+			// Review: a line continuation is deleted, as bash does: an escape through it is caught.
+			['printf x > $TMPDIR/..\\\n/x', null],
+			[`printf x > ${tmp}/..\\\n/x`, null],
+			['printf x > "$TMPDIR/..\\\n/x"', null],
+			['cat $TMPDIR/..\\\n/x', null],
+			[`cat ${ws}/..\\\n/../etc/passwd`, null],
+			// Review: quoting that expands nothing is no `$TMPDIR`.
+			['printf x > $\'TMPDIR\'/a', null],
+			['printf x > $"TMPDIR"/a', null],
+			['printf x > "$"TMPDIR/a', null],
+			// Review: `printf -v` assigns a variable (TMPDIR too).
+			['printf -v TMPDIR \'\\x2fetc\'\nprintf x > $TMPDIR/a', null],
+			['printf -v X y', null],
+			// Review: a dangling symlink in the folder that points out.
+			['echo x > $TMPDIR/dangle', null],
+			[`echo x > ${path.join(tmp, 'dangle')}`, null],
+			// QUOTED: `;`, `&&` or a newline inside quotes is one command, as before.
+			['grep -rn "a;b" x.yaml', 'grep'],
+			["grep 'a && b' x.yaml", 'grep'],
+			['printf \'a\nb\' > $TMPDIR/a', 'printf > TMPDIR'],
+			['echo a\\;b', 'echo'],
+		];
+		for (const [command, key] of table) {
+			assert.strictEqual(shellKey(command, ws, skills, root, tmp), key, JSON.stringify(command));
+		}
+		// Review: a folder path with a space (macOS's `Application Support`): unquoted `$TMPDIR` is split by bash (no key), quoted it is one path.
+		const spaced = path.join(root, 'storage', 'Application Support', 'tmp');
+		fs.mkdirSync(spaced, { recursive: true });
+		for (const [command, key] of [
+			['printf x > $TMPDIR/a', null], ['printf x > "$TMPDIR/a"', 'printf > TMPDIR'], ['printf x > "$TMPDIR"/a', 'printf > TMPDIR'],
+			['cat $TMPDIR/a', null], ['cat "$TMPDIR/a"', 'cat'],
+		] as [string, string | null][]) {
+			assert.strictEqual(shellKey(command, ws, skills, root, spaced), key, `spaced: ${command}`);
+		}
+		// NO_TMP: without the folder, every row is as before (a redirect to a file and a chain always ask).
+		for (const [command] of table) {
+			const before = shellKey(command, ws, skills, root);
+			assert.ok(before === null || !before.includes('TMPDIR') && !before.includes(' ; '), JSON.stringify(command));
+		}
+		for (const command of ['printf \'%s\\n\' \'x\' > $TMPDIR/a.jsonl', `echo x > ${path.join(tmp, 'a')}`, 'ls && echo x', 'ls; wc -l f', 'cat $TMPDIR/a.jsonl', 'printf \'x\' > $TMPDIR/a\necho done']) {
+			assert.strictEqual(shellKey(command, ws, skills, root), null, `no folder: ${command}`);
+		}
+		// Through `decide`: a run with its folder gets the key; still an ask (no new allow); without one, none.
+		const tester = { ...ctx(), skill: 'rpcn-test', agentTmpDir: tmp };
+		const user = `printf '%s\\n' 'not a json payload' > ${path.join(tmp, 'nonjson.jsonl')}\necho done`;
+		assert.deepStrictEqual(decide('Bash', { command: user }, tester), { kind: 'ask', sessionKey: 'printf > TMPDIR ; echo' });
+		assert.deepStrictEqual(decide('Bash', { command: user }, ctx()), { kind: 'ask', sessionKey: null });
+		assert.deepStrictEqual(preToolUseDecision('Bash', { command: user }, tester), { decision: 'ask', reason: 'this call asks first' });
+		assert.deepStrictEqual(decide('Bash', { command: `echo x > ${path.join(ws, 'a.jsonl')}` }, tester), { kind: 'ask', sessionKey: null });
+		for (const [command] of table) {
+			assert.strictEqual(decide('Bash', { command }, tester).kind, 'ask', `never a new allow: ${JSON.stringify(command)}`);
+		}
+		// EXPLAIN: still denied.
+		assert.deepStrictEqual(decide('Bash', { command: user }, { ...tester, mode: 'explain' as const }), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT });
+		// Never the exact text: two different fixtures, one key.
+		assert.strictEqual(shellKey('printf a > $TMPDIR/a.jsonl\necho done', ws, skills, root, tmp), shellKey('printf \'%s\' b >> $TMPDIR/b.jsonl\necho ok', ws, skills, root, tmp));
+	});
+
 	test('approvalDetail: the whole command, the URL, the query, or the file', () => {
 		const long = `echo ${'x'.repeat(300)}`;
 		assert.strictEqual(approvalDetail('Bash', { command: long }), long);

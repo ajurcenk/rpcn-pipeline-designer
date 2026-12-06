@@ -4,7 +4,8 @@
 //   - Bash: allowed without asking only for `uv run <script> <subcommand> …` with no shell
 //     metacharacter, where the script is an absolute path that resolves (symlinks followed) to an
 //     `rpcn_check.py` inside the skills copy in use, and every path argument resolves inside the
-//     workspace or the skills. Anything else asks, with its `shellKey` (or none: it always asks).
+//     workspace or the skills. Anything else asks, with its `shellKey` (or none: it always asks). Story 70:
+//     a redirect into the agent's own temporary folder (`> TMPDIR`) and a chain of keyed parts can have one.
 //   - Reads (Read, Glob, Grep) inside the workspace or the skills copy, or the agent's own
 //     `<CLAUDE_CONFIG_DIR>/projects/` (tool results Claude Code spilled there), are allowed without asking;
 //     others ask. Writes there are outside the workspace: denied. Claude Code's own Skill, TodoWrite and ToolSearch are allowed.
@@ -367,7 +368,8 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		if (ctx.mode === 'explain') {
 			return { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT };
 		}
-		return { kind: 'ask', sessionKey: typeof input.command === 'string' ? shellKey(input.command, ctx.workspace, ctx.skillsDir) : null };
+		// Story 70: the run's temporary folder, so a redirect into it (and a chain) can be remembered.
+		return { kind: 'ask', sessionKey: typeof input.command === 'string' ? shellKey(input.command, ctx.workspace, ctx.skillsDir, undefined, ctx.agentTmpDir) : null };
 	}
 	if (WRITE_TOOLS.has(tool)) {
 		// Story 13: an explain run writes nothing, anywhere.
@@ -470,10 +472,13 @@ const REDPANDA_CONNECT_SUBCOMMANDS: ReadonlySet<string> = new Set(CONNECT_SUBCOM
 
 type Token =
 	/** `expands`: it holds a `$` expansion (unquoted or in double quotes). */
-	| { readonly kind: 'word'; readonly text: string; readonly raw: string; readonly expands: boolean }
+	| ({ readonly kind: 'word' } & Word)
 	| { readonly kind: 'pipe' }
-	/** A redirect: its operator, and its target (`undefined`: a dup such as `2>&1`, or an input redirect's file). */
-	| { readonly kind: 'redirect'; readonly op: string; readonly target?: string };
+	/**
+	 * A redirect: its operator, and its target (`undefined`: a dup such as `2>&1`, or an input redirect's
+	 * file). Story 70: the target keeps its `raw` and `expands`, so `~/…` and `$TMPDIR/…` can be read.
+	 */
+	| { readonly kind: 'redirect'; readonly op: string; readonly target?: Word };
 
 /**
  * The command's tokens (quote-aware: single quotes literal, double quotes with `\\` escapes, `\\`
@@ -485,9 +490,11 @@ function tokenize(command: string): Token[] | null {
 	let i = 0;
 	const n = command.length;
 	const isSpace = (c: string) => c === ' ' || c === '\t';
-	const readWord = (): { text: string; raw: string; expands: boolean } | null => {
+	const readWord = (): Word | null => {
 		let text = '';
 		let expands = false;
+		// Story 70: where in `text` each expanding `$` stands (to read a leading `$TMPDIR`).
+		const dollars: number[] = [];
 		const from = i;
 		while (i < n) {
 			const c = command[i];
@@ -499,9 +506,11 @@ function tokenize(command: string): Token[] | null {
 			}
 			if (c === '$') {
 				expands = true;
+				dollars.push(text.length);
 			}
 			if (c === '\\') {
-				if (i + 1 < n) {
+				// Review (story 70): a backslash-newline is a line continuation: bash deletes both.
+				if (i + 1 < n && command[i + 1] !== '\n') {
 					text += command[i + 1];
 				}
 				i += 2;
@@ -532,9 +541,11 @@ function tokenize(command: string): Token[] | null {
 					}
 					if (d === '$') {
 						expands = true;
+						dollars.push(text.length);
 					}
 					if (d === '\\' && i + 1 < n && '"\\$`\n'.includes(command[i + 1])) {
-						text += command[i + 1];
+						// A line continuation inside double quotes too: both deleted.
+						text += command[i + 1] === '\n' ? '' : command[i + 1];
 						i += 2;
 						continue;
 					}
@@ -546,7 +557,10 @@ function tokenize(command: string): Token[] | null {
 			text += c;
 			i++;
 		}
-		return { text, raw: command.slice(from, i), expands };
+		// Review (story 70): the raw word itself starts with the expansion (`$'TMPDIR'`, `$"TMPDIR"` and `"$"TMPDIR` expand nothing).
+		const rawTmp = /^"?\$(?:TMPDIR|\{TMPDIR\})(?=[/"]|$)/.test(command.slice(from, i));
+		const tmp = rawTmp && dollars.length === 1 && dollars[0] === 0 ? /^\$(?:TMPDIR|\{TMPDIR\})(?=\/|$)/.exec(text) : null;
+		return { text, raw: command.slice(from, i), expands, ...(tmp ? { tmpRest: text.slice(tmp[0].length) } : {}) };
 	};
 	while (i < n) {
 		const c = command[i];
@@ -593,7 +607,7 @@ function tokenize(command: string): Token[] | null {
 			if (!target || target.text === '') {
 				return null;
 			}
-			tokens.push({ kind: 'redirect', op, target: target.text });
+			tokens.push({ kind: 'redirect', op, target });
 			continue;
 		}
 		const word = readWord();
@@ -608,14 +622,63 @@ function tokenize(command: string): Token[] | null {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const DURATION = /^\d+(?:\.\d+)?[smhd]?$/;
 
-/** Where a shell key is read: the workspace and the skills copy (paths must stay inside), the home folder (`~`). */
+/**
+ * Where a shell key is read: the workspace and the skills copy (paths must stay inside), the home folder
+ * (`~`), and (story 70) the run's temporary folder (its `TMPDIR`: a redirect into it, or a path or
+ * `$TMPDIR` argument inside it, may be remembered).
+ */
 export interface ShellKeyContext {
 	readonly workspace: string;
 	readonly skillsDir?: string;
 	readonly home?: string;
+	readonly tmpDir?: string;
 }
 
-type Word = { readonly text: string; readonly raw: string; readonly expands: boolean };
+/**
+ * `tmpRest` (story 70): the word is `$TMPDIR` or `${TMPDIR}` (unquoted or in double quotes) with no other
+ * expansion, followed by this rest (`''` or `/…`).
+ */
+type Word = { readonly text: string; readonly raw: string; readonly expands: boolean; readonly tmpRest?: string };
+
+/**
+ * Story 70: whether a word names a path inside the run's temporary folder (`$TMPDIR/…`, `~/…` or
+ * absolute; `..` and symlinks followed, as `isInside` does). No folder, another expansion, a quoted `~`,
+ * a glob or brace character, or a relative path: not.
+ */
+function inTmpDir(w: Word, ctx: ShellKeyContext): boolean {
+	if (ctx.tmpDir === undefined) {
+		return false;
+	}
+	let p: string;
+	if (w.tmpRest !== undefined) {
+		// Review (story 70): unquoted, bash splits `$TMPDIR` on whitespace and globs it: only a plain folder path.
+		if (!w.raw.startsWith('"') && /[\s*?[]/.test(ctx.tmpDir)) {
+			return false;
+		}
+		p = ctx.tmpDir + w.tmpRest;
+	} else if (w.expands) {
+		return false;
+	} else if (w.text.startsWith('~')) {
+		if (!(w.raw === '~' || w.raw.startsWith('~/'))) {
+			return false;
+		}
+		p = expandHome(w.text, ctx.home);
+	} else {
+		p = w.text;
+	}
+	if (/[*?[{]/.test(w.tmpRest ?? p) || !path.isAbsolute(p)) {
+		return false;
+	}
+	if (!isInside(ctx.tmpDir, p)) {
+		return false;
+	}
+	// Review (story 70): a dangling symlink (its target missing, so `realish` keeps the path) is followed by `>`, out of the folder.
+	try {
+		return !(fs.lstatSync(p).isSymbolicLink() && !fs.existsSync(p));
+	} catch {
+		return true;
+	}
+}
 
 /**
  * The words of a stage from its program on, the `timeout <n>` and bare `env` wrappers skipped; `null`
@@ -664,7 +727,8 @@ function programWords(words: readonly Word[], ctx: ShellKeyContext): Word[] | nu
 	}
 	if (program.text.includes('/')) {
 		const abs = expandHome(program.text, ctx.home);
-		if (!path.isAbsolute(abs) || isInside(ctx.workspace, abs)) {
+		// Story 70: nor in the run's temporary folder (the agent writes there with no card).
+		if (!path.isAbsolute(abs) || isInside(ctx.workspace, abs) || (ctx.tmpDir !== undefined && isInside(ctx.tmpDir, abs))) {
 			return null;
 		}
 		try {
@@ -685,7 +749,8 @@ function programWords(words: readonly Word[], ctx: ShellKeyContext): Word[] | nu
  */
 function argStaysInside(arg: Word, ctx: ShellKeyContext): boolean {
 	if (arg.expands) {
-		return false;
+		// Story 70: `$TMPDIR/…` inside the run's temporary folder (any other expansion: no key).
+		return arg.tmpRest !== undefined && inTmpDir(arg, ctx);
 	}
 	const value = arg.text.startsWith('-') && arg.text.includes('=') ? arg.text.slice(arg.text.indexOf('=') + 1) : arg.text;
 	const pathLike = value.startsWith('~') || path.isAbsolute(value) || value.includes('/') || value === '.' || value === '..' || value.startsWith('../');
@@ -696,7 +761,8 @@ function argStaysInside(arg: Word, ctx: ShellKeyContext): boolean {
 		return false;
 	}
 	const abs = path.resolve(ctx.workspace, expandHome(value, ctx.home));
-	return isInside(ctx.workspace, abs) || (ctx.skillsDir !== undefined && isInside(ctx.skillsDir, abs));
+	return isInside(ctx.workspace, abs) || (ctx.skillsDir !== undefined && isInside(ctx.skillsDir, abs))
+		|| (ctx.tmpDir !== undefined && inTmpDir({ text: abs, raw: abs, expands: false }, ctx));
 }
 
 /** The leading words of `args` that are no option, at most `max`. */
@@ -752,6 +818,9 @@ function stageKey(words: readonly string[], index: number): string | null {
 		case 'uniq':
 			// `uniq <in> <out>` writes its second file.
 			return args.filter((a) => !a.startsWith('-')).length > 1 ? null : program;
+		case 'printf':
+			// Review (story 70): `-v VAR` assigns a variable (`TMPDIR` too, for a later part of a chain).
+			return args.some((a) => a.startsWith('-v')) ? null : program;
 		case 'tail':
 			// Following never ends.
 			return hasOption(args, ['-f', '-F', '--follow', '--retry'], 'fF') ? null : program;
@@ -785,6 +854,59 @@ function rpcnCheckKey(words: readonly Word[], ctx: ShellKeyContext): string | nu
 }
 
 /**
+ * Story 70: the parts of a command chained by a newline, `;` or `&&` outside quotes (a backslash escapes
+ * the next character, so a line continuation is no newline), whitespace-only parts dropped; `null` (no
+ * key) on an unterminated quote, or a `#` starting a word outside quotes (a comment can hide a newline in
+ * quotes from this split). `||`, a lone `&` and the rest stay in their part, for `tokenize` to refuse.
+ */
+function splitChain(command: string): string[] | null {
+	const parts: string[] = [];
+	let start = 0;
+	let i = 0;
+	const n = command.length;
+	const wordStart = (at: number) => at === 0 || /[\s;&|<>()]/.test(command[at - 1]);
+	while (i < n) {
+		const c = command[i];
+		if (c === '\\') {
+			i += 2;
+			continue;
+		}
+		if (c === "'") {
+			const end = command.indexOf("'", i + 1);
+			if (end < 0) {
+				return null;
+			}
+			i = end + 1;
+			continue;
+		}
+		if (c === '"') {
+			i++;
+			while (i < n && command[i] !== '"') {
+				i += command[i] === '\\' ? 2 : 1;
+			}
+			if (i >= n) {
+				return null;
+			}
+			i++;
+			continue;
+		}
+		if (c === '#' && wordStart(i)) {
+			return null;
+		}
+		const sep = c === '\n' || c === ';' ? 1 : c === '&' && command[i + 1] === '&' ? 2 : 0;
+		if (sep > 0) {
+			parts.push(command.slice(start, i));
+			i += sep;
+			start = i;
+			continue;
+		}
+		i++;
+	}
+	parts.push(command.slice(start));
+	return parts.filter((p) => p.trim() !== '');
+}
+
+/**
  * Story 8.5: a shell command's session key: each `|` stage's key word (its program's name, after the
  * `timeout <n>` and bare `env` wrappers; `rpk` and `redpanda-connect` with their subcommand), joined with
  * ` | `. `null` (the command always asks): it chains, substitutes or runs in the background, redirects to
@@ -794,21 +916,51 @@ function rpcnCheckKey(words: readonly Word[], ctx: ShellKeyContext): string | nu
  * copy. Never the exact command text. Manual check (8.3): a first stage running the skills' own
  * `rpcn_check.py` (see `rpcnCheckKey`) makes the whole key `rpcn_check <subcommand>` (its later stages
  * must still be read-only filters).
+ *
+ * Story 70, with `tmpDir` (the run's temporary folder, its `TMPDIR`): a `>` or `>>` whose target resolves
+ * inside it (`$TMPDIR/…`, `~/…` or absolute) adds `> TMPDIR` to its stage's key (`printf > TMPDIR`); a path
+ * or `$TMPDIR/…` argument inside it stays inside; and a chain joined by a newline, `;` or `&&` gets its
+ * parts' keys joined with ` ; ` when every part has one. Without `tmpDir`: as before, for every command.
  */
-export function shellKey(command: string, workspace: string, skillsDir?: string, home?: string): string | null {
-	const ctx: ShellKeyContext = { workspace, ...(skillsDir !== undefined ? { skillsDir } : {}), ...(home !== undefined ? { home } : {}) };
+export function shellKey(command: string, workspace: string, skillsDir?: string, home?: string, tmpDir?: string): string | null {
+	const ctx: ShellKeyContext = {
+		workspace, ...(skillsDir !== undefined ? { skillsDir } : {}), ...(home !== undefined ? { home } : {}), ...(tmpDir !== undefined ? { tmpDir } : {}),
+	};
+	if (tmpDir === undefined) {
+		return commandKey(command, ctx);
+	}
+	const parts = splitChain(command);
+	if (!parts || parts.length === 0) {
+		return null;
+	}
+	const keys = parts.map((p) => commandKey(p, ctx));
+	return keys.every((k) => k !== null) ? keys.join(' ; ') : null;
+}
+
+/** Story 70: the marker a redirect into the run's temporary folder adds to its stage's key. */
+const TMP_REDIRECT_KEY = '> TMPDIR';
+
+/** One command's key (no chain; `shellKey` reads a chain part by part). */
+function commandKey(command: string, ctx: ShellKeyContext): string | null {
 	const tokens = tokenize(command);
 	if (!tokens || tokens.length === 0) {
 		return null;
 	}
 	const stages: Word[][] = [[]];
+	// Story 70: the stages with a redirect into the run's temporary folder.
+	const toTmp = new Set<number>();
 	for (const t of tokens) {
 		if (t.kind === 'pipe') {
 			stages.push([]);
 		} else if (t.kind === 'redirect') {
-			if (t.target !== undefined && t.target !== '/dev/null') {
-				return null;
+			if (t.target === undefined || t.target.text === '/dev/null') {
+				continue;
 			}
+			if ((t.op === '>' || t.op === '>>') && inTmpDir(t.target, ctx)) {
+				toTmp.add(stages.length - 1);
+				continue;
+			}
+			return null;
 		} else {
 			stages[stages.length - 1].push(t);
 		}
@@ -823,10 +975,13 @@ export function shellKey(command: string, workspace: string, skillsDir?: string,
 		if (key === null) {
 			return null;
 		}
-		keys.push(key);
+		keys.push(toTmp.has(index) ? `${key} ${TMP_REDIRECT_KEY}` : key);
 	}
 	// Manual check (8.3): the skills' check is remembered by its subcommand alone; its filters must still be read-only.
-	return check ?? keys.join(' | ');
+	if (check !== null) {
+		return toTmp.size > 0 ? `${check} ${TMP_REDIRECT_KEY}` : check;
+	}
+	return keys.join(' | ');
 }
 
 /** The full text of a call that asks, for its card (`undefined`: none beyond the summary): a shell command, a URL, a search query, or the file. */

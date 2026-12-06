@@ -3005,7 +3005,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			fakeApi.turns = commands.map((command) => ({ tool: 'Bash', input: { command } }));
 			assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
 			assert.deepStrictEqual(cards.map((c) => c.sessionKey), [null, null, null, null, 'rpk connect list | python3'], JSON.stringify(cards));
-			assert.deepStrictEqual(commands.map((c) => shellKey(c, ws)), [null, null, null, null, 'rpk connect list | python3'], 'the rules\' key, as the cards got it');
+			assert.deepStrictEqual(commands.map((c) => shellKey(c, ws)), [null, null, null, null, 'rpk connect list | python3'], 'the rules\' key with no skills copy or temporary folder: the same for these commands');
 			commands.forEach((_, i) => assert.ok(fakeApi.results.get(toolUseId(i))?.isError, `denied: ${commands[i]}`));
 			assert.ok(!fs.existsSync(path.join(ws, 'out.txt')));
 			assert.ok(turn().steps.filter((x) => x.mark !== 'info').every((x) => x.mark === 'failed' && x.approval === 'deny'), JSON.stringify(turn().steps));
@@ -3027,6 +3027,33 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			}
 			const row = (i: number) => turn().steps.find((x) => x.id === toolUseId(i));
 			assert.deepStrictEqual([row(0)?.approval, row(1)?.approval], ['session', 'remembered'], JSON.stringify(turn().steps));
+		});
+
+		test('story 70 (fake model): a redirect into the run\'s TMPDIR, then `echo done`, offers its session key; after Allow for this session the same shape runs with no card; a write into the workspace still asks', async () => {
+			// This window's own folder (tmp/<extension host pid>), the shell's TMPDIR.
+			const tmp = path.join(STORAGE_DIR, 'assistant', 'tmp', String(process.pid));
+			const first = 'printf \'%s\\n\' \'not a json payload\' > "$TMPDIR/nonjson.jsonl"\necho done';
+			const second = `printf '%s\\n' '{"a":1}' >> ${path.join(tmp, 'ok.jsonl')}\necho ok`;
+			const outside = `printf x > ${path.join(ws, 'story-70.jsonl')}\necho done`;
+			approveWith = (card) => (card.sessionKey === null ? 'deny' : 'session');
+			fakeApi.turns = [first, second, outside].map((command) => ({ tool: 'Bash', input: { command } }));
+			try {
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards.map((c) => c.sessionKey), ['printf > TMPDIR ; echo', null], JSON.stringify(cards));
+				assert.deepStrictEqual(view().sessionKeys(), ['printf > TMPDIR ; echo']);
+				for (const i of [0, 1]) {
+					const r = fakeApi.results.get(toolUseId(i));
+					assert.ok(r && !r.isError, `ran: ${JSON.stringify(r)}`);
+				}
+				assert.strictEqual(fs.readFileSync(path.join(tmp, 'nonjson.jsonl'), 'utf8'), 'not a json payload\n', 'written in the agent\'s own TMPDIR');
+				assert.strictEqual(fs.readFileSync(path.join(tmp, 'ok.jsonl'), 'utf8'), '{"a":1}\n');
+				assert.ok(fakeApi.results.get(toolUseId(2))?.isError, 'the workspace write was denied');
+				assert.ok(!fs.existsSync(path.join(ws, 'story-70.jsonl')));
+				const row = (i: number) => turn().steps.find((x) => x.id === toolUseId(i));
+				assert.deepStrictEqual([row(0)?.approval, row(1)?.approval, row(2)?.approval], ['session', 'remembered', 'deny'], JSON.stringify(turn().steps));
+			} finally {
+				fs.rmSync(path.join(ws, 'story-70.jsonl'), { force: true });
+			}
 		});
 
 		test('story 8.5 PIPE_KEY, SESSION_HIT, SESSION_MISS, ONCE (fake model): Allow for this session, then the same key runs without a card; another key and Allow once ask again', async () => {
