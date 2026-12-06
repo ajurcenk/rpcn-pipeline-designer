@@ -2,8 +2,10 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as vscode from 'vscode';
 import {
-	ArgsEnvironment, ArgsResult, buildLintCommand, buildRunCommand, commandSettings, definingFolder, describeArgsFailure,
+	ArgsEnvironment, ArgsResult, buildLintCommand, buildRunCommand, commandSettings, defaultArgsEnvironment, definingFolder, describeArgsFailure,
+	ownResourceEntry, ownResourceFileOf, pipelineArgsEnvironment, resolveResourceFiles,
 } from '../../../adapters/redpandaConnect/args';
 import { buildBloblCommandLine } from '../../../adapters/redpandaConnect/commandLine';
 import { BinaryState } from '../../../adapters/redpandaConnect/binary';
@@ -380,5 +382,130 @@ suite('adapters/redpandaConnect args: the env setting (ticket 29)', () => {
 			environment({ envFileSetting: '.env', workspaceFolder: undefined, envSetting: { A: '1' }, envSettingFiles: files }));
 		assert.strictEqual(result.kind, 'unusableSetting');
 		assert.ok(!fs.existsSync(files.dir));
+	});
+});
+
+// Story 71: a pipeline's own `<name>.resources.yaml` beside it, after the setting's files, each once.
+suite('adapters/redpandaConnect args: the pipeline\'s own resources file (story 71)', () => {
+	let dir: string;
+	let flows: string;
+	let pipeline: string;
+	let own: string;
+	const LINT = ['lint', '--deprecated', '--skip-env-var-check'];
+	const RUN = ['run', '--set', 'http.enabled=false'];
+	const resources = (...files: string[]) => files.flatMap((f) => ['--resources', f]);
+
+	setup(() => {
+		dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'own-resources-')));
+		flows = path.join(dir, 'flows');
+		fs.mkdirSync(flows);
+		pipeline = path.join(flows, 'p.yaml');
+		own = path.join(flows, 'p.resources.yaml');
+		fs.writeFileSync(pipeline, 'input:\n  stdin: {}\n');
+		fs.writeFileSync(own, 'cache_resources:\n  - label: c\n    memory: {}\n');
+	});
+
+	teardown(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	test('OWN_FILE: lint and run get --resources <abs>/flows/p.resources.yaml', () => {
+		const env = environment({ workspaceFolder: dir, ownResourceFile: ownResourceFileOf(pipeline) });
+		assert.strictEqual(ownResourceFileOf(pipeline), own);
+		assert.deepStrictEqual(ok(buildLintCommand(standalone, { targets: [pipeline] }, env)).args, [...LINT, ...resources(own), pipeline]);
+		assert.deepStrictEqual(ok(buildRunCommand(standalone, { targets: [pipeline] }, env)).args, [...RUN, ...resources(own), pipeline]);
+	});
+
+	test('YML: a .yml pipeline\'s sibling is .resources.yml (never .resources.yaml)', () => {
+		const yml = path.join(flows, 'q.yml');
+		fs.writeFileSync(path.join(flows, 'q.resources.yaml'), '');
+		assert.strictEqual(ownResourceFileOf(yml), undefined, 'only .resources.yml for a .yml');
+		fs.writeFileSync(path.join(flows, 'q.resources.yml'), '');
+		assert.strictEqual(ownResourceFileOf(yml), path.join(flows, 'q.resources.yml'));
+		assert.strictEqual(ownResourceFileOf(pipeline.replace(/\.yaml$/, '.yml')), undefined, 'p.yml has no p.resources.yml');
+	});
+
+	test('WITH_SETTING: the setting\'s file, its glob\'s matches, then the own file', () => {
+		fs.mkdirSync(path.join(dir, 'shared'));
+		fs.writeFileSync(path.join(dir, 'shared', 'x.yaml'), '');
+		const glob = path.join(dir, 'shared', '*.yaml');
+		const env = environment({ workspaceFolder: dir, resourceFilesSetting: ['a.yaml', glob], ownResourceFile: own });
+		assert.deepStrictEqual(ok(buildRunCommand(standalone, { targets: [pipeline] }, env)).args,
+			[...RUN, ...resources(path.join(dir, 'a.yaml'), glob, own), pipeline]);
+		// The setting's errors as today: a relative entry without a workspace folder fails, own file or not.
+		const bad = buildLintCommand(standalone, { targets: [pipeline] }, environment({ workspaceFolder: undefined, resourceFilesSetting: ['a.yaml'], ownResourceFile: own }));
+		assert.deepStrictEqual(bad, { kind: 'unusableSetting', setting: 'redpandaConnect.resourceFiles', value: 'a.yaml', reason: 'relativePathWithoutWorkspace' });
+	});
+
+	test('DUPLICATE: a setting entry or a glob that already names it: passed once, in the setting\'s place', () => {
+		const literal = environment({ workspaceFolder: dir, resourceFilesSetting: ['flows/p.resources.yaml', 'b.yaml'], ownResourceFile: own });
+		assert.deepStrictEqual(ok(buildLintCommand(standalone, { targets: [pipeline] }, literal)).args,
+			[...LINT, ...resources(own, path.join(dir, 'b.yaml')), pipeline]);
+		const glob = path.join(flows, '*.resources.yaml');
+		const globbed = environment({ workspaceFolder: dir, resourceFilesSetting: [glob], ownResourceFile: own });
+		assert.deepStrictEqual(ok(buildRunCommand(standalone, { targets: [pipeline] }, globbed)).args, [...RUN, ...resources(glob), pipeline]);
+		assert.deepStrictEqual(resolveResourceFiles(globbed), { kind: 'ok', files: [glob] });
+	});
+
+	test('NONE: no sibling file: the arguments exactly as today', () => {
+		fs.rmSync(own);
+		assert.strictEqual(ownResourceFileOf(pipeline), undefined);
+		const base = environment({ workspaceFolder: dir, resourceFilesSetting: ['r.yaml'] });
+		const env = { ...base, ownResourceFile: ownResourceFileOf(pipeline) };
+		assert.deepStrictEqual(ok(buildLintCommand(standalone, { targets: [pipeline] }, env)).args, ok(buildLintCommand(standalone, { targets: [pipeline] }, base)).args);
+		assert.deepStrictEqual(ok(buildRunCommand(standalone, { targets: [pipeline] }, env)).args, [...RUN, ...resources(path.join(dir, 'r.yaml')), pipeline]);
+		assert.deepStrictEqual(pipelineArgsEnvironment(vscode.Uri.file(pipeline)).ownResourceFile, undefined);
+	});
+
+	test('SELF: a *.resources.yaml / .yml file never adds a file for itself; other extensions none', () => {
+		fs.writeFileSync(path.join(flows, 'p.resources.resources.yaml'), '');
+		assert.strictEqual(ownResourceFileOf(own), undefined);
+		assert.strictEqual(ownResourceFileOf(path.join(flows, 'q.resources.yml')), undefined);
+		for (const other of ['p.json', 'p.blobl', 'p', '.yaml']) {
+			assert.strictEqual(ownResourceFileOf(path.join(flows, other), () => true), undefined, other);
+		}
+		assert.strictEqual(pipelineArgsEnvironment(vscode.Uri.file(own)).ownResourceFile, undefined);
+	});
+
+	test('UNTITLED: an untitled or non-file: document, or a relative path, adds nothing', () => {
+		assert.strictEqual(ownResourceFileOf('flows/p.yaml', () => true), undefined);
+		for (const uri of [vscode.Uri.parse('untitled:Untitled-1'), vscode.Uri.parse('untitled:p.yaml'), vscode.Uri.from({ scheme: 'vscode-test-web', path: pipeline })]) {
+			assert.strictEqual(pipelineArgsEnvironment(uri).ownResourceFile, undefined, uri.toString());
+		}
+		assert.strictEqual(pipelineArgsEnvironment(undefined).ownResourceFile, undefined);
+	});
+
+	test('pipelineArgsEnvironment: a file: pipeline gets its own file; defaultArgsEnvironment (Bloblang test run, license check) never does', () => {
+		assert.strictEqual(pipelineArgsEnvironment(vscode.Uri.file(pipeline)).ownResourceFile, own);
+		assert.strictEqual(defaultArgsEnvironment(vscode.Uri.file(pipeline)).ownResourceFile, undefined);
+	});
+
+	test('the own file is escaped as a glob on POSIX when its path holds a metacharacter', function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const odd = path.join(dir, '[client]');
+		fs.mkdirSync(odd);
+		fs.writeFileSync(path.join(odd, 'p.resources.yaml'), '');
+		const ownOdd = ownResourceFileOf(path.join(odd, 'p.yaml'));
+		assert.strictEqual(ownOdd, path.join(odd, 'p.resources.yaml'));
+		assert.deepStrictEqual(resolveResourceFiles(environment({ ownResourceFile: ownOdd })),
+			{ kind: 'ok', files: [path.join(dir, '\\[client]', 'p.resources.yaml')] });
+	});
+	test('DUPLICATE on Windows: a setting entry naming the own file with another drive-letter case: passed once', () => {
+		const own = 'c:\\ws\\flows\\p.resources.yaml';
+		assert.strictEqual(ownResourceEntry(own, ['C:\\ws\\flows\\p.resources.yaml'], 'win32'), undefined);
+		assert.strictEqual(ownResourceEntry(own, ['C:\\ws\\flows\\other.yaml'], 'win32'), own);
+		assert.strictEqual(ownResourceEntry('/ws/P.resources.yaml', ['/ws/p.resources.yaml'], 'linux'), '/ws/P.resources.yaml', 'case-sensitive off Windows');
+	});
+
+	test('a backslash in the own path is escaped off Windows, as the binary\'s glob reads it', () => {
+		assert.strictEqual(ownResourceEntry('/ws/a\\b/p.resources.yaml', [], 'linux'), '/ws/a\\\\b/p.resources.yaml');
+		assert.strictEqual(ownResourceEntry('/ws/plain/p.resources.yaml', [], 'linux'), '/ws/plain/p.resources.yaml');
+		assert.strictEqual(ownResourceEntry('c:\\ws\\p.resources.yaml', [], 'win32'), 'c:\\ws\\p.resources.yaml', 'the separator on Windows');
+	});
+
+	test('a directory named p.resources.yaml is not the own file', () => {
+		const other = path.join(flows, 'd.yaml');
+		fs.mkdirSync(path.join(flows, 'd.resources.yaml'));
+		assert.strictEqual(ownResourceFileOf(other), undefined);
 	});
 });

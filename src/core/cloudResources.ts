@@ -1,4 +1,4 @@
-// Pure: a config and the resources of its resource files (`redpandaConnect.resourceFiles`) as the one config
+// Pure: a config and the resources of its resource files (`redpandaConnect.resourceFiles`, then its own `<name>.resources.yaml`) as the one config
 // text Redpanda Cloud is sent (story 42). A local run loads the files with `--resources`; the Cloud takes one
 // `config_yaml`, so the files' top-level `*_resources` lists go into it, every resource of every file (no
 // reference scan, as `--resources` loads them all). The merge is text-based, so the config's own bytes

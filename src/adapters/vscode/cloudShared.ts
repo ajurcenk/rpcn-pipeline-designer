@@ -460,7 +460,7 @@ export async function forgetAccess(
 	}
 }
 
-/** Story 42: a config's resource files (each `redpandaConnect.resourceFiles` entry expanded), or why the setting can't be used. */
+/** Story 42: a config's resource files (each `redpandaConnect.resourceFiles` entry expanded, then its own `<name>.resources.yaml`, story 71), or why the setting can't be used. */
 export type ResourceFiles =
 	| { readonly kind: 'ok'; readonly files: readonly string[] }
 	| { readonly kind: 'unusable'; readonly message: string };

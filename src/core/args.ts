@@ -29,7 +29,7 @@ export interface ArgvInput {
 	readonly invocation: readonly string[];
 	/** Absolute target config paths, in order. */
 	readonly targets: readonly string[];
-	/** Absolute resource file paths from the `redpandaConnect.resourceFiles` setting, in order; duplicates are removed here. */
+	/** Absolute resource file paths from the `redpandaConnect.resourceFiles` setting, then the pipeline's own (story 71), in order; duplicates are removed here. */
 	readonly resourceFiles: readonly string[];
 	/**
 	 * Absolute env file paths, in order: `redpandaConnect.envFile`'s, then the one generated from

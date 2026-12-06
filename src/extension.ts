@@ -29,7 +29,7 @@ import { BloblLinkProvider, OPEN_BLOBL_COMMAND, openBlobl } from './adapters/vsc
 import { SecretVariables } from './adapters/vscode/secrets';
 import { EnvHoverProvider } from './adapters/vscode/envHover';
 import { UnsetVariables } from './adapters/vscode/unsetVariables';
-import { commandSettings, defaultArgsEnvironment, describeArgsFailure, resolveResourceFiles } from './adapters/redpandaConnect/args';
+import { commandSettings, describeArgsFailure, pipelineArgsEnvironment, resolveResourceFiles } from './adapters/redpandaConnect/args';
 import { expandResourceEntry } from './adapters/redpandaConnect/resourceGlob';
 import { DEFAULT_LICENSE_README_URL, EnvironmentView, LICENSE_README_ANCHOR } from './adapters/vscode/environmentView';
 import { activeSecretValues, setActiveSecretValues } from './adapters/redpandaConnect/secretEnv';
@@ -439,7 +439,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		detection,
 		inputsFor: (uri) => environment.inputsAt(uri),
 		resourceFilesFor: (uri) => {
-			const files = commandSettings(() => defaultArgsEnvironment(uri)).files();
+			const files = commandSettings(() => pipelineArgsEnvironment(uri)).files();
 			return files.kind === 'ok' ? files.resourceFiles : [];
 		},
 		secretsChanged: secrets.onDidChange,
@@ -470,9 +470,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		lint: (doc) => lintFile(redpandaConnect.state, doc.uri.fsPath, { cwd: workingDirectoryFor(doc.uri) }),
 		localVersion: () => (redpandaConnect.state.kind === 'ok' ? redpandaConnect.state.version : undefined),
 		catalogue: () => catalogueOf(schemaStore.current?.json),
-		// Story 42: the resource files lint and Run pass the config, each entry expanded as the binary does (as `UnsetVariables.forRun`).
+		// Story 42: the resource files lint and Run pass the config (story 71: its own `<name>.resources.yaml` too), each entry expanded as the binary does (as `UnsetVariables.forRun`).
 		resourceFiles: (uri) => {
-			const files = resolveResourceFiles(defaultArgsEnvironment(uri));
+			const files = resolveResourceFiles(pipelineArgsEnvironment(uri));
 			if (files.kind !== 'ok') {
 				return { kind: 'unusable', message: describeArgsFailure(files) };
 			}

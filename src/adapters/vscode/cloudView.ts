@@ -487,7 +487,7 @@ export interface CloudViewOptions {
 	readonly catalogue?: () => ComponentCatalog | undefined;
 	/**
 	 * Story 42: the resource files lint and Run pass `uri` (each `redpandaConnect.resourceFiles` entry
-	 * expanded as the binary expands a glob), or why the setting can't be used. None: no resource files.
+	 * expanded as the binary expands a glob, then its own `<name>.resources.yaml`, story 71), or why the setting can't be used. None: no resource files.
 	 */
 	readonly resourceFiles?: (uri: vscode.Uri) => ResourceFiles;
 	/**

@@ -49,4 +49,20 @@ suite('adapters/redpandaConnect resourceGlob', () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('story 71: a pipeline\'s own file passed escaped (a [ in its path) expands to that file alone', function () {
+		if (process.platform === 'win32') {
+			this.skip();
+		}
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resource-glob-'));
+		try {
+			fs.mkdirSync(path.join(dir, '[client]'));
+			fs.mkdirSync(path.join(dir, 'c'));
+			fs.writeFileSync(path.join(dir, '[client]', 'p.resources.yaml'), '');
+			fs.writeFileSync(path.join(dir, 'c', 'p.resources.yaml'), '');
+			assert.deepStrictEqual(expandResourceEntry(path.join(dir, '\\[client]', 'p.resources.yaml')), [path.join(dir, '[client]', 'p.resources.yaml')]);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

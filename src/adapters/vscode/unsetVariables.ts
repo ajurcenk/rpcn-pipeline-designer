@@ -12,7 +12,7 @@
 // config's env file on disk, without a save or a reopen. Names only: never a value.
 //
 // Run's check (`forRun`) is the same over the config and the files `redpandaConnect.resourceFiles`
-// passes with it, against the config's sources; the resource files' names are not shown on the
+// and its own `<name>.resources.yaml` (story 71) pass with it, against the config's sources; the resource files' names are not shown on the
 // config.
 
 import * as fs from 'fs';
@@ -51,7 +51,7 @@ export interface UnsetVariablesOptions {
 	};
 	/** The four sources for a config, read now (`EnvironmentView.inputsAt`). */
 	readonly inputsFor: (uri: vscode.Uri) => EnvironmentInputs;
-	/** The absolute `redpandaConnect.resourceFiles` paths a Run of `uri` passes (none when unusable). */
+	/** The absolute `--resources` paths a Run of `uri` passes: the setting's, then its own file (story 71); none when unusable. */
 	readonly resourceFilesFor: (uri: vscode.Uri) => readonly string[];
 	readonly secretsChanged: vscode.Event<unknown>;
 	readonly log: (line: string) => void;

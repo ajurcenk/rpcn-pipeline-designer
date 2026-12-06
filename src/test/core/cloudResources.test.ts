@@ -206,5 +206,13 @@ suite('core/cloudResources', () => {
 		assert.deepStrictEqual(resourceBlockLines('logger:\n  level: ${bad}\ncache_resources:\n  - label: a\n    memory: {}\ntests: []\n'), [{ start: 3, end: 5 }]);
 		assert.strictEqual(resourceBlockLines('a: [\n'), undefined);
 	});
-});
 
+	test('story 71: a pipeline\'s own resources file merges as a setting\'s file, after it', () => {
+		const text = merged(mergeResources('input:\n  stdin: {}\n', [
+			{ path: '/ws/shared.yaml', text: 'cache_resources:\n  - label: shared\n    memory: {}\n' },
+			{ path: '/ws/flows/p.resources.yaml', text: 'cache_resources:\n  - label: dedupe_keys\n    memory: {}\n' },
+		], 'p.yaml'));
+		const value = parse(text) as Record<string, { label: string }[]>;
+		assert.deepStrictEqual(value.cache_resources.map((r) => r.label), ['shared', 'dedupe_keys']);
+	});
+});

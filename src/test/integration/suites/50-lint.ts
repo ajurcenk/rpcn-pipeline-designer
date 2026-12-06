@@ -14,6 +14,8 @@ suite('Lint on save (integration)', function () {
 	let seen: string;
 	/** Bug 67: each command's working directory. */
 	let cwds: string;
+	/** Story 71: each lint's argv. */
+	let lintArgv: string;
 	const originalPath = process.env.PATH;
 	const api = () => vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.exports;
 	const config = () => vscode.workspace.getConfiguration('redpandaConnect');
@@ -68,9 +70,11 @@ suite('Lint on save (integration)', function () {
 		counter = path.join(dir, 'counter');
 		seen = path.join(dir, 'seen');
 		cwds = path.join(dir, 'cwds');
+		lintArgv = path.join(dir, 'lint-argv');
 		// Lints like the spike: findings for lines that contain `nope:` or `codec:` in the target.
 		const syntaxLine = path.join(dir, 'syntax-line');
 		const lint = [
+			`printf '%s\\n' "$*" >> '${lintArgv}'`,
 			// Ticket 30: for secret-echo.yaml, an error quoting the secret, as a binary's message might.
 			`case "$last" in */secret-echo.yaml) echo "boom: token \${SECRET_30-none} refused" >&2; exit 3 ;; esac`,
 			// For syntax.yaml: a YAML syntax error at (1,1) naming the line in `syntax-line`, like real lint.
@@ -179,6 +183,25 @@ suite('Lint on save (integration)', function () {
 		assert.deepStrictEqual(lintOf(doc), []);
 		const ours = api().lintDiagnostics.diagnosticsFor(doc.uri).filter((d) => d.source === 'Redpanda Connect');
 		assert.deepStrictEqual(ours, []);
+	});
+
+	test('story 71 OWN_FILE / NONE: lint on save passes the pipeline\'s own <name>.resources.yaml beside it; none without one', async () => {
+		const flows = path.join(dir, 'flows71');
+		fs.mkdirSync(flows, { recursive: true });
+		const own = path.join(flows, 'p71.resources.yaml');
+		fs.writeFileSync(own, 'cache_resources:\n  - label: dedupe_keys\n    memory: {}\n');
+		const lintsOf = (file: string) => (fs.existsSync(lintArgv) ? fs.readFileSync(lintArgv, 'utf8').split('\n') : [])
+			.filter((l) => l.endsWith(` ${file}`));
+		const doc = await openSaved(path.join('flows71', 'p71.yaml'), 'input:\n  generate:\n    nope: 1\n');
+		await editAndSave(doc);
+		assert.ok(await waitFor(() => lintsOf(doc.uri.fsPath).length > 0, 15_000), 'lint did not run');
+		assert.strictEqual(lintsOf(doc.uri.fsPath).at(-1),
+			`lint --deprecated --skip-env-var-check --resources ${own} ${doc.uri.fsPath}`);
+		// A pipeline with no such file: the arguments as before.
+		const plain = await openSaved(path.join('flows71', 'q71.yaml'), 'input:\n  generate:\n    nope: 1\n');
+		await editAndSave(plain);
+		assert.ok(await waitFor(() => lintsOf(plain.uri.fsPath).length > 0, 15_000), 'lint did not run');
+		assert.strictEqual(lintsOf(plain.uri.fsPath).at(-1), `lint --deprecated --skip-env-var-check ${plain.uri.fsPath}`);
 	});
 
 	test('BUILDER_FAIL: a relative resourceFiles entry with no workspace logs one line and publishes nothing', async () => {

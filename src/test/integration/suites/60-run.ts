@@ -662,6 +662,33 @@ suite('Run and Stop (integration)', function () {
 		}
 	});
 
+	test('story 71 OWN_FILE / UNSET_VARS: Run passes the pipeline\'s own <name>.resources.yaml, and its unset ${VAR} stops Run first', async () => {
+		const flows = path.join(dir, 'flows71');
+		fs.mkdirSync(flows, { recursive: true });
+		const own = path.join(flows, 'p71.resources.yaml');
+		fs.writeFileSync(own, '# ${OWN_71}\ncache_resources:\n  - label: dedupe_keys\n    memory: {}\n');
+		try {
+			const doc = await open(path.join('flows71', 'p71.yaml'), 'input:\n  generate:\n    mapping: root = "x"\noutput:\n  stdout: {}\n');
+			const before = eventLines().length;
+			await vscode.commands.executeCommand('redpandaConnect.run', doc.uri);
+			const refused = 'Run p71.yaml: not started; environment variables not set: OWN_71.';
+			assert.ok(await waitFor(() => api().outputLines().includes(refused), 5_000), api().outputLines().slice(-3).join('\n'));
+			assert.strictEqual(eventLines().length, before, 'the binary was not started');
+
+			await config().update('env', { OWN_71: '' }, vscode.ConfigurationTarget.Global);
+			assert.deepStrictEqual(api().unsetVariables!.forRun(doc.uri), []);
+			await vscode.commands.executeCommand('redpandaConnect.run', doc.uri);
+			assert.ok(await waitFor(() => eventLines().length > before, 15_000), 'the binary was not started');
+			assert.ok(eventLines()[before].startsWith(`started cwd=${fs.realpathSync(flows)} argv=${RUN} --resources ${own} `), eventLines()[before]);
+			assert.ok(eventLines()[before].endsWith(` ${doc.uri.fsPath}`), eventLines()[before]);
+			assert.strictEqual(eventLines()[before].split('--resources').length - 1, 1, 'passed once');
+			await vscode.commands.executeCommand('redpandaConnect.stop', doc.uri);
+			assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'exited', 15_000));
+		} finally {
+			await config().update('env', undefined, vscode.ConfigurationTarget.Global);
+		}
+	});
+
 	test('NO_BINARY: Run logs one line and opens no terminal', async () => {
 		const doc = await open('nobin.yaml', 'input:\n  stdin: {}\n');
 		await config().update('binaryPath', path.join(dir, 'gone'), vscode.ConfigurationTarget.Global);

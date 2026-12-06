@@ -116,4 +116,12 @@ suite('adapters/redpandaConnect lintFile', () => {
 		assert.ok(result.kind === 'findings');
 		assert.deepStrictEqual(result.findings.map((f) => f.line), [4]);
 	});
+
+	test('story 71: the pipeline\'s own resources file is passed after the setting\'s', async () => {
+		const calls: Call[] = [];
+		const own = path.join(WS, 'a.resources.yaml');
+		await lintFile(OK, FILE, { argsEnvironment: { ...ENV, ownResourceFile: own }, run: fakeRun(exited(0), calls) });
+		assert.deepStrictEqual(calls[0].args, ['lint', '--deprecated', '--skip-env-var-check',
+			'--resources', path.join(WS, 'r.yaml'), '--resources', own, FILE]);
+	});
 });

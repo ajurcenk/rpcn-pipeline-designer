@@ -61,7 +61,7 @@
           },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "Resource files passed to lint and run with `--resources` (each entry may be a glob pattern). `~` expands to the home directory (on Linux and macOS, `~user` to that user's); a relative path resolves against the workspace folder whose settings set it, else the first workspace folder, and with no workspace folder open it is rejected and lint and run do not start."
+          "markdownDescription": "Resource files passed to lint and run with `--resources` (each entry may be a glob pattern). A pipeline's own `<name>.resources.yaml` (`.resources.yml` for a `.yml`) beside it is passed after these without being listed. `~` expands to the home directory (on Linux and macOS, `~user` to that user's); a relative path resolves against the workspace folder whose settings set it, else the first workspace folder, and with no workspace folder open it is rejected and lint and run do not start."
         },
         "redpandaConnect.envFile": {
           "type": "string",

@@ -2,10 +2,13 @@
 // (AD-12) and Run (AD-13) get their `{ command, args, env }` here, so they pass identical
 // `--resources` and `--env-file` arguments; the Bloblang test run and live parse (AD-21) build theirs
 // in `bloblangRunner.ts` from the same settings (`commandSettings`). Resource files come from the
-// `redpandaConnect.resourceFiles` setting only; nothing detects them (AD-9, AD-18). The command
-// lines themselves are built in `commandLine.ts` (no `vscode`), the flags in `src/core/args`; this
-// module reads and resolves the settings. It spawns nothing and never checks whether resource or env
-// files exist (lint and run report missing files). Run a result as
+// `redpandaConnect.resourceFiles` setting, then (story 71) the pipeline's own `<name>.resources.yaml`
+// (`.resources.yml` for a `.yml` pipeline) beside it, when that exists (`pipelineArgsEnvironment`:
+// lint, Run, the unset-variable checks and Deploy; never the Bloblang test run or the license check).
+// The command lines themselves are built in `commandLine.ts` (no `vscode`), the flags in
+// `src/core/args`; this module reads and resolves the settings. It spawns nothing and never checks
+// whether the setting's resource or env files exist (lint and run report missing files); only the
+// pipeline's own file is added when it exists. Run a result as
 // `runProcess([command], args, …, { env })`. The two settings are `resource`-scoped (ticket 4): each
 // is read for the config the command is for, and a relative value its own workspace folder's
 // settings define resolves against that folder; a workspace or user value against the first one.
@@ -14,10 +17,11 @@
 // secrets `redpandaConnect.secretEnv` declares (ticket 30) are added to the child's process
 // environment only (`secretEnv.ts`), from the values loaded for the config's folder.
 
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildLintArgs, buildRunArgs } from '../../core/args';
+import { buildLintArgs, buildRunArgs, escapeGlob } from '../../core/args';
 import { BinaryState, firstWorkspaceFolderPath, resolveSettingPath } from './binary';
 import { HomeOf, userHomeLookup } from './userHome';
 import {
@@ -25,6 +29,7 @@ import {
 	describeArgsFailure, ENV_FILE_SETTING, ENV_SETTING, type EnvFileResult, RESOURCE_FILES_SETTING,
 } from './commandLine';
 import { activeEnvSettingFiles, encodeEnvFile, type EnvSettingFiles, validateEnvSetting } from './envSetting';
+import { expandResourceEntry } from './resourceGlob';
 import { activeSecretValues, type SecretValues, WINDOW_SCOPE } from './secretEnv';
 
 export type { ArgsFailure, ArgsFiles, ArgsResult, CommandLine, EnvFileResult };
@@ -55,6 +60,11 @@ export interface ArgsEnvironment {
 	readonly secretScope?: { readonly scope: string; readonly label: string };
 	/** The loaded secret values; without them (or `secretScope`), no secret is added. */
 	readonly secretValues?: SecretValues;
+	/**
+	 * Story 71: the absolute path of the pipeline's own resources file (`ownResourceFileOf`), passed
+	 * after the setting's files unless one of them already names it; absent, none.
+	 */
+	readonly ownResourceFile?: string;
 }
 
 export interface ArgsRequest {
@@ -65,12 +75,12 @@ export interface ArgsRequest {
 }
 
 /** Builds the `lint` command line (the settings of its first target's folder, ticket 4). Never throws. */
-export function buildLintCommand(state: BinaryState, request: ArgsRequest, env: ArgsEnvironment = defaultArgsEnvironment(targetUri(request))): ArgsResult {
+export function buildLintCommand(state: BinaryState, request: ArgsRequest, env: ArgsEnvironment = pipelineArgsEnvironment(targetUri(request))): ArgsResult {
 	return buildCommandLine(buildLintArgs, state, request.targets, commandSettings(() => env));
 }
 
 /** Builds the `run` command line (the settings of its target's folder, ticket 4). Never throws. */
-export function buildRunCommand(state: BinaryState, request: ArgsRequest, env: ArgsEnvironment = defaultArgsEnvironment(targetUri(request))): ArgsResult {
+export function buildRunCommand(state: BinaryState, request: ArgsRequest, env: ArgsEnvironment = pipelineArgsEnvironment(targetUri(request))): ArgsResult {
 	const httpPort = request.httpPort;
 	const argv = httpPort === undefined ? buildRunArgs : (input: Parameters<typeof buildRunArgs>[0]) => buildRunArgs({ ...input, httpPort });
 	return buildCommandLine(argv, state, request.targets, commandSettings(() => env));
@@ -146,6 +156,50 @@ export function defaultArgsEnvironment(resource?: vscode.Uri): ArgsEnvironment {
 }
 
 /**
+ * Story 71: `defaultArgsEnvironment(resource)` plus the pipeline's own resources file beside it
+ * (`ownResourceFileOf`), for lint, Run, the unset-variable checks and Deploy. Without a `file:`
+ * `resource`, exactly `defaultArgsEnvironment`'s.
+ */
+export function pipelineArgsEnvironment(resource?: vscode.Uri): ArgsEnvironment {
+	const env = defaultArgsEnvironment(resource);
+	const own = resource?.scheme === 'file' ? ownResourceFileOf(resource.fsPath) : undefined;
+	return own === undefined ? env : { ...env, ownResourceFile: own };
+}
+
+/** A regular file (not a directory) at `file`; false on any error. */
+function isRegularFile(file: string): boolean {
+	try {
+		return fs.statSync(file).isFile();
+	} catch {
+		return false;
+	}
+}
+
+const OWN_RESOURCE_SUFFIX = /\.resources\.ya?ml$/;
+
+/**
+ * Story 71: the resources file of the pipeline at `fsPath` (absolute): `<dir>/<name>.resources.yaml`
+ * for `<dir>/<name>.yaml`, `.resources.yml` for a `.yml`, when `exists` says it does (default: a regular file). None for a
+ * relative path, any other extension, or a file that is itself `*.resources.yaml`/`.yml`. Never throws.
+ */
+export function ownResourceFileOf(fsPath: string, exists: (file: string) => boolean = isRegularFile): string | undefined {
+	if (!path.isAbsolute(fsPath)) {
+		return undefined;
+	}
+	const base = path.basename(fsPath);
+	const ext = path.extname(base);
+	if ((ext !== '.yaml' && ext !== '.yml') || base.length === ext.length || OWN_RESOURCE_SUFFIX.test(base)) {
+		return undefined;
+	}
+	const own = path.join(path.dirname(fsPath), `${base.slice(0, -ext.length)}.resources${ext}`);
+	try {
+		return exists(own) ? path.normalize(own) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * The folder a setting's value resolves against (ticket 4): `folderPath` (the config's own folder)
  * when that folder's settings define the value; `undefined` (the first folder) for a workspace or user value.
  */
@@ -186,8 +240,9 @@ function resolveArgsFiles(env: ArgsEnvironment): ArgsFiles | ArgsFailure {
 
 /**
  * The `redpandaConnect.resourceFiles` entries as the `--resources` paths lint and Run pass (normalized,
- * in the setting's order; globs not expanded). Story 42: Deploy reads them alone, so a bad `envFile`
- * (which a deploy does not use) does not stop it. Never throws.
+ * in the setting's order; globs not expanded), then (story 71) `ownResourceFile` unless an entry, or a
+ * glob's match, already names it. Story 42: Deploy reads them alone, so a bad `envFile` (which a
+ * deploy does not use) does not stop it. Never throws.
  */
 export function resolveResourceFiles(env: ArgsEnvironment): { readonly kind: 'ok'; readonly files: readonly string[] } | ArgsFailure {
 	const files: string[] = [];
@@ -198,7 +253,38 @@ export function resolveResourceFiles(env: ArgsEnvironment): { readonly kind: 'ok
 		}
 		files.push(path.normalize(resolved.path));
 	}
-	return { kind: 'ok', files };
+	const own = ownResourceEntry(env.ownResourceFile, files);
+	return { kind: 'ok', files: own === undefined ? files : [...files, own] };
+}
+
+/**
+ * Story 71: the `--resources` entry for the pipeline's own file, or none when the setting's `files`
+ * (each expanded as the binary expands it) already name it (case-insensitively on Windows, whose
+ * `Uri.fsPath` lowercases the drive letter). The binary reads each entry as a glob, so a path holding
+ * `*`, `?`, `[` (or `\` off Windows) is escaped on POSIX; on Windows (no escape) it is not added.
+ * `platform` is `process.platform` (tests pass another). Never throws.
+ */
+export function ownResourceEntry(own: string | undefined, files: readonly string[], platform: string = process.platform): string | undefined {
+	if (own === undefined) {
+		return undefined;
+	}
+	const windows = platform === 'win32';
+	const key = (file: string) => (windows ? path.normalize(file).toLowerCase() : path.normalize(file));
+	const ownKey = key(own);
+	const named = files.some((entry) => {
+		try {
+			return expandResourceEntry(entry).some((f) => key(f) === ownKey);
+		} catch {
+			return false;
+		}
+	});
+	if (named) {
+		return undefined;
+	}
+	if (!(windows ? /[*?[]/ : /[*?[\\]/).test(own)) {
+		return own;
+	}
+	return windows ? undefined : escapeGlob(own);
 }
 
 /**

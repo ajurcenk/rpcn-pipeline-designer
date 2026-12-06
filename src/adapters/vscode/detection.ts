@@ -4,7 +4,8 @@
 // Keyed by `uri.toString()` (AD-1). `markDetected` is the session mark epic 3's Show graph
 // calls: a marked URI is detected until the window closes, open or not. `onDidChangeDetection`
 // fires only when `isDetected(uri)` flips. Resource files are never detected for `--resources`:
-// lint and run use the `redpandaConnect.resourceFiles` setting only (AD-9).
+// lint and run use the `redpandaConnect.resourceFiles` setting and the pipeline's own
+// `<name>.resources.yaml` beside it (AD-9, story 71), by name, not by detection.
 
 import * as vscode from 'vscode';
 import { detect } from '../../core/detection';

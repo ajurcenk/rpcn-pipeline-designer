@@ -5,8 +5,8 @@
 // template (top-level `name`, `type` and `mapping`); documents are split on column-0 `---` /
 // `...` markers. A top-level key is a block-mapping key at column 0, plain or quoted, followed
 // by `:` and a space, a comment or the end of the line. A `redpandaConnect.filePatterns` match
-// overrides the text (`detect`); the matching itself is the registry's. Resource files are
-// never collected for `--resources` (AD-9). The scan is line-based (no YAML parser), so it has
+// overrides the text (`detect`); the matching itself is the registry's. Detection never
+// collects resource files for `--resources` (AD-9; story 71 adds a pipeline's own by name). The scan is line-based (no YAML parser), so it has
 // known misses and false positives. Missed: a flow mapping at the top level (`{input: …}`).
 // False positives: a column-0 `input:` line inside a multi-line quoted scalar, or inside a
 // document-level block scalar (`--- |`), detects a document that is not a config. A block

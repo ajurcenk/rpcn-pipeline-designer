@@ -3658,6 +3658,43 @@ suite('Cloud view and Deploy (integration, ticket 5.2)', function () {
 		}
 	});
 
+	test('story 71 DEPLOY: no resourceFiles setting: the pre-deploy lint passes orders.resources.yaml beside the config, and the config sent merges its resources', () => withLocal(async () => {
+		const binDir = makeTempDir('rpcn-cloud-bin-');
+		const lintArgv = path.join(binDir, 'lint-argv');
+		const lint = [`printf '%s\\n' "$*" >> '${lintArgv}'`, 'exit 0'].join('\n');
+		const bin = writeFakeBinary(binDir, 'redpanda-connect', connectScript({ version: '4.115.0', ...fixtureBodies('4.112.0'), lint }));
+		const binaryState = () => api().redpandaConnect.state as { kind: string; path?: string };
+		const own = path.join(path.dirname(configFile), 'orders.resources.yaml');
+		const originalPath = process.env.PATH;
+		try {
+			process.env.PATH = (originalPath ?? '').split(path.delimiter)
+				.filter((d) => d && !['rpk', 'redpanda-connect'].some((b) => fs.existsSync(path.join(d, b))))
+				.join(path.delimiter);
+			await rc().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
+			assert.ok(await waitFor(() => binaryState().kind === 'ok' && binaryState().path === bin, 30_000), JSON.stringify(binaryState()));
+			fs.writeFileSync(own, RES42);
+			cloud().lint = originalLint;
+			const doc = await openForSecrets(CONFIG42);
+			const lintsBefore = fs.existsSync(lintArgv) ? fs.readFileSync(lintArgv, 'utf8').split('\n').filter(Boolean).length : 0;
+			script({ picks: ['rpc-vilnius'], inputs: ['orders', SECRET_VALUES.token42], choices: [ADD_NOW_ACTION], actions: [INCLUDE_RESOURCES_ACTION] });
+			assert.strictEqual(await deployNow(doc), 'final', errors.join('\n'));
+			assert.strictEqual(lastCreate()!.config_yaml, SENT42, 'the own file\'s resources merged, as a setting\'s file');
+			const lints = fs.readFileSync(lintArgv, 'utf8').split('\n').filter(Boolean).slice(lintsBefore);
+			assert.ok(lints.length > 0, 'the pre-deploy lint ran');
+			for (const line of lints) {
+				assert.strictEqual(line, `lint --deprecated --skip-env-var-check --resources ${own} ${doc.uri.fsPath}`);
+			}
+			assert.strictEqual(fs.readFileSync(own, 'utf8'), RES42, 'the resources file is not changed');
+		} finally {
+			cloud().lint = CLEAN_LINT;
+			fs.rmSync(own, { force: true });
+			process.env.PATH = originalPath;
+			await rc().update('binaryPath', undefined, vscode.ConfigurationTarget.Global);
+			assert.ok(await waitFor(() => binaryState().path !== bin, 30_000), `binaryPath restored: ${JSON.stringify(binaryState())}`);
+			fs.rmSync(binDir, { recursive: true, force: true });
+		}
+	}));
+
 	test('TWO_SOURCES 49: a name in the env file only: offered from the env file; in redpandaConnect.env too, missing in the Cloud: the offer names redpandaConnect.env, the secret created with its value', () => withLocal(async () => {
 		vilnius().secrets = new Map();
 		const envDir = makeTempDir('rpcn-cloud-env-');
