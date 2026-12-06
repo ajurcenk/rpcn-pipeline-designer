@@ -3,7 +3,7 @@ title: 'A shell command that writes only into the assistant''s temporary folder 
 type: 'feature'
 ticket: '70'
 created: '2026-12-05'
-status: 'built'
+status: done
 baseline_revision: '9a69d98b51cddc2206ead70a3e7c8478da69984f'
 route: 'full'
 route_source: 'auto'
