@@ -334,7 +334,7 @@ export function AssistantView({ post }: { readonly post: (m: AssistantWebviewMes
 			) : null}
 			{/* Review 4: the composer (and Stop) whenever a run is going, whatever the access says now. */}
 			{state && (state.access === 'ready' || state.access === 'unreachable' || busy)
-				? <Composer text={text} setText={setText} busy={busy} model={state.model} buildHint={state.buildHint} testHint={state.testHint} attachment={state.attachment} post={post} /> : null}
+				? <Composer text={text} setText={setText} busy={busy} model={state.model} buildHint={state.buildHint} testHint={state.testHint} changeHint={state.changeHint} attachment={state.attachment} post={post} /> : null}
 		</div>
 		</CopyContext.Provider>
 	);

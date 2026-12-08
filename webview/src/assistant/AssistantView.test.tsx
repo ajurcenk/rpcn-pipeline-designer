@@ -17,10 +17,11 @@ import {
 	NO_ACCESS_TEXT, NO_BINARY_TEXT, NO_WORKSPACE_TEXT, orderOptions, stoppedText, parseAssistantHostMessage, parseAssistantWebviewMessage, SET_UP_ACCESS_LABEL, STOPPED_TEXT,
 	CHOOSE_MODEL_LABEL, KEY_REFUSED_TEXT, modelNotAllowedText, TEST_CONNECTION_LABEL, unreachableText,
 	ATTACHED_EMPTY_TEXT, ATTACHED_PLACEHOLDER, DETACH_LABEL, START_CHIP_LABELS,
+	APPLY_LABEL, editHeaderText, REPLACES_EVERY_TEXT, stepResultText, NO_ATTACHMENT_CHANGE_HINT, OPEN_DIFF_LABEL, parseCommand, SKIP_LABEL, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
 	NEW_CONVERSATION_LABEL, ALLOW_ONCE_LABEL, allowSessionLabel, ALWAYS_ASKS_TEXT, COPY_COMMAND_LABEL, COPY_PATH_LABEL, DENY_LABEL, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { AssistantView, HEADER_TITLE, SEND_ANSWERS_LABEL } from './AssistantView';
-import { approvalLead } from './ApprovalCard';
+import { approvalLead, hunkLines } from './ApprovalCard';
 import { MODEL_CHIP_LABEL, SEND_LABEL as RUN_LABEL, STOP_LABEL } from './Composer';
 
 let host: HTMLDivElement;
@@ -666,7 +667,9 @@ describe('story 13: an attached pipeline', () => {
 	it('the parsers: the attachment, the start chips, a turn\'s mode, an unchanged row; detach and startChipClicked', () => {
 		expect(parseAssistantHostMessage(ATTACHED)).toEqual(ATTACHED);
 		expect(parseAssistantHostMessage({ ...ATTACHED, attachment: { file: 1, name: 'a' } })).toBeUndefined();
-		expect(parseAssistantHostMessage({ ...ATTACHED, startChips: [{ id: 'change', label: 'Change it…', enabled: true, hint: null }] })).toBeUndefined();
+		// Story 14: Change it… is a start chip now; an unknown one is not.
+		expect(parseAssistantHostMessage({ ...ATTACHED, startChips: [{ id: 'change', label: 'Change it…', enabled: true, hint: null }] })?.startChips).toEqual([{ id: 'change', label: 'Change it…', enabled: true, hint: null }]);
+		expect(parseAssistantHostMessage({ ...ATTACHED, startChips: [{ id: 'rewrite', label: 'Rewrite it', enabled: true, hint: null }] })).toBeUndefined();
 		const { attachment: _a, ...noAttachment } = ATTACHED;
 		expect(parseAssistantHostMessage(noAttachment)).toBeUndefined();
 		const { startChips: _c, ...noChips } = ATTACHED;
@@ -678,7 +681,128 @@ describe('story 13: an attached pipeline', () => {
 		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [{ ...TURN, files: [{ ...unchanged, unchanged: 'yes' }] }] })).toBeUndefined();
 		expect(parseAssistantWebviewMessage({ type: 'detach', extra: 1 })).toEqual({ type: 'detach' });
 		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'test' })).toEqual({ type: 'startChipClicked', chip: 'test' });
-		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'change' })).toBeUndefined();
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'change' })).toEqual({ type: 'startChipClicked', chip: 'change' });
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'rewrite' })).toBeUndefined();
 		expect(parseAssistantWebviewMessage({ type: 'startChipClicked' })).toBeUndefined();
+	});
+});
+
+describe('story 14: change an existing pipeline', () => {
+	const EDIT_CARD: AssistantApprovalView = {
+		id: 'approval-2', summary: 'write flows/p.yaml', detail: 'flows/p.yaml', sessionKey: null, stepId: 's2', write: true,
+		edit: { index: 2, file: 'flows/p.yaml', oldText: '    - mapping: root = this\n', newText: '    - mapping: root = this\n    - mapping: root = if this.test { deleted() }\n' },
+	};
+	const CHANGE_TURN: AssistantTurnView = {
+		...TURN, command: 'change', text: '/change drop test orders', skill: 'rpcn-author', approvals: [EDIT_CARD],
+		steps: [{ id: 's1', label: 'Running the rpcn-author skill', mark: 'ok', result: '' }, { id: 's2', label: 'Editing flows/p.yaml', mark: 'running', result: '' }],
+	};
+	const ATTACHED: AssistantStateMessage = {
+		...IDLE, folder: 'flows', stage: { design: true, author: true, test: false }, attachment: { file: 'flows/p.yaml', name: 'p.yaml', hint: null }, changeHint: null,
+		startChips: (['describe', 'explain', 'change', 'test'] as const).map((id) => ({ id, label: START_CHIP_LABELS[id], enabled: true, hint: null })),
+	};
+
+	it('APPLY, SKIP, NO_SESSION, OPEN_DIFF: the diff card: "Edit 2 · flows/p.yaml", the hunk\'s lines, Open diff, Apply and Skip; no session choice; Escape skips', async () => {
+		await send({ ...ATTACHED, status: 'approval', startChips: [], turns: [CHANGE_TURN] });
+		const card = host.querySelector('.rpcn-assistant-diff-card')!;
+		expect(card).not.toBeNull();
+		expect(card.getAttribute('aria-label')).toBe(editHeaderText(2, 'flows/p.yaml'));
+		expect(card.querySelector('.rpcn-assistant-diff-title')?.textContent).toBe('Edit 2 · flows/p.yaml');
+		// The line both sides share shows once, as context.
+		expect([...card.querySelectorAll('.rpcn-assistant-hunk-line')].map((l) => [l.className.replace('rpcn-assistant-hunk-line rpcn-assistant-hunk-', ''), l.textContent])).toEqual([
+			['context', '     - mapping: root = this\n'],
+			['added', '+    - mapping: root = if this.test { deleted() }\n'],
+		]);
+		expect(card.getAttribute('aria-description')).toBe(approvalLead('write flows/p.yaml'));
+		expect([...card.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([OPEN_DIFF_LABEL, COPY_PATH_LABEL, APPLY_LABEL, SKIP_LABEL]);
+		expect(card.querySelector('.rpcn-assistant-replace-all')).toBeNull();
+		expect(card.textContent).not.toContain('for this session');
+		expect(card.textContent).not.toContain(ALWAYS_ASKS_TEXT);
+		await click(button(OPEN_DIFF_LABEL)!);
+		await click(button(APPLY_LABEL)!);
+		await click(button(SKIP_LABEL)!);
+		await act(async () => {
+			card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
+		expect(posted.slice(-4)).toEqual([
+			{ type: 'openEditDiff', id: 'approval-2' },
+			{ type: 'approvalDecided', id: 'approval-2', decision: 'once' },
+			{ type: 'approvalDecided', id: 'approval-2', decision: 'deny' },
+			{ type: 'approvalDecided', id: 'approval-2', decision: 'deny' },
+		]);
+		// replace_all: the card says every occurrence is replaced.
+		await send({ ...ATTACHED, status: 'approval', startChips: [], turns: [{ ...CHANGE_TURN, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit!, replaceAll: true } }] }] });
+		expect(host.querySelector('.rpcn-assistant-replace-all')?.textContent).toBe(REPLACES_EVERY_TEXT);
+		// A card with no edit is the normal one.
+		await send({ ...ATTACHED, status: 'approval', startChips: [], turns: [{ ...CHANGE_TURN, approvals: [{ ...EDIT_CARD, edit: undefined, sessionKey: 'Write' }] }] });
+		expect(host.querySelector('.rpcn-assistant-diff-card')).toBeNull();
+		expect(button(allowSessionLabel('Write'))).toBeDefined();
+	});
+
+	it('SKIP, DEVIATION, NO_DEVIATION: the ended turn: the skipped line, the note row\'s "1 deviation added", Update the design note sends its request, /test runs', async () => {
+		const ended: AssistantTurnView = {
+			...CHANGE_TURN, outcome: 'done', approvals: [], skippedEdits: 1, review: 'pending',
+			steps: [{ id: 's2', label: 'Editing flows/p.yaml', mark: 'failed', result: '', approval: 'skipped' }],
+			files: [
+				{ path: 'flows/p.yaml', added: 1, removed: 0, created: false, tooLarge: false, viewable: true },
+				{ path: 'flows/p.design.md', added: 2, removed: 1, created: false, tooLarge: false, viewable: true, deviations: 1 },
+			],
+			chips: [
+				{ label: UPDATE_NOTE_LABEL, command: 'design', enabled: true, hint: null, request: updateNoteRequest('flows/p.design.md') },
+				{ label: '/test', command: 'test', enabled: true, hint: null },
+			],
+		};
+		await send({ ...ATTACHED, status: 'done', startChips: [], turns: [ended] });
+		expect(host.querySelector('.rpcn-assistant-skipped')?.textContent).toBe(skippedEditsText(1));
+		expect(skippedEditsText(1)).toBe('1 edit skipped');
+		expect(host.querySelector('.rpcn-assistant-file-deviations')?.textContent).toBe('1 deviation added');
+		expect([...host.querySelectorAll('.rpcn-assistant-file-deviations')]).toHaveLength(1);
+		expect(stepResultText('', 'skipped')).toBe('Skipped');
+		await click(button(UPDATE_NOTE_LABEL)!);
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'design', request: updateNoteRequest('flows/p.design.md') });
+		await click(button('/test')!);
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'test', request: '/test', turn: 't1' });
+	});
+
+	it('the Change it… chip puts /change in the composer; NO_PIPELINE: /change with no attachment shows the hint and sends nothing', async () => {
+		await send(ATTACHED);
+		const chips = [...host.querySelectorAll('.rpcn-assistant-start-chips button')] as HTMLButtonElement[];
+		expect(chips.map((c) => c.textContent)).toEqual(['Describe this pipeline', 'Explain it', 'Change it…', 'Test it']);
+		const before = posted.length;
+		await click(chips[2]);
+		expect(posted.length).toBe(before);
+		expect((host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('/change ');
+		await send({ ...IDLE, changeHint: NO_ATTACHMENT_CHANGE_HINT });
+		const area = host.querySelector('textarea') as HTMLTextAreaElement;
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+			setter.call(area, '/change drop test orders');
+			area.dispatchEvent(new Event('input', { bubbles: true }));
+		});
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(NO_ATTACHMENT_CHANGE_HINT);
+		expect(button(RUN_LABEL)?.disabled).toBe(true);
+	});
+
+	it('the parsers: an approval\'s edit, the change hint, a note row\'s deviations, the skipped count, a chip\'s request, openEditDiff', () => {
+		const turn = { ...CHANGE_TURN, skippedEdits: 2, files: [{ path: 'p.design.md', added: 1, removed: 0, created: false, tooLarge: false, viewable: true, deviations: 1 }], chips: [{ label: 'x', command: 'design' as const, enabled: true, hint: null, request: '/design x' }] };
+		const s = { ...ATTACHED, status: 'approval' as const, turns: [turn] };
+		expect(parseAssistantHostMessage(s)).toEqual(s);
+		expect(parseAssistantHostMessage({ ...s, changeHint: 1 })).toBeUndefined();
+		const { changeHint: _h, ...noHint } = s;
+		expect(parseAssistantHostMessage(noHint)).toEqual(noHint);
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit, index: 0 } }] }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit, oldText: 1 } }] }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, skippedEdits: -1 }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, files: [{ ...turn.files[0], deviations: 'one' }] }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, chips: [{ ...turn.chips[0], request: 2 }] }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, command: 'change' }] })?.turns[0].command).toBe('change');
+		expect(parseAssistantWebviewMessage({ type: 'openEditDiff', id: 'approval-2', extra: 1 })).toEqual({ type: 'openEditDiff', id: 'approval-2' });
+		expect(parseAssistantWebviewMessage({ type: 'openEditDiff' })).toBeUndefined();
+		expect(parseAssistantWebviewMessage({ type: 'runRequested', command: 'change', request: '/change drop test orders' })).toEqual({ type: 'runRequested', command: 'change', request: '/change drop test orders' });
+		expect(parseCommand('/change drop test orders')).toEqual({ command: 'change', rest: 'drop test orders' });
+		expect(hunkLines({ oldText: 'a\nb\n', newText: '' })).toEqual([{ kind: 'removed', text: 'a' }, { kind: 'removed', text: 'b' }]);
+		expect(hunkLines({ oldText: 'a\nb\nc', newText: 'a\nx\nc' })).toEqual([{ kind: 'context', text: 'a' }, { kind: 'removed', text: 'b' }, { kind: 'added', text: 'x' }, { kind: 'context', text: 'c' }]);
+		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit, replaceAll: 'yes' } }] }] })).toBeUndefined();
+		const all = { ...s, turns: [{ ...turn, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit!, replaceAll: true } }] }] };
+		expect(parseAssistantHostMessage(all)).toEqual(all);
 	});
 });

@@ -28,6 +28,12 @@
 //     with no card (another note asks); a write of the pipeline, its resources, any `.blobl` or `.env.example`
 //     is denied (`NO_DESCRIBE_EDIT_TEXT`). `explain` denies every write (`EXPLAIN_NO_WRITE_TEXT`, even in its
 //     TMPDIR) and every shell command but the skills' own `rpcn_check` call (`EXPLAIN_NO_SHELL_TEXT`).
+//   - Story 14, `change` (rpcn-author's change mode on the attached pipeline): a Write, MultiEdit or NotebookEdit
+//     of an existing pipeline file (the pipeline, its resources, any `.blobl` or `.env.example`), and an Edit
+//     whose `old_string` is the whole file, are denied (`NO_CHANGE_OVERWRITE_TEXT`); a Write over the pipeline's
+//     own note (and its MultiEdit or NotebookEdit) is denied (`NO_NOTE_REWRITE_TEXT`); an Edit of that note that only adds Deviations rows (after the table's separator), or only
+//     changes its `updated:` line, needs no card; every other write of an existing file asks with no session
+//     key (an Edit: its diff card); a new file's Write asks with the normal card (`Write`).
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
@@ -38,6 +44,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { addedDeviations } from '../../core/designNote';
 
 export interface BoundaryContext {
 	/** The workspace folder (the agent's `cwd`). */
@@ -69,9 +76,10 @@ export interface BoundaryContext {
 	/**
 	 * Story 13: a run on an attached pipeline: `describe` (rpcn-design's describe mode: only the pipeline's
 	 * `<name>.design.md` beside it is its artifact; the pipeline's own files are denied) or `explain` (every
-	 * write and every shell command but the skills' `rpcn_check.py` denied). Absent: neither.
+	 * write and every shell command but the skills' `rpcn_check.py` denied). Story 14: or `change`
+	 * (rpcn-author's change mode: one approved Edit per hunk). Absent: none of them.
 	 */
-	readonly mode?: 'describe' | 'explain';
+	readonly mode?: 'describe' | 'explain' | 'change';
 	/** Story 13: the attached pipeline (absolute), with `mode`. */
 	readonly pipelineFile?: string;
 }
@@ -235,9 +243,17 @@ export const EXPLAIN_NO_WRITE_TEXT = 'Explain writes nothing: answer from the fi
 /** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). */
 export const EXPLAIN_NO_SHELL_TEXT = 'Explain runs no shell command but the skills\' rpcn_check.py; use the rpcn tools.';
 
+/** Story 14: the deny of a change run's whole-file write over an existing pipeline file (no card). */
+export const NO_CHANGE_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline: a change is one Edit per hunk, never a Write or a whole-file Edit.';
+/** Story 14: the deny of a change run's Write over the pipeline's design note. */
+export const NO_NOTE_REWRITE_TEXT = 'A change never rewrites the design note: only its Deviations rows and its updated: line, each by one Edit.';
+/** Story 14: what the model gets for a diff card the user skipped (change.md §6: reported, never retried). */
+export const SKIPPED_EDIT_TEXT = 'The user skipped this edit.';
+
 /**
  * Story 13: whether `p` (absolute) is a file a describe run never writes: the attached pipeline itself, its
  * `<name>.resources.yaml`/`.yml` and `<name>.<label>.blobl` (`isOwnPipelineFile`), any `.blobl`, or a `.env.example`.
+ * Story 14: the same files are the pipeline's, which a change run only Edits hunk by hunk.
  */
 function isDescribeDenied(ctx: BoundaryContext, p: string): boolean {
 	const name = path.basename(p);
@@ -256,6 +272,113 @@ function isDescribeNote(ctx: BoundaryContext, p: string): boolean {
 /** Story 13: the describe run's note name (the function form: for the attached pipeline only). */
 const DESCRIBE_NOTE_NAME: ArtifactName = (p: string) => new RegExp(`^${escapeRe(p)}\\.design\\.md$`);
 const DESCRIBE_NOTE_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit']);
+
+/** Story 14: `text` with the first occurrence of `from` replaced by `to` (every one, with `all`); `undefined`: none, or more than one without `all`. */
+export function applyEdit(text: string, from: string, to: string, all = false): string | undefined {
+	if (from === '') {
+		return undefined;
+	}
+	const at = text.indexOf(from);
+	if (at < 0) {
+		return undefined;
+	}
+	if (all) {
+		return text.split(from).join(to);
+	}
+	return text.indexOf(from, at + 1) >= 0 ? undefined : text.slice(0, at) + to + text.slice(at + from.length);
+}
+
+/** Story 14: whether an Edit's `old_string` is the whole of `file` (whitespace at the ends aside), or empty, or not text: a whole-file change. */
+function isWholeFileEdit(file: string, input: Record<string, unknown>): boolean {
+	const old = input.old_string;
+	if (typeof old !== 'string' || old.trim() === '') {
+		return true;
+	}
+	let text: string;
+	try {
+		text = fs.readFileSync(file, 'utf8');
+	} catch {
+		return false;
+	}
+	return old.trim() === text.trim();
+}
+
+/**
+ * Story 14: whether `after` is `before` with only lines inserted, every one a Deviations table row the note
+ * did not hold (`addedDeviations`).
+ */
+function onlyAddsDeviationRows(before: string, after: string): boolean {
+	const a = before.split('\n');
+	const b = after.split('\n');
+	let head = 0;
+	while (head < a.length && head < b.length && a[head] === b[head]) {
+		head++;
+	}
+	let tail = 0;
+	while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) {
+		tail++;
+	}
+	if (head + tail !== a.length) {
+		return false;
+	}
+	const inserted = b.slice(head, b.length - tail);
+	// Every inserted line after the Deviations table's separator row (`|---|…`), with only table rows between them.
+	const heading = a.findIndex((l) => /^##\s+(?:\d+\.\s*)?Deviations\s*#*\s*$/i.test(l.trim()));
+	const separator = heading < 0 ? -1 : a.findIndex((l, i) => i > heading && /^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(l));
+	if (separator < 0 || head <= separator || a.slice(separator + 1, head).some((l) => !/^\s*\|.*\|\s*$/.test(l))) {
+		return false;
+	}
+	return inserted.length > 0 && inserted.every((l) => /^\s*\|.*\|\s*$/.test(l)) && addedDeviations(before, after).length === inserted.length;
+}
+
+/** Story 14: whether `after` is `before` with only its frontmatter's `updated:` line changed. */
+function onlyChangesUpdated(before: string, after: string): boolean {
+	const a = before.split('\n');
+	const b = after.split('\n');
+	if (a.length !== b.length || a[0]?.trim() !== '---') {
+		return false;
+	}
+	const end = a.findIndex((l, i) => i > 0 && l.trim() === '---');
+	const changed = a.map((_, i) => i).filter((i) => a[i] !== b[i]);
+	return changed.length === 1 && changed[0] < end && /^updated:/.test(a[changed[0]]) && /^updated:/.test(b[changed[0]]);
+}
+
+/** Story 14: whether an Edit of the note `file` only adds Deviations rows, or only changes `updated:` (change.md §6's two note Edits). */
+function isNoteOwnEdit(file: string, input: Record<string, unknown>): boolean {
+	if (typeof input.old_string !== 'string' || typeof input.new_string !== 'string') {
+		return false;
+	}
+	let before: string;
+	try {
+		before = fs.readFileSync(file, 'utf8');
+	} catch {
+		return false;
+	}
+	const after = applyEdit(before, input.old_string, input.new_string, input.replace_all === true);
+	return after !== undefined && after !== before && (onlyAddsDeviationRows(before, after) || onlyChangesUpdated(before, after));
+}
+
+/**
+ * Story 14: a change run's write inside the workspace (after the TMPDIR allow and the run's own new files):
+ * see the header. `abs` is the write's file, absolute.
+ */
+function decideChange(tool: string, input: Record<string, unknown>, ctx: BoundaryContext, abs: string): ToolDecision {
+	const exists = fs.existsSync(abs);
+	if (exists && isDescribeNote(ctx, abs)) {
+		if (tool !== 'Edit') {
+			return { kind: 'deny', message: NO_NOTE_REWRITE_TEXT };
+		}
+		return tool === 'Edit' && isNoteOwnEdit(abs, input) ? { kind: 'allow', reason: 'the note\'s own change edit (a Deviations row, or updated:)' } : { kind: 'ask', sessionKey: null };
+	}
+	if (exists && isDescribeDenied(ctx, abs)) {
+		return tool !== 'Edit' || isWholeFileEdit(abs, input) ? { kind: 'deny', message: NO_CHANGE_OVERWRITE_TEXT } : { kind: 'ask', sessionKey: null };
+	}
+	// An Edit never has a session choice in change mode (even of a file that is gone).
+	if (exists || tool === 'Edit' || isRiskyWrite(ctx.workspace, abs, tool === 'Write' || tool === 'Edit')) {
+		return { kind: 'ask', sessionKey: null };
+	}
+	return { kind: 'ask', sessionKey: tool };
+}
 
 /** Story 9: the deny of an rpcn-test write of a samples file in the Bloblang test panel's format. */
 export const PANEL_SAMPLES_TEXT = 'This file holds the Bloblang test panel\'s samples.';
@@ -402,6 +525,10 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 			&& (RUN_CREATED_NAMES[ctx.skill ?? ''] ?? []).some((n) => nameMatches(n, path.basename(abs), ctx.pipeline)) && !inDotFolder(ctx.workspace, abs);
 		if (created) {
 			return { kind: 'allow', reason: 'a file this run created' };
+		}
+		// Story 14: a change run's edits of the pipeline, one approved hunk at a time.
+		if (ctx.mode === 'change') {
+			return decideChange(tool, input, ctx, abs);
 		}
 		if (samples === 'samples@1' && (tool === 'Edit' || tool === 'MultiEdit') && nameMatches(TEST_SAMPLES_NAME, path.basename(abs), ctx.pipeline) && !inDotFolder(ctx.workspace, abs)) {
 			return { kind: 'allow', reason: 'rpcn-test\'s own samples file' };

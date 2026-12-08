@@ -7,13 +7,20 @@
 //   { waitAnswer }   waits for `answer(id, …)` of the question it names (send the `question` first);
 //   { waitApproval } waits for `approve(id, …)`; story 8.5: with a `sessionKey`, it first sends the
 //                    approval itself (`summary`, `stepId`), unless the view's session memory holds the
-//                    key (`isRemembered`): then a `remembered` event, and no wait;
+//                    key (`isRemembered`): then a `remembered` event, and no wait (story 14: `tool`, the
+//                    approval's tool; default `Bash`);
+//   { edit }         story 14: an approval-gated Edit, as the SDK host plays one that asks: the file's snapshot
+//                    (its first write in the run), an `approval` (tool `Edit`, no session key, the hunk as
+//                    `edit`), then on Apply (`once`, `session`) the hunk replaced in the file and its
+//                    `fileWritten`; on Skip nothing is written;
 //   { delayMs }      waits that long.
 // Story 8.7: `authorScript()` plays rpcn-author building a pipeline from a ready note, with its lint rounds
 // (`lintRound`) and an optional Deviations row. Story 9: `testScript(verdict)` plays rpcn-test writing its
 // test cases file and `<name>.test-report.md` (`testReport`) with that verdict.
 // Story 13: `describeScript()` plays rpcn-design's describe mode writing `<name>.design.md` beside a hand-written
-// pipeline (never the pipeline); `explainScript()` an explain run that reads and answers.
+// pipeline (never the pipeline); `explainScript()` an explain run that reads and answers. Story 14:
+// `changeScript()` plays rpcn-author's change mode on an attached pipeline: one gated Edit per hunk, an optional
+// Deviations row on the note, and its lint rounds.
 // Story 6: each run first sends its `session` (the request's `sessionId`, else a new id), as the SDK host
 // does from its init message.
 // A script that ends without a `result` or `error` gets `{ result, stopped: false }`. `cancel` stops the
@@ -31,7 +38,8 @@ export type FakeAssistantStep =
 	| { readonly emit: AssistantEvent }
 	| { readonly write: { readonly file: string; readonly content: string | Buffer | null } }
 	| { readonly waitAnswer: string }
-	| { readonly waitApproval: string; readonly sessionKey?: string | null; readonly summary?: string; readonly stepId?: string; readonly detail?: string }
+	| { readonly waitApproval: string; readonly sessionKey?: string | null; readonly summary?: string; readonly stepId?: string; readonly detail?: string; readonly tool?: string }
+	| { readonly edit: { readonly id: string; readonly file: string; readonly oldString: string; readonly newString: string; readonly stepId?: string } }
 	| { readonly delayMs: number };
 
 /** Spike 65 run 2's two questions, as `rpcn-design` asked them (the pick marked "(My pick)", not first). */
@@ -224,6 +232,48 @@ export function explainScript(options: { readonly pipeline?: string; readonly di
 	];
 }
 
+/** Story 14: a hand-written pipeline with test orders to drop (`/change drop test orders`). */
+export const CHANGE_PIPELINE = 'input:\n  kafka_franz:\n    seed_brokers: [ "${BROKERS}" ]\n    topics: [ orders ]\npipeline:\n  processors:\n    - mapping: root = this\noutput:\n  stdout: {}\n';
+/** Story 14: the two hunks `changeScript` asks to apply: a filter after the mapping, and a label on the output. */
+export const CHANGE_HUNKS = [
+	{ oldString: '    - mapping: root = this\n', newString: '    - mapping: root = this\n    - mapping: root = if this.test == true { deleted() }\n' },
+	{ oldString: 'output:\n  stdout: {}\n', newString: 'output:\n  label: out\n  stdout: {}\n' },
+] as const;
+/** Story 14: the Deviations row a change's departure adds. */
+export const CHANGE_DEVIATION = '| Outputs | drops test orders | the user asked | 2026-12-05 | no |';
+
+/**
+ * Story 14: rpcn-author's change mode on `<dir>/<pipeline>.yaml` (`dir` workspace-relative): the skill, a Read,
+ * one gated Edit per entry of `hunks` (approval ids `edit-1`, `edit-2`, …), with `deviation` the row appended
+ * after the note's Deviations table (`note`: the note as it is on disk; written whole, as its Edit leaves it),
+ * then a lint round per entry of `rounds` on the pipeline, the reply, and the run done.
+ */
+export function changeScript(options: {
+	readonly pipeline?: string; readonly dir?: string; readonly workspace?: string; readonly hunks?: readonly { readonly oldString: string; readonly newString: string }[];
+	readonly rounds?: readonly number[]; readonly note?: string; readonly deviation?: string;
+} = {}): FakeAssistantStep[] {
+	const name = options.pipeline ?? 'p';
+	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
+	const abs = (f: string) => (options.workspace ? path.join(options.workspace, at(f)) : at(f));
+	const out: FakeAssistantStep[] = [
+		step('c1', 'Running the rpcn-author skill'),
+		stepDone('c1'),
+		{ emit: { type: 'step', id: 'c2', label: `Reading ${at(`${name}.yaml`)}`, readPath: abs(`${name}.yaml`) } },
+		stepDone('c2', true, 'read'),
+	];
+	(options.hunks ?? CHANGE_HUNKS).forEach((h, i) => {
+		const id = `ce${i + 1}`;
+		out.push(step(id, `Editing ${at(`${name}.yaml`)}`), { edit: { id: `edit-${i + 1}`, file: at(`${name}.yaml`), oldString: h.oldString, newString: h.newString, stepId: id } }, stepDone(id, true, ''));
+	});
+	if (options.deviation !== undefined && options.note !== undefined) {
+		const sep = '|---|---|---|---|---|';
+		out.push(step('cn', `Editing ${at(`${name}.design.md`)}`), { write: { file: at(`${name}.design.md`), content: options.note.replace(sep, `${sep}\n${options.deviation}`) } }, stepDone('cn', true, 'edited'));
+	}
+	(options.rounds ?? [0]).forEach((errors, i) => out.push(...lintRound(`cl${i + 1}`, abs(`${name}.yaml`), errors)));
+	out.push(reply(`Changed **${at(`${name}.yaml`)}**.`), { emit: { type: 'result', stopped: false, text: 'Changed.' } });
+	return out;
+}
+
 let sessions = 0;
 
 export class FakeAssistantHost implements AssistantHost {
@@ -282,11 +332,32 @@ export class FakeAssistantHost implements AssistantHost {
 						continue;
 					}
 					emit({
-						type: 'approval', id: step.waitApproval, tool: 'Bash', summary: step.summary ?? `use ${step.waitApproval}`, sessionKey: step.sessionKey,
+						type: 'approval', id: step.waitApproval, tool: step.tool ?? 'Bash', summary: step.summary ?? `use ${step.waitApproval}`, sessionKey: step.sessionKey,
 						...(step.detail ? { detail: step.detail } : {}), ...stepId,
 					});
 				}
 				await this.wait(step.waitApproval, () => this.approvals.has(step.waitApproval));
+			} else if ('edit' in step) {
+				const e = step.edit;
+				const file = path.resolve(this.config.workspace, e.file);
+				if (!this.snapshotted.has(file)) {
+					this.snapshotted.add(file);
+					const snapshot = await snapshotOf(file);
+					if (snapshot) {
+						emit(snapshot);
+					}
+				}
+				emit({
+					type: 'approval', id: e.id, tool: 'Edit', summary: `write ${file}`, sessionKey: null, detail: file, edit: { oldString: e.oldString, newString: e.newString },
+					...(e.stepId ? { stepId: e.stepId } : {}),
+				});
+				await this.wait(e.id, () => this.approvals.has(e.id));
+				const decision = this.approvals.get(e.id);
+				if (!this.stopped && (decision === 'once' || decision === 'session')) {
+					const text = fs.readFileSync(file, 'utf8');
+					fs.writeFileSync(file, text.replace(e.oldString, () => e.newString));
+					emit({ type: 'fileWritten', path: file });
+				}
 			} else {
 				await new Promise((r) => setTimeout(r, step.delayMs));
 			}

@@ -8,9 +8,12 @@
 // shows that line (its first error) above its buttons (Open pipeline, Show problems). Story 9: a test turn's
 // report card under the reply (`ReportPreview.tsx`); an enabled `/test` chip sends `/test` at once (that turn's
 // pipeline), and a clean build turn's Test the pipeline is one of its buttons (the host runs the test turn).
+// Story 14: a change turn's line of the diff cards skipped; a chip with its own request (Update the design note)
+// sends it at once.
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+	skippedEditsText,
 	EXPLAIN_HEADER, failedAfterText, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { ActivityLine } from './Activity';
@@ -75,7 +78,7 @@ function RpcnBadge() {
 
 /** The message as typed, with its leading slash command apart (`null`: none). */
 export function splitCommand(text: string): { readonly command: string | null; readonly rest: string } {
-	const m = /^(\s*)(\/(?:design|build|test))(?=\s|$)/.exec(text);
+	const m = /^(\s*)(\/(?:design|build|test|change))(?=\s|$)/.exec(text);
 	return m ? { command: m[2], rest: text.slice(m[0].length) } : { command: null, rest: text };
 }
 
@@ -138,6 +141,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 				{after}
 				<FileRows files={turn.files} note={turn.note} clickable={turn.review !== 'undone'} open={(path) => post({ type: 'openFileDiff', turn: turn.id, path })} />
 				{turn.notice ? <p className="rpcn-assistant-error" role="alert">{turn.notice}</p> : null}
+				{ended && turn.skippedEdits ? <p className="rpcn-assistant-skipped" role="status">{skippedEditsText(turn.skippedEdits)}</p> : null}
 				{ended && turn.lintFailing !== null ? <p className="rpcn-assistant-error rpcn-assistant-lint-failing" role="alert">{lintStillFailsText(turn.lintFailing)}</p> : null}
 				{ended && (turn.review === 'pending' || turn.review === 'undone' || turn.actions.length > 0) ? (
 					<div className="rpcn-assistant-actions">
@@ -172,8 +176,9 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 								disabled={!c.enabled}
 								title={c.hint ?? undefined}
 								aria-description={c.hint ?? undefined}
-								onClick={() => ((c.command === 'build' || c.command === 'test') && c.enabled
-									? post({ type: 'runRequested', command: c.command, request: `/${c.command}`, turn: turn.id }) : insert(c.command))}
+								onClick={() => (c.request !== undefined && c.enabled ? post({ type: 'runRequested', command: c.command, request: c.request })
+									: (c.command === 'build' || c.command === 'test') && c.enabled
+										? post({ type: 'runRequested', command: c.command, request: `/${c.command}`, turn: turn.id }) : insert(c.command))}
 							>
 								{c.label}
 							</button>

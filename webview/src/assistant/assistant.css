@@ -1002,3 +1002,48 @@ button.rpcn-assistant-link {
 .rpcn-assistant-start-chips {
 	margin-top: 4px;
 }
+
+/* Story 14: a change turn's diff card (Edit N · file, Open diff, the hunk, Apply / Skip), its skipped line, its note row. */
+.rpcn-assistant-diff-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px;
+	margin: 0;
+}
+.rpcn-assistant-diff-title {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.rpcn-assistant-hunk {
+	margin: 0;
+	padding: 4px 0;
+	max-height: 16em;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: var(--vscode-editor-font-size, inherit);
+	background: var(--vscode-textCodeBlock-background, transparent);
+	border-radius: 3px;
+}
+.rpcn-assistant-hunk-line {
+	display: block;
+	padding: 0 6px;
+}
+.rpcn-assistant-hunk-removed {
+	color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground, currentColor));
+	background: var(--vscode-diffEditor-removedLineBackground, transparent);
+}
+.rpcn-assistant-hunk-added {
+	color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-testing-iconPassed, currentColor));
+	background: var(--vscode-diffEditor-insertedLineBackground, transparent);
+}
+.rpcn-assistant-skipped {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+}
+.rpcn-assistant-file-deviations {
+	color: var(--vscode-descriptionForeground);
+}

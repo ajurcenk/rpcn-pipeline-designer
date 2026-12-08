@@ -20,10 +20,11 @@ import {
 	ASSISTANT_ACCESS_STORED_MESSAGE, ASSISTANT_KEY_SECRET, ASSISTANT_KEY_URL_SECRET, FORGET_ACCESS_COMMAND, NO_MODEL_LIST_TEXT, normalBaseUrl, OTHER_MODEL_LABEL, SET_UP_ASSISTANT_ACCESS_COMMAND,
 	AssistantAccess as AssistantAccessClass, TEST_CONNECTION_COMMAND, TRY_AGAIN_LABEL, type AssistantAccess, type AssistantAccessUi,
 } from '../../../adapters/vscode/assistantAccess';
-import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMAND, type AssistantRunOutcome, type AssistantViewUi } from '../../../adapters/vscode/assistantView';
+import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, PENDING_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMAND, type AssistantRunOutcome, type AssistantViewUi } from '../../../adapters/vscode/assistantView';
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
+	editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
 	ASK_ASSISTANT_COMMAND, ASK_ASSISTANT_LABEL, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT,
 	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
@@ -35,10 +36,11 @@ import {
 } from '../../../adapters/vscode/assistantRuntime';
 import { type ExtensionApi } from '../../../extension';
 import {
+	CHANGE_DEVIATION, CHANGE_HUNKS, CHANGE_PIPELINE, changeScript,
 	AUTHOR_PIPELINE, authorScript, describeScript, explainScript, HAND_WRITTEN_PIPELINE, DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FAIL_CHANGES, FakeAssistantHosts, happyScript, lintRound, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, testReport, testScript, type FakeAssistantStep,
 } from '../../helpers/fakeAssistantHost';
 import { connectScript, makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
-import { EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_DESCRIBE_EDIT_TEXT, shellKey } from '../../../adapters/assistant/rules';
+import { EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey } from '../../../adapters/assistant/rules';
 import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
@@ -1490,7 +1492,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false });
 			assert.strictEqual(state().folder, 'flows');
 			assert.deepStrictEqual(state().turns, []);
-			assert.strictEqual(state().buildHint, null, 'story 8.7: a ready note: Build on');
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT, 'story 14 BUILD_EXISTING: a ready note whose pipeline exists: /change, not /build');
 			// Story 9: Test ✓ only for a report whose verdict is pass.
 			fs.writeFileSync(path.join(ws, 'flows', 'orders.test-report.md'), '# report\n');
 			await view().refreshStage();
@@ -1934,10 +1936,10 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			return hosts;
 		};
 		const chipIds = () => state().startChips.map((c) => c.id);
-		/** Acceptance 1: a hand-written pipeline attached: Author ✓ (existing), Design and Test open, the three start chips. */
+		/** Acceptance 1: a hand-written pipeline attached: Author ✓ (existing), Design and Test open, the start chips (story 14: with Change it…). */
 		const assertHandWritten = () => {
 			assert.deepStrictEqual(state().stage, { design: false, author: true, test: false });
-			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled]), [['describe', true], ['explain', true], ['test', true]]);
+			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled]), [['describe', true], ['explain', true], ['change', true], ['test', true]]);
 		};
 
 		teardown(async () => {
@@ -1969,8 +1971,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(s.attachment, { file: 'flows/a.yaml', name: 'a.yaml', hint: null });
 			assert.deepStrictEqual(s.stage, { design: false, author: true, test: false });
 			assert.strictEqual(s.folder, 'flows');
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'test']);
-			assert.deepStrictEqual(s.startChips.map((c) => [c.label, c.enabled]), [['Describe this pipeline', true], ['Explain it', true], ['Test it', true]]);
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test']);
+			assert.deepStrictEqual(s.startChips.map((c) => [c.label, c.enabled]), [['Describe this pipeline', true], ['Explain it', true], ['Change it…', true], ['Test it', true]]);
 			assert.strictEqual(s.buildHint, NO_NOTE_BUILD_HINT, 'no note to build from');
 			assert.strictEqual(s.testHint, null, '/test tests the attached pipeline');
 			assert.deepStrictEqual(warnings, []);
@@ -2068,8 +2070,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			fs.writeFileSync(noteFile(), readyNote('a', 'ready', []));
 			await view().askAbout(vscode.Uri.file(pipe()));
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false });
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'test']);
-			assert.strictEqual(state().buildHint, null, 'its ready note builds');
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test']);
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT, 'story 14 BUILD_EXISTING: its pipeline exists: /change, not /build');
 			const hosts = await hostsFor([
 				{ emit: { type: 'question', id: 'q1', questions: EXISTING_NOTE_QUESTION } },
 				{ waitAnswer: 'q1' },
@@ -2134,7 +2136,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			await answerPicks();
 			assert.strictEqual(await done, 'done');
 			assert.ok(await waitFor(() => state().attachment?.name === 'b.yaml', 5_000), JSON.stringify(state().attachment));
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'test'], 'the new attachment\'s start chips');
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test'], 'the new attachment\'s start chips');
 		});
 
 		test('the attachment is masked like any other text; outside the folder: Describe and Explain off with the hint', async () => {
@@ -2145,7 +2147,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			const hosts = await hostsFor(explainScript());
 			assert.strictEqual(await view().askAbout(vscode.Uri.file(file)), 'attached');
 			assert.strictEqual(state().attachment?.file, file.startsWith(os.homedir() + path.sep) ? `~${file.slice(os.homedir().length)}` : file);
-			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled, c.hint]), [['describe', false, ATTACHMENT_OUTSIDE_HINT], ['explain', false, ATTACHMENT_OUTSIDE_HINT], ['test', false, PIPELINE_OUTSIDE_HINT]]);
+			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled, c.hint]), [['describe', false, ATTACHMENT_OUTSIDE_HINT], ['explain', false, ATTACHMENT_OUTSIDE_HINT], ['change', false, ATTACHMENT_OUTSIDE_HINT], ['test', false, PIPELINE_OUTSIDE_HINT]]);
 			assert.strictEqual(state().attachment?.hint, ATTACHMENT_OUTSIDE_HINT, 'the composer shows it and keeps a plain message');
 			assert.strictEqual(await view().startChip('describe'), 'disabled');
 			assert.strictEqual(await view().run('what is it?'), 'disabled');
@@ -2161,6 +2163,196 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(state().attachment?.hint, ATTACHMENT_GONE_HINT);
 			assert.ok(api().outputLines().includes(`Assistant: explain has no attached pipeline in the workspace folder (${ATTACHMENT_GONE_HINT})`), 'logged');
 			assert.strictEqual(hosts.made.length, 0);
+		});
+	});
+
+	suite('change an existing pipeline (story 14)', () => {
+		const DIR = 'flows';
+		const pipe = () => path.join(ws, DIR, 'p.yaml');
+		const noteFile = () => path.join(ws, DIR, 'p.design.md');
+		/** The attached pipeline on disk (and its note, when `note`), its bytes. */
+		const onDisk = (note = false): Buffer => {
+			fs.mkdirSync(path.join(ws, DIR), { recursive: true });
+			fs.writeFileSync(pipe(), CHANGE_PIPELINE);
+			if (note) {
+				fs.writeFileSync(noteFile(), readyNote('p', 'ready', []));
+			}
+			return fs.readFileSync(pipe());
+		};
+		const hostsFor = async (script: FakeAssistantStep[]) => {
+			const hosts = new FakeAssistantHosts(script);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			return hosts;
+		};
+		const applied = (n: number) => CHANGE_HUNKS.slice(0, n).reduce((text, h) => text.replace(h.oldString, h.newString), CHANGE_PIPELINE);
+
+		teardown(async () => {
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			await waitFor(() => api().graphPanels.size === 0, 10_000);
+		});
+
+		test('APPLY, SKIP, NO_SESSION, OPEN_DIFF (fake host): /change on the attached pipeline: a diff card per Edit, never for the session; Apply lands its lines only; Skip leaves the file as it was; the turn counts it', async () => {
+			onDisk();
+			const hosts = await hostsFor(changeScript({ dir: DIR, workspace: ws }));
+			assert.strictEqual(await view().askAbout(vscode.Uri.file(pipe())), 'attached');
+			assert.strictEqual(state().changeHint, null);
+			let diffShown: string | undefined;
+			let providerText: string | undefined;
+			let missing: boolean | undefined;
+			approveWith = async (card) => {
+				if (card.edit?.index === 1) {
+					// OPEN_DIFF: the file now ↔ the file with the hunk, before it runs.
+					assert.ok(await view().openEditDiff(card.id), 'the diff opened');
+					diffShown = view().pendingContent(card.id);
+					// The diff's right side, read through the provider.
+					providerText = (await vscode.workspace.openTextDocument(vscode.Uri.from({ scheme: PENDING_SCHEME, path: `/${card.id}/flows/p.yaml` }))).getText();
+					return 'once';
+				}
+				// The hunk no longer in the file: a message; the card stays.
+				const now = fs.readFileSync(pipe(), 'utf8');
+				fs.writeFileSync(pipe(), now.replace('output:', 'out:'));
+				missing = await view().openEditDiff(card.id);
+				fs.writeFileSync(pipe(), now);
+				assert.ok(state().turns.at(-1)!.approvals.some((a) => a.id === card.id), 'the card stays');
+				return 'deny';
+			};
+			assert.strictEqual(await view().run('/change drop test orders'), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.mode, request.pipeline, request.prompt], ['rpcn-author', 'change', 'flows/p.yaml', 'drop test orders']);
+			assert.ok(promptFor(request).includes('Change the pipeline `flows/p.yaml`') && promptFor(request).includes('drop test orders'), promptFor(request));
+			// NO_SESSION: two cards, each Edit N · file with its hunk, neither with a session key.
+			assert.deepStrictEqual(cards.map((c) => [c.edit?.index, c.edit?.file, c.sessionKey]), [[1, 'flows/p.yaml', null], [2, 'flows/p.yaml', null]], JSON.stringify(cards));
+			assert.deepStrictEqual([cards[0].edit?.oldText, cards[0].edit?.newText], [CHANGE_HUNKS[0].oldString, CHANGE_HUNKS[0].newString]);
+			assert.strictEqual(editHeaderText(1, 'flows/p.yaml'), 'Edit 1 · flows/p.yaml');
+			assert.deepStrictEqual(hosts.last!.approvals.get('edit-1'), 'once');
+			assert.deepStrictEqual(hosts.last!.approvals.get('edit-2'), 'deny');
+			assert.deepStrictEqual(view().sessionKeys(), [], 'nothing remembered');
+			assert.strictEqual(diffShown, applied(1), 'Open diff showed the hunk applied to the file');
+			assert.strictEqual(providerText, applied(1), 'the pending document is the file with the hunk');
+			assert.strictEqual(missing, false);
+			assert.deepStrictEqual(infos, [hunkNotFoundText('flows/p.yaml')]);
+			// APPLY: only those lines; SKIP: the second region byte-identical.
+			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), applied(1));
+			const t = turn();
+			assert.deepStrictEqual([t.command, t.skill, t.text], ['change', 'rpcn-author', '/change drop test orders']);
+			assert.deepStrictEqual(t.files.map((f) => [f.path, f.added, f.removed, f.created]), [['flows/p.yaml', 1, 0, false]]);
+			assert.strictEqual(t.skippedEdits, 1);
+			assert.strictEqual(skippedEditsText(1), '1 edit skipped');
+			assert.deepStrictEqual(t.steps.filter((x) => x.id.startsWith('ce')).map((x) => x.approval), ['applied', 'skipped']);
+			assert.deepStrictEqual(t.steps.find((x) => x.label.startsWith('Lint round'))?.label, 'Lint round 1: flows/p.yaml');
+			assert.strictEqual(t.review, 'pending', 'Keep / Undo');
+			assert.deepStrictEqual(t.actions.map((a) => a.id), ['openGraph']);
+			// NO_DEVIATION: no note, no row: /test only.
+			assert.deepStrictEqual(t.chips, [{ label: '/test', command: 'test', enabled: true, hint: null }]);
+			assert.ok(api().outputLines().some((l) => l.startsWith('Assistant: a change run started (rpcn-author, ')), 'logged');
+			// Open graph opens the pipeline's graph.
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'openGraph' });
+			assert.ok(await waitFor(() => api().graphPanels.panelFor(vscode.Uri.file(pipe())) !== undefined, 15_000), 'the graph');
+		});
+
+		test('DEVIATION, UNDO (fake host): a departure adds a Deviations row with no card: the note row says "1 deviation added", its card lists it; Update the design note and /test; Undo restores both files byte-identical', async () => {
+			const before = onDisk(true);
+			const noteBefore = fs.readFileSync(noteFile());
+			await hostsFor(changeScript({ dir: DIR, workspace: ws, hunks: [CHANGE_HUNKS[0]], note: readyNote('p', 'ready', []), deviation: CHANGE_DEVIATION }));
+			await view().askAbout(vscode.Uri.file(pipe()));
+			approveWith = () => 'once';
+			assert.strictEqual(await view().run('/change drop test orders'), 'done', JSON.stringify(state()));
+			assert.strictEqual(cards.length, 1, 'one card: the note\'s row needs none');
+			const t = turn();
+			assert.deepStrictEqual(t.files.map((f) => [f.path, f.added, f.removed, f.deviations]), [['flows/p.yaml', 1, 0, undefined], ['flows/p.design.md', 1, 0, 1]]);
+			assert.deepStrictEqual(t.notePreview?.deviations?.map((d) => [d.section, d.what]), [['Outputs', 'drops test orders']]);
+			assert.deepStrictEqual(t.chips, [
+				{ label: UPDATE_NOTE_LABEL, command: 'design', enabled: true, hint: null, request: updateNoteRequest('flows/p.design.md') },
+				{ label: '/test', command: 'test', enabled: true, hint: null },
+			]);
+			// UNDO: both files as they were.
+			assert.strictEqual(await view().undo(t.id), 'undone');
+			assert.ok(fs.readFileSync(pipe()).equals(before), 'the pipeline byte-identical');
+			assert.ok(fs.readFileSync(noteFile()).equals(noteBefore), 'the note byte-identical');
+			assert.deepStrictEqual(turn().chips, [], 'no chips on an undone turn');
+		});
+
+		test('NO_PIPELINE, Change it…: /change with no attachment says to attach one, no run; the chip needs a typed request; /change alone does not run', async () => {
+			onDisk();
+			const hosts = await hostsFor(changeScript({ dir: DIR, workspace: ws }));
+			assert.strictEqual(state().changeHint, NO_ATTACHMENT_CHANGE_HINT);
+			assert.strictEqual(NO_ATTACHMENT_CHANGE_HINT, 'Attach a pipeline first (Ask RPCN Assistant on it)');
+			assert.strictEqual(await view().run('/change drop test orders'), 'disabled');
+			assert.ok(api().outputLines().includes(`Assistant: /change has no attached pipeline in the workspace folder (${NO_ATTACHMENT_CHANGE_HINT})`));
+			await view().askAbout(vscode.Uri.file(pipe()));
+			assert.strictEqual(await view().startChip('change'), 'empty', 'Change it… puts /change in the composer');
+			assert.strictEqual(await view().run('/change'), 'empty');
+			assert.strictEqual(hosts.made.length, 0);
+			assert.deepStrictEqual(state().turns, []);
+			// Gone from disk: the attachment's own hint.
+			fs.rmSync(pipe());
+			assert.strictEqual(await view().run('/change drop test orders'), 'disabled');
+			assert.strictEqual(state().changeHint, ATTACHMENT_GONE_HINT);
+			assert.strictEqual(hosts.made.length, 0);
+		});
+
+		test('BUILD_EXISTING: /build on p.design.md while p.yaml exists: no run; the hint offers /change (with or without the attachment); a design turn\'s chip says so too', async () => {
+			onDisk(true);
+			const hosts = await hostsFor(authorScript({ pipeline: 'p', dir: DIR, workspace: ws }));
+			await view().refreshStage();
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT);
+			assert.strictEqual(PIPELINE_EXISTS_BUILD_HINT, 'The pipeline exists: change it with /change');
+			assert.strictEqual(await view().run('/build'), 'disabled');
+			await view().askAbout(vscode.Uri.file(pipe()));
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT);
+			assert.strictEqual(await view().run('/build'), 'disabled');
+			assert.strictEqual(hosts.made.length, 0);
+			assert.deepStrictEqual(state().turns, []);
+			// A passing report beside it still offers /change.
+			fs.writeFileSync(path.join(ws, DIR, 'p.test-report.md'), testReport('pass', [], 'ready', 'p'));
+			await view().refreshStage();
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT, 'a pass');
+			// A design turn whose pipeline exists: its /build chip says so.
+			await view().newConversation();
+			hosts.script = [step('s1', 'Writing flows/p.design.md'), { write: { file: `${DIR}/p.design.md`, content: readyNote('p', 'ready', []) } }, stepDone('s1', true, 'written')];
+			assert.strictEqual(await view().run('orders'), 'done');
+			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: false, hint: PIPELINE_EXISTS_BUILD_HINT });
+		});
+
+		test('REPORT_APPLY: a failing report with Proposed changes beside the pipeline keeps /build on: it runs rpcn-author as before (Apply them with /build)', async () => {
+			onDisk(true);
+			fs.writeFileSync(path.join(ws, DIR, 'p.test-report.md'), testReport('fail', FAIL_CHANGES, 'ready', 'p'));
+			const hosts = await hostsFor(authorScript({ pipeline: 'p', dir: DIR, workspace: ws }));
+			await view().refreshStage();
+			assert.strictEqual(state().buildHint, null);
+			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].note, hosts.last!.requests[0].mode], ['rpcn-author', `${DIR}/p.design.md`, undefined]);
+			// A fail with no change proposed: /change again.
+			fs.writeFileSync(path.join(ws, DIR, 'p.test-report.md'), testReport('fail', [], 'ready', 'p'));
+			await view().refreshStage();
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT);
+		});
+
+		test('LINT_COPIES (fake host): lints of the skill\'s TMPDIR copies that fail are no lint rounds; the clean lint of the pipeline is round 1; no failing state', async () => {
+			onDisk();
+			const copy = path.join(root, 'tmp-14', 'rpcn-author-x', 'p.yaml');
+			const script = changeScript({ dir: DIR, workspace: ws, hunks: [CHANGE_HUNKS[0]] });
+			const at = script.findIndex((x) => 'emit' in x && x.emit.type === 'step' && x.emit.lint !== undefined);
+			script.splice(at, 0, ...lintRound('cc1', copy, 1), ...lintRound('cc2', copy, 1), ...lintRound('cc3', copy, 1), ...lintRound('cc4', copy, 1));
+			await hostsFor(script);
+			await view().askAbout(vscode.Uri.file(pipe()));
+			approveWith = () => 'once';
+			assert.strictEqual(await view().run('/change drop test orders'), 'done');
+			assert.strictEqual(turn().lintRounds, 1);
+			assert.strictEqual(turn().lintFailing, null);
+			assert.deepStrictEqual(turn().steps.filter((x) => x.label.startsWith('Lint round')).map((x) => x.label), ['Lint round 1: flows/p.yaml']);
+		});
+
+		test('LINT_FAIL (fake host): lint still failing after 3 revisions: the failing line, Open pipeline and Show problems, as for /build', async () => {
+			onDisk();
+			await hostsFor(changeScript({ dir: DIR, workspace: ws, hunks: [CHANGE_HUNKS[0]], rounds: [1, 1, 1, 1] }));
+			await view().askAbout(vscode.Uri.file(pipe()));
+			approveWith = () => 'once';
+			assert.strictEqual(await view().run('/change drop test orders'), 'done');
+			assert.strictEqual(turn().lintFailing, 'field nope not recognised');
+			assert.strictEqual(turn().lintRounds, 4);
+			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openPipeline', 'showProblems']);
 		});
 	});
 
@@ -3500,14 +3692,15 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			}
 		});
 
-		test('story 8.7 NO_OVERWRITE, EDIT_EXISTING, ENV_EXAMPLE, ENV_OTHER (fake model): a Write over x.yaml is denied, the file unchanged; an Edit of it asks; .env.example has no card; .env asks with no session choice', async () => {
+		// Story 14: /build no longer runs while x.yaml exists (BUILD_EXISTING), so the existing pipeline file here is its resources file.
+		test('story 8.7 NO_OVERWRITE, EDIT_EXISTING, ENV_EXAMPLE, ENV_OTHER (fake model): a Write over x.resources.yaml is denied, the file unchanged; an Edit of it asks; .env.example has no card; .env asks with no session choice', async () => {
 			fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
-			fs.writeFileSync(path.join(ws, 'x.yaml'), 'old: 1\n');
+			fs.writeFileSync(path.join(ws, 'x.resources.yaml'), 'old: 1\n');
 			await view().refreshStage();
 			fakeApi.turns = [
-				{ tool: 'Write', input: { file_path: path.join(ws, 'x.yaml'), content: 'new: 1\n' } },
-				{ tool: 'Read', input: { file_path: path.join(ws, 'x.yaml') } },
-				{ tool: 'Edit', input: { file_path: path.join(ws, 'x.yaml'), old_string: 'old: 1', new_string: 'old: 2' } },
+				{ tool: 'Write', input: { file_path: path.join(ws, 'x.resources.yaml'), content: 'new: 1\n' } },
+				{ tool: 'Read', input: { file_path: path.join(ws, 'x.resources.yaml') } },
+				{ tool: 'Edit', input: { file_path: path.join(ws, 'x.resources.yaml'), old_string: 'old: 1', new_string: 'old: 2' } },
 				{ tool: 'Write', input: { file_path: path.join(ws, '.env.example'), content: 'A=\n' } },
 				{ tool: 'Edit', input: { file_path: path.join(ws, '.env.example'), old_string: 'A=', new_string: 'A=\nB=' } },
 				{ tool: 'Write', input: { file_path: path.join(ws, '.env'), content: 'A=1\n' } },
@@ -3515,12 +3708,12 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
 			const denied = fakeApi.results.get(toolUseId(0));
 			assert.ok(denied?.isError && denied.text.includes('never writes over an existing pipeline'), JSON.stringify(denied));
-			assert.strictEqual(fs.readFileSync(path.join(ws, 'x.yaml'), 'utf8'), 'old: 1\n', 'unchanged');
+			assert.strictEqual(fs.readFileSync(path.join(ws, 'x.resources.yaml'), 'utf8'), 'old: 1\n', 'unchanged');
 			const row = turn().steps.find((x) => x.id === toolUseId(0));
 			assert.strictEqual(row?.mark, 'failed', JSON.stringify(turn().steps));
 			assert.ok(row?.result.includes('never writes over'), row?.result);
-			// The Edit of x.yaml and the .env Write asked (both denied by the suite); .env.example did not.
-			assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['x.yaml', 'Edit'], ['.env', null]], JSON.stringify(cards));
+			// The Edit of x.resources.yaml and the .env Write asked (both denied by the suite); .env.example did not.
+			assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['x.resources.yaml', 'Edit'], ['.env', null]], JSON.stringify(cards));
 			assert.strictEqual(fs.readFileSync(path.join(ws, '.env.example'), 'utf8'), 'A=\nB=\n');
 			assert.ok(!fs.existsSync(path.join(ws, '.env')));
 			assert.deepStrictEqual([3, 4].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false]);
@@ -3708,6 +3901,74 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(!body.includes('for this request.'), 'no "Use the … skill" line');
 			assert.strictEqual(turn().mode, 'explain');
 			assert.deepStrictEqual(turn().files, []);
+		});
+
+		test('story 14 APPLY, SKIP, WHOLE_FILE, NEW_FILE, NOTE_EDIT, UNDO (fake model): /change on the attached pipeline: diff cards applied or skipped; whole-file writes denied with no card; a new mapping asks as normal; the note\'s row and updated: need none; Undo restores', async () => {
+			const linting = lintingBinary('redpanda-connect-change');
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			try {
+				fs.mkdirSync(path.join(ws, 'flows'), { recursive: true });
+				const yaml = path.join(ws, 'flows', 'p.yaml');
+				const note = path.join(ws, 'flows', 'p.design.md');
+				const blobl = path.join(ws, 'flows', 'p.filter.blobl');
+				const noteText = readyNote('p', 'ready', []);
+				fs.writeFileSync(yaml, CHANGE_PIPELINE);
+				fs.writeFileSync(note, noteText);
+				const before = fs.readFileSync(yaml);
+				assert.strictEqual(await view().askAbout(vscode.Uri.file(yaml)), 'attached');
+				const sep = '|---|---|---|---|---|';
+				fakeApi.turns = [
+					{ tool: 'Read', input: { file_path: yaml } },
+					{ tool: 'Read', input: { file_path: note } },
+					{ tool: 'Edit', input: { file_path: yaml, ...{ old_string: CHANGE_HUNKS[0].oldString, new_string: CHANGE_HUNKS[0].newString } } },
+					{ tool: 'Edit', input: { file_path: yaml, ...{ old_string: CHANGE_HUNKS[1].oldString, new_string: CHANGE_HUNKS[1].newString } } },
+					{ tool: 'Write', input: { file_path: yaml, content: 'input:\n  stdin: {}\noutput:\n  stdout: {}\n' } },
+					// The whole file as the first hunk left it.
+					{ tool: 'Edit', input: { file_path: yaml, old_string: CHANGE_PIPELINE.replace(CHANGE_HUNKS[0].oldString, CHANGE_HUNKS[0].newString), new_string: 'input: {}\n' } },
+					{ tool: 'MultiEdit', input: { file_path: yaml, edits: [{ old_string: 'stdout', new_string: 'drop' }] } },
+					{ tool: 'Write', input: { file_path: blobl, content: 'root = this\n' } },
+					{ tool: 'Edit', input: { file_path: note, old_string: sep, new_string: `${sep}\n${CHANGE_DEVIATION}` } },
+					{ tool: 'Edit', input: { file_path: note, old_string: 'updated: 2026-11-24', new_string: 'updated: 2026-12-05' } },
+					{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['flows/p.yaml'] } },
+				];
+				approveWith = (card) => (card.edit?.index === 2 ? 'deny' : 'once');
+				assert.strictEqual(await view().run('/change drop test orders'), 'done', JSON.stringify(state()));
+				const result = (i: number) => fakeApi.results.get(toolUseId(i));
+				// APPLY and SKIP: two diff cards with no session key; the skipped one tells the model so.
+				const diffCards = cards.filter((c) => c.edit);
+				assert.deepStrictEqual(diffCards.map((c) => [c.edit?.index, c.edit?.file, c.sessionKey]), [[1, 'flows/p.yaml', null], [2, 'flows/p.yaml', null]], JSON.stringify(cards));
+				assert.strictEqual(result(2)?.isError, false, JSON.stringify(result(2)));
+				assert.ok(result(3)?.isError && result(3)!.text.includes(SKIPPED_EDIT_TEXT), JSON.stringify(result(3)));
+				// WHOLE_FILE: denied with no card.
+				for (const i of [4, 5]) {
+					assert.ok(result(i)?.isError && result(i)!.text.includes(NO_CHANGE_OVERWRITE_TEXT), `${i}: ${JSON.stringify(result(i))}`);
+				}
+				// MultiEdit: denied by the rules (rules.test), or not a tool of this Claude Code at all; never written.
+				assert.ok(result(6)?.isError && (result(6)!.text.includes(NO_CHANGE_OVERWRITE_TEXT) || /No such tool available: MultiEdit/.test(result(6)!.text)), JSON.stringify(result(6)));
+				// NEW_FILE: the normal card (Write, with its session choice); NOTE_EDIT: no card.
+				assert.deepStrictEqual(cards.filter((c) => !c.edit).map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['p.filter.blobl', 'Write']], JSON.stringify(cards));
+				assert.deepStrictEqual([7, 8, 9, 10].map((i) => result(i)?.isError), [false, false, false, false], JSON.stringify([...fakeApi.results]));
+				const changed = CHANGE_PIPELINE.replace(CHANGE_HUNKS[0].oldString, CHANGE_HUNKS[0].newString);
+				assert.strictEqual(fs.readFileSync(yaml, 'utf8'), changed, 'only the applied hunk landed');
+				const body = fakeApi.mainCalls[0].body;
+				assert.ok(body.includes('rpcn-skills:rpcn-author') && body.includes('Change the pipeline `flows/p.yaml`') && body.includes('drop test orders'), 'the change prompt');
+				const t = turn();
+				assert.deepStrictEqual(t.files.map((f) => [f.path, f.added, f.removed, f.created, f.deviations]), [
+					['flows/p.yaml', 1, 0, false, undefined], ['flows/p.filter.blobl', 1, 0, true, undefined], ['flows/p.design.md', 2, 1, false, 1],
+				], JSON.stringify(t.files));
+				assert.strictEqual(t.skippedEdits, 1);
+				assert.deepStrictEqual(t.steps.filter((x) => x.label.startsWith('Lint round')).map((x) => [x.label, x.mark]), [['Lint round 1: flows/p.yaml', 'ok']], JSON.stringify(t.steps));
+				assert.deepStrictEqual(t.chips.map((c) => c.label), [UPDATE_NOTE_LABEL, '/test']);
+				// UNDO: every file as it was, the new mapping gone.
+				assert.strictEqual(await view().undo(t.id), 'undone');
+				assert.ok(fs.readFileSync(yaml).equals(before), 'the pipeline byte-identical');
+				assert.strictEqual(fs.readFileSync(note, 'utf8'), noteText);
+				assert.ok(!fs.existsSync(blobl));
+				assertNoLeak();
+			} finally {
+				await assistant().setAccessForTest({ binary });
+				await authorPanels();
+			}
 		});
 	});
 

@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
+import { isSkippedEdit, changePipelineText, describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -67,6 +67,23 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-design', mode: 'describe', prompt: 'The DLQ is intended.', pipeline: 'flows/a.yaml', sessionId: 's1' }), `${lead}\n\nThe DLQ is intended.`);
 		// A test run with a pipeline is still a test (mode first).
 		assert.ok(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'a.yaml' }).endsWith('Test the pipeline `a.yaml`.'));
+	});
+
+	test('story 14: a change prompt names rpcn-author, its TMPDIR rule, and leads with change mode\'s trigger on every request, then the request', () => {
+		const lead = `Use the rpcn-author skill (rpcn-skills:rpcn-author) for this request. ${PREFER_TOOLS_RULE} ${tmpDirRule('/t')}`;
+		const text = changePipelineText('flows/p.yaml');
+		assert.strictEqual(promptFor({ skill: 'rpcn-author', mode: 'change', prompt: ' drop test orders ', pipeline: 'flows/p.yaml' }, '/t'), `${lead}\n\n${text}\n\ndrop test orders`);
+		assert.strictEqual(promptFor({ skill: 'rpcn-author', mode: 'change', prompt: 'and retry the API', pipeline: 'flows/p.yaml', sessionId: 's1' }, '/t'), `${lead}\n\n${text}\n\nand retry the API`);
+		assert.ok(text.startsWith('Change the pipeline `flows/p.yaml`') && text.includes('one hunk per Edit') && text.includes('never retried'), text);
+	});
+
+	test('story 14: only an explicit Skip of a change run\'s diff card is "skipped"; a Stop, a withdrawn card, a keyed card or a gone file is a denial', () => {
+		assert.strictEqual(isSkippedEdit('deny', true, true, true), true);
+		assert.strictEqual(isSkippedEdit(undefined, true, true, true), false, 'Stop or withdrawn');
+		assert.strictEqual(isSkippedEdit('deny', false, true, true), false, 'not change mode, or a keyed card');
+		assert.strictEqual(isSkippedEdit('deny', true, false, true), false, 'no hunk (not an Edit)');
+		assert.strictEqual(isSkippedEdit('deny', true, true, false), false, 'the file is gone: a generic card');
+		assert.strictEqual(isSkippedEdit('once', true, true, true), false);
 	});
 
 	test('story 9: a test\'s prompt begins "Test the pipeline `<file>`.", then the text; its temporary files rule names the agent\'s TMPDIR', () => {

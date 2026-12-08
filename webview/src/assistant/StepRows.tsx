@@ -120,7 +120,7 @@ export function stepRows(steps: readonly AssistantStepView[], outcome: Assistant
 		}
 		drafts.push({ id: s.id, label: s.label, mark: s.mark, result: s.result, detail: s.detail ?? '', steps: [s], reads: false });
 	}
-	const asked = (s: AssistantStepView): boolean => s.approval === 'once' || s.approval === 'session' || s.approval === 'deny';
+	const asked = (s: AssistantStepView): boolean => s.approval === 'once' || s.approval === 'session' || s.approval === 'deny' || s.approval === 'applied' || s.approval === 'skipped';
 	const one = (s: AssistantStepView): StepRow => ({
 		id: s.id, label: s.label, mark: shown(s), result: stepResultText(s.result, s.approval), detail: s.detail ?? '', fullDetail: s.fullDetail ?? '',
 		asked: asked(s), askedDetail: asked(s) ? s.approvalDetail ?? s.fullDetail ?? s.detail ?? '' : '', qa: s.qa ?? [], count: 1, members: [], durationMs: s.durationMs ?? 0 });

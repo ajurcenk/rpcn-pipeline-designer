@@ -62,10 +62,10 @@ describe('Composer', () => {
 		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'design', request: '/design  clicks' });
 	});
 
-	it('SLASH: / opens the three commands; ↓ then Enter inserts "/build " and closes the list', async () => {
+	it('SLASH: / opens the four commands (story 14: /change last); ↓ then Enter inserts "/build " and closes the list', async () => {
 		await render();
 		await type('/');
-		expect(options()).toEqual(['/design', '/build', '/test']);
+		expect(options()).toEqual(['/design', '/build', '/test', '/change']);
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/design');
 		await key('ArrowDown');
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/build');
@@ -83,7 +83,7 @@ describe('Composer', () => {
 		expect(area().value).toBe('/test ');
 		await type('/');
 		await key('ArrowUp');
-		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/test');
+		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/change');
 		await key('Escape');
 		expect(options()).toEqual([]);
 		await type('/x');
@@ -99,7 +99,7 @@ describe('Composer', () => {
 		await key('Enter');
 		expect(posted).toEqual([]);
 		expect(commandHints(null, PIPELINE_OUTSIDE_HINT).test).toBe(PIPELINE_OUTSIDE_HINT);
-		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null });
+		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null, change: null });
 	});
 
 	it('story 9 TEST_ON: /test alone sends, and with text', async () => {

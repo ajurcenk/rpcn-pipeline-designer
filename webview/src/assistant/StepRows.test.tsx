@@ -184,6 +184,17 @@ describe('StepRows', () => {
 		expect(stepRows(asked, 'done')[2].mark).toBe('warning');
 	});
 
+	it('story 14: a diff card\'s Apply and Skip: "Applied" and "Skipped" (with the step\'s own result after), each with "asked you" and the file asked about', async () => {
+		await render([
+			{ id: 'a', label: 'Editing flows/p.yaml', mark: 'ok', result: 'edited', approval: 'applied', approvalDetail: '/w/flows/p.yaml' },
+			{ id: 'b', label: 'Editing flows/p.resources.yaml', mark: 'failed', result: '', approval: 'skipped', approvalDetail: '/w/flows/p.resources.yaml' },
+		], 'error');
+		const rows = [...host.querySelectorAll('.rpcn-assistant-steps > li')];
+		expect(rows.map((r) => r.querySelector('.rpcn-assistant-step-result')?.textContent)).toEqual(['Applied · edited', 'Skipped']);
+		expect(rows.map((r) => r.querySelector('.rpcn-assistant-step-asked')?.textContent)).toEqual(['asked you', 'asked you']);
+		expect(rows.map((r) => (r.querySelector('.rpcn-assistant-step-asked') as HTMLElement | null)?.title)).toEqual(['/w/flows/p.yaml', '/w/flows/p.resources.yaml']);
+	});
+
 	it('manual check (8.3): every row keeps the short command, selectable, with no toggle and no auto-expansion (asked rows too); Copy command has it all', async () => {
 		const full = 'python3 -I -c "\nimport json\nprint(1)\n"';
 		const clipped = 'python3 -I -c " import json…';

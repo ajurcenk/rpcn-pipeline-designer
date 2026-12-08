@@ -87,6 +87,15 @@
 // its bytes are), Explain it (a run with no skill that writes nothing) and Test it. A message with no slash
 // command explains it. The attachment chip's × detaches it; New conversation clears it.
 //
+// Story 14 (change an existing pipeline): `/change <request>` (the Change it… start chip puts `/change ` in the
+// composer) runs rpcn-author's change mode on the attached pipeline (none: `NO_ATTACHMENT_CHANGE_HINT`, no run).
+// Each Edit of an existing file asks with a diff card (Edit N · file · the hunk · Apply / Skip, never for the
+// session); Open diff shows the file now ↔ the file with the hunk (an `rpcn-assistant-pending:` copy), before
+// it runs. Skip denies it ("The user skipped this edit."); the turn counts the skipped cards. The turn then shows
+// its lint rounds, the files with +N/−N (the note's row: "N deviations added"), Keep / Undo, Open graph, and
+// the chips Update the design note (only when the turn added a Deviations row) and /test. `/build` on a note
+// whose pipeline exists does not run: `PIPELINE_EXISTS_BUILD_HINT`.
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -96,6 +105,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+	hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, UPDATE_NOTE_LABEL, updateNoteRequest, type AssistantEditView,
 	ASK_ASSISTANT_COMMAND, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, START_CHIP_IDS, START_CHIP_LABELS, type AssistantAttachmentView, type AssistantMode, type AssistantStartChipId, type AssistantStartChipView,
 	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText, lintRoundLabel, MAX_DEVIATIONS, MAX_LINT_REVISIONS, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, OPEN_GRAPH_ACTION, OPEN_GRAPH_LABEL, OPEN_PIPELINE_ACTION, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_ACTION, SHOW_PROBLEMS_LABEL,
@@ -113,12 +123,12 @@ import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } fro
 import { findStageNote, noteName, noteOfFile, NO_STAGE, stageOfNote, stageOfPipeline } from './assistantStage';
 import { SKILLS_CHECKOUT_FILES } from '../assistant/skillsDownload';
 import type { AssistantSkills } from './assistantSkills';
-import { SNAPSHOT_MAX_BYTES, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
+import { SNAPSHOT_MAX_BYTES, type AssistantEdit, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
 import { SHOW_GRAPH_COMMAND } from '../graphPanel/panels';
 import type { RuntimeView } from './assistantRuntime';
 import { INSTALL_RUNTIME_COMMAND, UPDATE_RUNTIME_COMMAND, type AssistantRuntime } from './assistantRuntime';
 import { TRY_LATEST_SKILLS_COMMAND } from './assistantSkills';
-import { isInside } from '../assistant/rules';
+import { applyEdit, isInside } from '../assistant/rules';
 import type { BinaryState } from '../redpandaConnect/binary';
 import { findOnPath } from '../redpandaConnect/process';
 import { webviewHtml } from '../graphPanel/html';
@@ -167,6 +177,8 @@ interface LintRound {
 
 /** Story 8.12: the scheme of a file's copy from before a turn (the left side of its diff, read-only). */
 export const BEFORE_SCHEME = 'rpcn-assistant-before';
+/** Story 14: the scheme of a file with a pending diff card's hunk applied (the right side of Open diff, read-only). */
+export const PENDING_SCHEME = 'rpcn-assistant-pending';
 
 /** What a test may replace (story 8.12): Undo's question, an info message, opening a link, the clipboard. */
 export interface AssistantViewUi {
@@ -333,6 +345,20 @@ export function reportOfPipeline(pipeline: string): string {
 	return path.join(path.dirname(path.resolve(pipeline)), `${path.basename(pipeline).replace(/\.ya?ml$/, '')}.test-report.md`);
 }
 
+/**
+ * Story 14 (BUILD_EXISTING, REPORT_APPLY): whether `/build` on a note whose pipeline is `pipeline` is turned away
+ * for `/change`: the pipeline exists, and its test report beside it is not a `fail` with Proposed changes (which
+ * `/build` applies, story 9's "Apply them with /build").
+ */
+export function pipelineExistsForBuild(pipeline: string | undefined): boolean {
+	if (!pipeline) {
+		return false;
+	}
+	const report = readText(reportOfPipeline(pipeline));
+	const summary = report === null ? null : testReportOf(report);
+	return !(summary !== null && summary.verdict === 'fail' && summary.proposedChanges > 0);
+}
+
 /** Story 9: the pipeline beside a note (`<name>.yaml`, else `<name>.yml`), when one exists. */
 export function pipelineOfNote(note: string): string | undefined {
 	const base = path.join(path.dirname(note), noteName(note));
@@ -359,6 +385,8 @@ interface OpenApproval {
 	readonly sessionKey: string | null;
 	readonly stepId: string | undefined;
 	readonly tool: string;
+	/** Story 14: a change turn's Edit of an existing file: its hunk, its file (absolute) and its card's number. */
+	readonly edit?: { readonly hunk: AssistantEdit; readonly file: string; readonly index: number };
 }
 
 /** Story 8.12: one turn, as the view keeps it. */
@@ -418,6 +446,9 @@ interface Turn {
 	describedBefore: Buffer | null;
 	/** Story 13: the described pipeline is byte-identical after the turn (its "unchanged" row). */
 	pipelineUnchanged: boolean;
+	/** Story 14: a change turn's diff cards so far, and how many the user skipped. */
+	editCards: number;
+	skippedEdits: number;
 	/** Story 9: the test report a test turn wrote (absolute), and what it says, read from disk (`null`: none, or gone). */
 	reportFile: string | undefined;
 	report: TestReportSummary | null;
@@ -614,6 +645,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	private attachment: string | undefined;
 	private attachmentFresh = false;
 	private pendingAttachment: string | undefined;
+	/** Story 14: Open diff's right sides, by approval id (dropped as the run ends). */
+	private readonly pendingContents = new Map<string, string>();
 
 	constructor(private readonly options: AssistantViewOptions) {
 		this.factory = options.hostFactory;
@@ -661,6 +694,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			vscode.workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, {
 				onDidChange: this.beforeChanged.event,
 				provideTextDocumentContent: (uri) => this.beforeContent(uri),
+			}),
+			// Story 14: the right side of a diff card's Open diff (the file with its hunk applied).
+			vscode.workspace.registerTextDocumentContentProvider(PENDING_SCHEME, {
+				onDidChange: this.beforeChanged.event,
+				provideTextDocumentContent: (uri) => this.pendingContent(uri.path.split('/')[1] ?? '') ?? this.pendingFileText(uri),
 			}),
 		];
 	}
@@ -794,14 +832,20 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return [];
 		}
 		const hint = this.attachHint();
-		const hints: Readonly<Record<AssistantStartChipId, string | null>> = { describe: hint, explain: hint, test: this.testHintOf(this.attachment) };
+		const hints: Readonly<Record<AssistantStartChipId, string | null>> = { describe: hint, explain: hint, change: hint, test: this.testHintOf(this.attachment) };
 		return START_CHIP_IDS.map((id) => ({ id, label: START_CHIP_LABELS[id], enabled: hints[id] === null, hint: hints[id] === null ? null : this.mask(hints[id]!) }));
 	}
 
-	/** Story 13: a start chip: Describe (a describe run), Explain (an explain run), Test (`/test` on the attachment). */
+	/**
+	 * Story 13: a start chip: Describe (a describe run), Explain (an explain run), Test (`/test` on the attachment).
+	 * Story 14: Change it… needs the request typed (the webview puts `/change ` in the composer): nothing runs.
+	 */
 	async startChip(chip: AssistantStartChipId): Promise<AssistantRunOutcome> {
 		if (!this.attachment) {
 			return 'disabled';
+		}
+		if (chip === 'change') {
+			return 'empty';
 		}
 		return chip === 'test' ? this.run('/test', 'test') : this.run(START_CHIP_LABELS[chip], 'design', undefined, { mode: chip, prompt: '' });
 	}
@@ -987,9 +1031,15 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			if (a.turn === t) {
 				// Under its tool's step row, else under its own row ("Asks to …"), else after the steps.
 				const stepId = a.stepId && t.steps.some((s) => s.id === a.stepId) ? a.stepId : t.steps.some((s) => s.id === id) ? id : null;
+				// Story 14: a diff card's hunk.
+				const edit: AssistantEditView | undefined = a.edit ? {
+					index: a.edit.index, file: this.mask(path.relative(t.workspace, a.edit.file).split(path.sep).join('/')),
+					oldText: capDetail(this.mask(a.edit.hunk.oldString)), newText: capDetail(this.mask(a.edit.hunk.newString)),
+					...(a.edit.hunk.replaceAll === true ? { replaceAll: true } : {}),
+				} : undefined;
 				out.push({
 					id, summary: this.mask(a.summary), detail: a.detail === undefined ? null : capDetail(this.mask(a.detail)), sessionKey: a.sessionKey === null ? null : this.mask(a.sessionKey),
-					stepId, write: WRITE_TOOL_NAMES.has(a.tool),
+					stepId, write: WRITE_TOOL_NAMES.has(a.tool), ...(edit ? { edit } : {}),
 				});
 			}
 		}
@@ -1004,13 +1054,23 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const note = t.note && t.review !== 'undone' ? t.note : null;
 		// Story 6: `/build` says why it is off while this turn's note has a blocking decision or is not ready (story 8.7: on for a ready one).
 		// Story 9: `/test` tests this turn's note's pipeline.
+		// Story 14: a note whose pipeline exists is changed, not built.
+		const built = note && t.noteFile ? pipelineOfNote(t.noteFile) : undefined;
 		const hints = {
-			...COMMAND_HINTS, build: note ? AssistantView.buildHintOf(note.status, t.noteBlocking) : NO_NOTE_BUILD_HINT,
-			test: ended && t.command === 'design' && note ? this.testHintOf(t.noteFile ? pipelineOfNote(t.noteFile) : undefined) : COMMAND_HINTS.test,
+			...COMMAND_HINTS, build: note ? (AssistantView.buildHintOf(note.status, t.noteBlocking) ?? (pipelineExistsForBuild(built) ? PIPELINE_EXISTS_BUILD_HINT : null)) : NO_NOTE_BUILD_HINT,
+			test: ended && t.command === 'design' && note ? this.testHintOf(built) : COMMAND_HINTS.test,
 		};
 		const chips: AssistantChipView[] = ended && t.command === 'design' && note
 			? (['build', 'test'] as const).map((command) => ({ label: `/${command}`, command, enabled: hints[command] === null, hint: hints[command] }))
 			: [];
+		// Story 14: a change turn: Update the design note (only when it added a Deviations row), then /test on its pipeline.
+		if (ended && t.command === 'change' && t.review !== 'undone') {
+			if (note && (t.deviations ?? []).length > 0) {
+				chips.push({ label: UPDATE_NOTE_LABEL, command: 'design', enabled: true, hint: null, request: this.mask(updateNoteRequest(note.file)) });
+			}
+			const testHint = this.testHintOf(t.pipelineFile);
+			chips.push({ label: '/test', command: 'test', enabled: testHint === null, hint: testHint === null ? null : this.mask(testHint) });
+		}
 		const notePreview: AssistantNotePreviewView | null = note ? {
 			file: this.mask(note.file),
 			status: note.status === null ? null : this.mask(note.status),
@@ -1019,8 +1079,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				blocking: d.blocking, text: capQa(this.mask(d.text)), pick: d.pick === null ? null : capQa(this.mask(d.pick)),
 			})),
 			canComparePrevious: t.noteFile !== undefined && this.previousCopy(t.noteFile) !== undefined,
-			// Story 8.7: an ended Author turn lists the rows it added.
-			deviations: t.command === 'build' && ended ? (t.deviations ?? []).slice(0, MAX_DEVIATIONS).map((d) => ({
+			// Story 8.7: an ended Author turn lists the rows it added (story 14: a change turn too).
+			deviations: (t.command === 'build' || t.command === 'change') && ended ? (t.deviations ?? []).slice(0, MAX_DEVIATIONS).map((d) => ({
 				section: capQa(this.mask(d.section)), what: capQa(this.mask(d.what)), why: capQa(this.mask(d.why)), date: capQa(this.mask(d.date)),
 			})) : null,
 		} : null;
@@ -1032,7 +1092,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (ended && t.review !== 'undone' && t.pipelineFile) {
 			if (t.lintFailing !== null) {
 				actions.push({ id: OPEN_PIPELINE_ACTION, label: OPEN_PIPELINE_LABEL, enabled: true, hint: null }, { id: SHOW_PROBLEMS_ACTION, label: SHOW_PROBLEMS_LABEL, enabled: true, hint: null });
-			} else if (t.graphHidden) {
+			} else if (t.graphHidden || t.command === 'change') {
+				// Story 14: a change turn offers its pipeline's graph (it never opens it by itself).
 				actions.push({ id: OPEN_GRAPH_ACTION, label: OPEN_GRAPH_LABEL, enabled: true, hint: null });
 			}
 			// Story 9: a clean build: Test the pipeline (a test turn on this turn's pipeline).
@@ -1073,6 +1134,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			files: [
 				...t.files.map((f) => ({
 					path: this.mask(f.path), added: f.added, removed: f.removed, created: f.created, tooLarge: f.tooLarge, viewable: !f.tooLarge && t.copiesKept && t.review !== 'undone',
+					// Story 14: a change turn's note row: the Deviations rows it added.
+					...(t.command === 'change' && f.abs === t.noteFile && (t.deviations ?? []).length > 0 ? { deviations: t.deviations!.length } : {}),
 				})),
 				// Story 13: the described pipeline, byte-identical: "unchanged".
 				...(ended && t.pipelineUnchanged && t.describedPipeline ? [{
@@ -1090,6 +1153,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			lintFailing: t.lintFailing === null ? null : capQa(this.mask(t.lintFailing)),
 			reportPreview,
 			...(t.mode ? { mode: t.mode } : {}),
+			...(t.skippedEdits > 0 ? { skippedEdits: t.skippedEdits } : {}),
 		};
 		t.view = view;
 		return view;
@@ -1119,7 +1183,16 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (!workspace || !isInside(workspace, note)) {
 			return NOTE_OUTSIDE_HINT;
 		}
-		return AssistantView.buildHintOf(designNoteStatus(text), hasBlockingDecision(text));
+		// Story 14: a buildable note whose pipeline exists: `/change` it, never `/build` it again (rpcn-author would go
+		// into change mode). A note that is not buildable keeps its own hint.
+		const own = AssistantView.buildHintOf(designNoteStatus(text), hasBlockingDecision(text));
+		return own === null && pipelineExistsForBuild(pipelineOfNote(note)) ? PIPELINE_EXISTS_BUILD_HINT : own;
+	}
+
+	/** Story 14: `/change`'s hint: none attached, else the attachment's own (gone, outside the folder); `null`: it runs. */
+	private changeHint(): string | null {
+		// The same checks the run makes (the attachment's own hint, then `/test`'s on the pipeline: outside the folder).
+		return this.attachment ? this.attachHint() ?? this.testHintOf(this.attachment) : NO_ATTACHMENT_CHANGE_HINT;
 	}
 
 	/**
@@ -1297,6 +1370,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			stage,
 			buildHint: buildHint === null ? null : this.mask(buildHint),
 			testHint: testHint === null ? null : this.mask(testHint),
+			changeHint: ((h) => (h === null ? null : this.mask(h)))(this.changeHint()),
 			questions,
 			error: this.error === null ? null : this.mask(this.error),
 			model: this.mask(settings.model),
@@ -1414,6 +1488,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			case 'startChipClicked':
 				await this.startChip(m.chip);
 				break;
+			case 'openEditDiff':
+				await this.openEditDiff(m.id);
+				break;
 			case 'copyText':
 				// Masked again: the text came from the view, which shows only masked text.
 				try {
@@ -1444,6 +1521,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const text = request.trim();
 		const parsed = parseCommand(text);
 		const cmd = parsed.command ?? command;
+		// Story 14: `/change` needs an attached pipeline in the folder (NO_PIPELINE: the hint, no run).
+		if (cmd === 'change' && this.changeHint() !== null) {
+			this.options.log(`Assistant: /change has no attached pipeline in the workspace folder (${this.changeHint()})`);
+			this.post();
+			return Promise.resolve('disabled');
+		}
 		if (!parsed.rest && cmd !== 'build' && cmd !== 'test') {
 			return Promise.resolve('empty');
 		}
@@ -1528,10 +1611,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return 'disabled';
 		}
 		// Story 9: a test runs on the stage's pipeline (a turn's: its own), in the workspace folder the agent writes in.
-		// Story 13: a describe or explain run, on the attached pipeline.
-		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined ? this.attachment : undefined;
-		if ((command === 'test' || mode !== undefined) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
-			this.options.log(mode !== undefined ? `Assistant: ${mode} has no attached pipeline in the workspace folder.` : 'Assistant: /test has no pipeline in the workspace folder to test.');
+		// Story 13: a describe or explain run, on the attached pipeline (story 14: and a change run).
+		const changing = command === 'change';
+		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined || changing ? this.attachment : undefined;
+		if ((command === 'test' || mode !== undefined || changing) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
+			this.options.log(mode !== undefined || changing ? `Assistant: ${mode ?? 'change'} has no attached pipeline in the workspace folder.` : 'Assistant: /test has no pipeline in the workspace folder to test.');
 			this.post();
 			return 'disabled';
 		}
@@ -1544,8 +1628,16 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (note) {
 			turn.noteFile = note;
 		}
-		if (mode === undefined) {
+		if (mode === undefined && !changing) {
 			turn.testPipeline = pipeline;
+		}
+		// Story 14: a change turn's pipeline and its note (the Deviations rows it adds, its Open graph and /test).
+		if (changing && pipeline) {
+			turn.pipelineFile = pipeline;
+			const own = noteOfFile(pipeline);
+			if (own && isInside(workspace, own)) {
+				turn.noteFile = own;
+			}
 		}
 		// Story 13: a describe turn's pipeline, and its bytes now (its "unchanged" row compares them at the end).
 		if (mode === 'describe' && pipeline) {
@@ -1606,7 +1698,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		try {
 			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
-				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : changing ? { mode: 'change' as const } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
 			}, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
@@ -1628,6 +1720,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		this.host = undefined;
 		this.current = undefined;
 		this.closeOpen();
+		this.pendingContents.clear();
 		if (this.turns.includes(turn)) {
 			this.endTurn(turn, ended() === 'done' ? 'done' : ended() === 'stopped' ? 'stopped' : 'error');
 		}
@@ -1655,6 +1748,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
 			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
 			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, reportFile: undefined, report: null,
+			editCards: 0, skippedEdits: 0,
 		};
 		this.turns.push(turn);
 		if (this.turns.length > MAX_TURNS) {
@@ -1683,7 +1777,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			turn.pipelineUnchanged = turn.describedBefore !== null && now !== null && now.equals(turn.describedBefore) && !turn.files.some((f) => f.abs === turn.describedPipeline);
 			turn.describedBefore = null;
 		}
-		if (turn.command === 'build') {
+		if (turn.command === 'build' || turn.command === 'change') {
 			this.endBuild(turn, outcome);
 		}
 		this.readReport(turn);
@@ -1710,7 +1804,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const snap = note ? turn.snapshots.get(note) : undefined;
 		turn.deviations = after === null ? [] : snap && !snap.tooLarge ? addedDeviations(snap.before, after) : [];
 		const last = turn.lintRounds.at(-1);
-		turn.pipelineFile = last && last.file !== '' && isInside(turn.workspace, last.file) && fs.existsSync(last.file) ? last.file : undefined;
+		// Story 14: a change turn's pipeline is the attached one (its lint rounds may lint copies in its TMPDIR).
+		turn.pipelineFile = turn.command === 'change' ? (turn.pipelineFile && fs.existsSync(turn.pipelineFile) ? turn.pipelineFile : undefined)
+			: last && last.file !== '' && isInside(turn.workspace, last.file) && fs.existsSync(last.file) ? last.file : undefined;
 		const failed = last !== undefined && (last.outcome === undefined || last.outcome.errors > 0);
 		turn.lintClean = last !== undefined && last.outcome?.errors === 0;
 		turn.lintFailing = failed && outcome === 'done' && turn.lintRounds.length > MAX_LINT_REVISIONS ? (last.outcome?.first ?? '') : null;
@@ -1810,8 +1906,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				}
 				turn.stepStarts.set(event.id, this.now());
 				let label = event.label;
-				// Story 8.7: an Author turn's lint call is its next lint round.
-				if (turn.command === 'build' && event.lint !== undefined) {
+				// Story 8.7: an Author turn's lint call is its next lint round (story 14: a change turn's too).
+				// Story 14: a change turn counts only lints of files in the workspace (not its TMPDIR copies, change.md §4).
+				if (event.lint !== undefined && (turn.command === 'build' || (turn.command === 'change' && event.lint !== '' && isInside(turn.workspace, event.lint)))) {
 					turn.lintRounds.push({ stepId: event.id, file: event.lint, outcome: undefined });
 					const shown = event.lint === '' ? '' : isInside(turn.workspace, event.lint)
 						? path.relative(turn.workspace, event.lint).split(path.sep).join('/') : path.basename(event.lint);
@@ -1855,15 +1952,22 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				this.openQuestions.set(event.id, event.questions);
 				this.status = this.openStatus();
 				break;
-			case 'approval':
+			case 'approval': {
+				// Story 14: a change turn's Edit of an existing file is a diff card (its hunk, its number; never for the session).
+				const file = event.detail !== undefined ? path.resolve(turn.workspace, event.detail) : undefined;
+				const edit = turn.command === 'change' && event.tool === 'Edit' && event.edit && event.sessionKey === null && file && isInside(turn.workspace, file) && fs.existsSync(file)
+					? { hunk: event.edit, file, index: ++turn.editCards } : undefined;
 				// Story 8.5: a card in the turn, until decided (`approvalDecided`) or withdrawn.
-				this.openApprovals.set(event.id, { turn, summary: event.summary, detail: event.detail, sessionKey: event.sessionKey ?? null, stepId: event.stepId, tool: event.tool });
+				this.openApprovals.set(event.id, {
+					turn, summary: event.summary, detail: event.detail, sessionKey: event.sessionKey ?? null, stepId: event.stepId, tool: event.tool, ...(edit ? { edit } : {}),
+				});
 				this.status = this.openStatus();
 				// Manual check 2: the approval folds into its tool's step row; with no such row, one row of its own.
 				if (!(event.stepId && turn.steps.some((s) => s.id === event.stepId && s.mark === 'running'))) {
 					this.addStep(turn, { id: event.id, label: `Asks to ${event.summary}`, mark: 'running', result: '' });
 				}
 				break;
+			}
 			case 'remembered':
 				// Story 8.5: allowed without a card; its step row says so.
 				if (event.stepId) {
@@ -1875,6 +1979,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				// Review 5: the agent no longer waits for it (its request was aborted).
 				this.openQuestions.delete(event.id);
 				this.openApprovals.delete(event.id);
+				this.pendingContents.delete(event.id);
 				this.status = this.openStatus();
 				break;
 			case 'fileWritten':
@@ -2000,7 +2105,13 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	/** Story 8.5: one open approval decided: closed, its step row's outcome recorded, the host told. */
 	private settleApproval(host: AssistantHost, id: string, open: OpenApproval, decision: AssistantApprovalDecision): void {
 		this.openApprovals.delete(id);
-		const outcome: StepDecision = { approval: decision, detail: open.detail ?? open.summary };
+		this.pendingContents.delete(id);
+		// Story 14: a diff card is applied or skipped (and the turn counts the skipped ones).
+		if (open.edit && decision === 'deny') {
+			open.turn.skippedEdits++;
+		}
+		const approval: AssistantStepApproval = open.edit ? (decision === 'deny' ? 'skipped' : 'applied') : decision;
+		const outcome: StepDecision = { approval, detail: open.detail ?? open.summary };
 		const own = open.turn.steps.findIndex((s) => s.id === id);
 		if (own >= 0) {
 			open.turn.steps[own] = { ...open.turn.steps[own], mark: decision === 'deny' ? 'failed' : 'ok', result: '', ...this.stepApproval(outcome) };
@@ -2281,6 +2392,49 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			this.options.log(`Assistant: could not open the diff of ${this.mask(file.path)}: ${this.mask(errorText(err))}`);
 			return false;
 		}
+	}
+
+	/**
+	 * Story 14: a pending diff card's Open diff: the file now ↔ the file with the card's hunk applied (before it
+	 * runs). The hunk no longer in the file (or in it more than once): an info message; the card stays.
+	 */
+	async openEditDiff(id: string): Promise<boolean> {
+		const open = this.openApprovals.get(id);
+		const edit = open?.edit;
+		if (!open || !edit) {
+			return false;
+		}
+		const rel = path.relative(open.turn.workspace, edit.file).split(path.sep).join('/');
+		const now = readText(edit.file);
+		const applied = now === null ? undefined : applyEdit(now, edit.hunk.oldString, edit.hunk.newString, edit.hunk.replaceAll === true);
+		if (applied === undefined) {
+			this.options.log(`Assistant: the hunk of edit ${edit.index} is not in ${this.mask(rel)}; no diff.`);
+			await this.ui.info(this.mask(hunkNotFoundText(rel)));
+			return false;
+		}
+		this.pendingContents.set(id, applied);
+		const right = vscode.Uri.from({ scheme: PENDING_SCHEME, path: `/${id}/${rel}` });
+		this.beforeChanged.fire(right);
+		try {
+			await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(edit.file), right, `${path.basename(edit.file)} ↔ with edit ${edit.index}`, { preview: true });
+			return true;
+		} catch (err) {
+			this.options.log(`Assistant: could not open the diff of ${this.mask(rel)}: ${this.mask(errorText(err))}`);
+			return false;
+		}
+	}
+
+	/** Story 14: a reopened Open diff whose card is decided (or whose run ended): the file's text now (`''`: none). */
+	private pendingFileText(uri: vscode.Uri): string {
+		const workspace = this.workspaceFolder();
+		const rel = uri.path.split('/').slice(2).join('/');
+		const file = workspace && rel ? path.resolve(workspace, rel) : undefined;
+		return file && isInside(workspace!, file) ? readText(file) ?? '' : '';
+	}
+
+	/** Story 14, test seam: Open diff's right side of an open diff card (`undefined`: none shown). */
+	pendingContent(id: string): string | undefined {
+		return this.pendingContents.get(id);
 	}
 
 	/**

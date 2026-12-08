@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+	applyEdit, NO_CHANGE_OVERWRITE_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
 	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 
@@ -352,6 +353,85 @@ suite('assistant rules (story 8.1)', () => {
 		assert.strictEqual(decide('Bash', { command: 'ls' }, describer).kind, 'ask');
 		// Without describe, rpcn-design keeps any note as its artifact.
 		assert.strictEqual(decide('Write', { file_path: path.join(ws, 'a.design.md') }, ctx()).kind, 'allow');
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('story 14 CHANGE: WHOLE_FILE denied; NO_SESSION on every Edit of an existing file; NEW_FILE asks as normal; NOTE_EDIT (a Deviations row or updated: only) with no card', () => {
+		const dir = path.join(ws, 'flows-14');
+		fs.mkdirSync(dir, { recursive: true });
+		const pipelineFile = path.join(dir, 'p.yaml');
+		const yaml = 'input:\n  stdin: {}\npipeline:\n  processors:\n    - mapping: root = this\noutput:\n  stdout: {}\n';
+		fs.writeFileSync(pipelineFile, yaml);
+		for (const f of ['p.resources.yaml', 'p.shape.blobl', 'shared.blobl', '.env.example', 'README.md']) {
+			fs.writeFileSync(path.join(dir, f), 'A=\nB=\n');
+		}
+		const note = path.join(dir, 'p.design.md');
+		const noteText = '---\nartifact: design\nstatus: ready\nupdated: 2026-11-24\n---\n\n# p\n\n## Deviations\n\n| section | what | why | date | resolved |\n|---|---|---|---|---|\n\n## Next\n';
+		fs.writeFileSync(note, noteText);
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp-14');
+		fs.mkdirSync(tmp, { recursive: true });
+		const changer = { workspace: ws, skillsDir: skills, skill: 'rpcn-author', pipeline: 'p', mode: 'change' as const, pipelineFile, agentTmpDir: tmp, createdFiles: new Set<string>() };
+		const at = (f: string) => path.join(dir, f);
+		// WHOLE_FILE: a Write, MultiEdit or NotebookEdit of an existing pipeline file, or an Edit of the whole file (or an empty old_string), is denied with no card.
+		for (const f of ['p.yaml', 'p.resources.yaml', 'p.shape.blobl', 'shared.blobl', '.env.example']) {
+			for (const tool of ['Write', 'MultiEdit', 'NotebookEdit']) {
+				assert.deepStrictEqual(decide(tool, { file_path: at(f), notebook_path: at(f), content: 'x' }, changer), { kind: 'deny', message: NO_CHANGE_OVERWRITE_TEXT }, `${tool} ${f}`);
+			}
+		}
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: yaml, new_string: 'input: {}\n' }, changer), { kind: 'deny', message: NO_CHANGE_OVERWRITE_TEXT });
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: `\n${yaml.trim()}  `, new_string: 'x' }, changer), { kind: 'deny', message: NO_CHANGE_OVERWRITE_TEXT }, 'whitespace at the ends aside');
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: '', new_string: 'x' }, changer), { kind: 'deny', message: NO_CHANGE_OVERWRITE_TEXT });
+		assert.ok(NO_CHANGE_OVERWRITE_TEXT.startsWith('rpcn-author never writes over an existing pipeline'));
+		assert.deepStrictEqual(preToolUseDecision('Write', { file_path: pipelineFile }, changer), { decision: 'deny', reason: NO_CHANGE_OVERWRITE_TEXT });
+		// NO_SESSION: an Edit of one hunk asks with no session key, in every existing file (the pipeline's, or another).
+		for (const f of ['p.yaml', 'p.resources.yaml', 'shared.blobl', '.env.example', 'README.md']) {
+			assert.deepStrictEqual(decide('Edit', { file_path: at(f), old_string: f === 'p.yaml' ? '    - mapping: root = this' : 'A=', new_string: 'x' }, changer), { kind: 'ask', sessionKey: null }, f);
+		}
+		assert.deepStrictEqual(decide('Write', { file_path: at('README.md'), content: 'x' }, changer), { kind: 'ask', sessionKey: null }, 'any existing file: no session choice');
+		// NEW_FILE: a new mapping's Write asks with the normal card; once the run created it, its edits need none.
+		const fresh = at('p.filter.blobl');
+		assert.deepStrictEqual(decide('Write', { file_path: fresh, content: 'root = this\n' }, changer), { kind: 'ask', sessionKey: 'Write' });
+		assert.deepStrictEqual(decide('Write', { file_path: at('.env'), content: 'A=1\n' }, changer), { kind: 'ask', sessionKey: null }, 'a risky new file');
+		assert.deepStrictEqual(decide('Edit', { file_path: at('gone.yaml'), old_string: 'a', new_string: 'b' }, changer), { kind: 'ask', sessionKey: null }, 'an Edit of a file that is not there: no session choice either');
+		fs.writeFileSync(fresh, 'root = this\n');
+		changer.createdFiles.add(fresh);
+		assert.strictEqual(decide('Edit', { file_path: fresh, old_string: 'root = this', new_string: 'root = this.x' }, changer).kind, 'allow');
+		// The TMPDIR copies (change.md §4) need no card; outside the workspace still denied.
+		assert.strictEqual(decide('Write', { file_path: path.join(tmp, 'rpcn-author-1', 'p.yaml'), content: yaml }, changer).kind, 'allow');
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(root, 'outside.yaml') }, changer), { kind: 'deny', message: 'Writes stay inside the workspace folder.' });
+		// NOTE_EDIT: the row after the table's last line, or updated: alone, with no card.
+		const sep = '|---|---|---|---|---|';
+		const row = '| Outputs | drops test orders | the request | 2026-12-05 | no |';
+		assert.strictEqual(decide('Edit', { file_path: note, old_string: sep, new_string: `${sep}\n${row}` }, changer).kind, 'allow', 'a Deviations row');
+		assert.strictEqual(decide('Edit', { file_path: note, old_string: 'updated: 2026-11-24', new_string: 'updated: 2026-12-05' }, changer).kind, 'allow', 'updated:');
+		// Any other note edit: a diff card; a Write over it: denied; MultiEdit: a card with no key.
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: 'status: ready', new_string: 'status: draft' }, changer), { kind: 'ask', sessionKey: null });
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: `${sep}\n\n## Next`, new_string: `${sep}\n${row}\n\n## Later` }, changer), { kind: 'ask', sessionKey: null }, 'a row and another line');
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: '# p', new_string: '# p\n| a | b |' }, changer), { kind: 'ask', sessionKey: null }, 'a table row outside Deviations');
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: 'updated: 2026-11-24\n---', new_string: 'updated: 2026-12-05\nstatus: x\n---' }, changer), { kind: 'ask', sessionKey: null });
+		assert.deepStrictEqual(decide('Write', { file_path: note, content: 'x' }, changer), { kind: 'deny', message: NO_NOTE_REWRITE_TEXT });
+		for (const tool of ['MultiEdit', 'NotebookEdit']) {
+			assert.deepStrictEqual(decide(tool, { file_path: note, notebook_path: note, edits: [] }, changer), { kind: 'deny', message: NO_NOTE_REWRITE_TEXT }, tool);
+		}
+		// A row above the table's separator, or above its header row: a card.
+		const header = '| section | what | why | date | resolved |';
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: sep, new_string: `${row}\n${sep}` }, changer), { kind: 'ask', sessionKey: null }, 'above the separator');
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: header, new_string: `${row}\n${header}` }, changer), { kind: 'ask', sessionKey: null }, 'above the header');
+		assert.deepStrictEqual(decide('Edit', { file_path: note, old_string: '## Deviations', new_string: `## Deviations\n${row}` }, changer), { kind: 'ask', sessionKey: null }, 'under the heading');
+		// Another note is not the pipeline's: an existing one asks with no key.
+		fs.writeFileSync(at('q.design.md'), noteText);
+		assert.deepStrictEqual(decide('Edit', { file_path: at('q.design.md'), old_string: sep, new_string: `${sep}\n${row}` }, changer), { kind: 'ask', sessionKey: null });
+		// Without change mode, rpcn-author still Edits a note with no card and asks for an Edit of a pipeline with the Edit key.
+		const author = { workspace: ws, skillsDir: skills, skill: 'rpcn-author', pipeline: 'p' };
+		assert.strictEqual(decide('Edit', { file_path: note, old_string: 'status: ready', new_string: 'status: draft' }, author).kind, 'allow');
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: yaml, new_string: 'x' }, author), { kind: 'ask', sessionKey: 'Edit' });
+		assert.deepStrictEqual(decide('Write', { file_path: pipelineFile }, author), { kind: 'deny', message: NO_OVERWRITE_TEXT });
+		assert.strictEqual(SKIPPED_EDIT_TEXT, 'The user skipped this edit.');
+		// applyEdit: the first and only occurrence; none or two (without replace_all): undefined.
+		assert.strictEqual(applyEdit('a b a', 'b', '$&c'), 'a $&c a');
+		assert.strictEqual(applyEdit('a b a', 'a', 'x'), undefined);
+		assert.strictEqual(applyEdit('a b a', 'a', 'x', true), 'x b x');
+		assert.strictEqual(applyEdit('a b a', 'z', 'x'), undefined);
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 

@@ -17,8 +17,8 @@ import type { RuntimeFiles } from './runtime';
 export const RPCN_SKILLS = ['rpcn-design', 'rpcn-author', 'rpcn-test'] as const;
 export type RpcnSkill = typeof RPCN_SKILLS[number];
 
-/** Story 13: the run kinds on an attached pipeline (see `AssistantRequest.mode`). */
-export type AssistantMode = 'describe' | 'explain';
+/** Story 13: the run kinds on an attached pipeline (see `AssistantRequest.mode`; story 14: `change`). */
+export type AssistantMode = 'describe' | 'explain' | 'change';
 
 /** How the key is sent: `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKEN`) or `x-api-key` (`ANTHROPIC_API_KEY`). */
 export type AssistantAuth = 'bearer' | 'x-api-key';
@@ -72,11 +72,12 @@ export type AssistantEvent =
 	| { readonly type: 'question'; readonly id: string; readonly questions: readonly AssistantQuestion[] }
 	/**
 	 * A tool call outside the boundaries asks; decide with `approve(id, …)`. Story 8.5: `sessionKey`, from
-	 * the rules, is what Allow for this session remembers (`null`: the call always asks).
+	 * the rules, is what Allow for this session remembers (`null`: the call always asks). Story 14: `edit`, an
+	 * Edit's hunk (its `old_string` and `new_string`, unmasked; `replaceAll` its `replace_all`), for the diff card.
 	 */
 	| {
 		readonly type: 'approval'; readonly id: string; readonly tool: string; readonly summary: string; readonly detail?: string; readonly stepId?: string;
-		readonly sessionKey: string | null;
+		readonly sessionKey: string | null; readonly edit?: AssistantEdit;
 	}
 	/** Story 8.5: a call that would ask, allowed without a card because the session memory holds its key. */
 	| { readonly type: 'remembered'; readonly sessionKey: string; readonly stepId?: string }
@@ -92,6 +93,21 @@ export type AssistantEvent =
 	 * shows its runtime state, not an error.
 	 */
 	| { readonly type: 'error'; readonly message: string; readonly runtimeMissing?: boolean };
+
+/** Story 14: an Edit's hunk, as the approval carries it. */
+export interface AssistantEdit {
+	readonly oldString: string;
+	readonly newString: string;
+	readonly replaceAll?: boolean;
+}
+
+/** Story 14: an Edit call's hunk (`undefined`: not an Edit, or no strings in its input). */
+export function editOf(tool: string, input: Record<string, unknown>): AssistantEdit | undefined {
+	if (tool !== 'Edit' || typeof input.old_string !== 'string' || typeof input.new_string !== 'string') {
+		return undefined;
+	}
+	return { oldString: input.old_string, newString: input.new_string, ...(input.replace_all === true ? { replaceAll: true } : {}) };
+}
 
 /** Story 8.7: a lint call's outcome (`errors` 0: clean). */
 export interface LintOutcome {
@@ -122,14 +138,16 @@ export interface AssistantRequest {
 	 * Story 13: a run on an attached pipeline (`pipeline`): `describe`, rpcn-design's describe mode (only the
 	 * pipeline's `<name>.design.md` is written; the pipeline's own files are never changed); `explain`, a
 	 * read-only answer with no skill named (every write, and every shell command but the skills' own
-	 * `rpcn_check.py`, is denied). Absent: the request as its skill runs it.
+	 * `rpcn_check.py`, is denied). Story 14: `change`, rpcn-author's change mode on the attached pipeline (each
+	 * Edit of an existing file asks with its own diff card; a whole-file write over a pipeline file is denied).
+	 * Absent: the request as its skill runs it.
 	 */
 	readonly mode?: AssistantMode;
 	/** Story 8.7: the ready design note a build runs from (workspace-relative, `/`-separated); absent: none. */
 	readonly note?: string;
 	/**
 	 * Story 9: the pipeline a test run tests (`<name>.yaml`/`.yml`, workspace-relative, `/`-separated); absent: none.
-	 * Story 13: with `mode`, the attached pipeline the run describes or explains.
+	 * Story 13: with `mode`, the attached pipeline the run describes or explains (story 14: or changes).
 	 */
 	readonly pipeline?: string;
 	/**

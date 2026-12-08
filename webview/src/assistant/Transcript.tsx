@@ -2,7 +2,8 @@
 // its one button) and the "Skills: local copy" line; then the turns, oldest first, the latest with what
 // its run needs now (`live`) and the run's error line (story 8.3: and after it, `turnPanel`: the
 // unreachable state's panel). An error with no turn to hold it stands alone. Story 13: an attached pipeline's
-// start chips (Describe this pipeline, Explain it, Test it) after the turns, while no run went on it.
+// start chips (Describe this pipeline, Explain it, Test it) after the turns, while no run went on it. Story 14:
+// Change it… puts `/change ` in the composer (the request is typed there).
 
 import type { ReactNode } from 'react';
 import { ATTACHED_EMPTY_TEXT, type AssistantCommand, type AssistantStateMessage, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
@@ -52,7 +53,7 @@ export function Transcript({ state, panel, live, turnPanel, post, insert, fill }
 							disabled={!c.enabled}
 							title={c.hint ?? undefined}
 							aria-description={c.hint ?? undefined}
-							onClick={() => post({ type: 'startChipClicked', chip: c.id })}
+							onClick={() => (c.id === 'change' ? insert('change') : post({ type: 'startChipClicked', chip: c.id }))}
 						>
 							{c.label}
 						</button>

@@ -275,6 +275,18 @@ Added 2026-11-23 (epic 7 retrospective AI-6). It describes the surface as built 
 
 The state fills the tab above the table, and the table stays under it only while it has rows (Stopped, Can't read). The password goes only in the read's authorization header: it is never shown, logged or written to a setting or file, and every message shown is masked. Each Run listens for metrics on its own free port on 127.0.0.1 and overrides the config's own `http` section; when no port is free, the run goes ahead without metrics.
 
+## RPCN AI Assistant: changing an existing pipeline
+
+The rest of the assistant's experience is 8.11's to write; this is the change flow (story 14).
+
+1. Ask RPCN Assistant on the pipeline attaches it. **Change it…** puts `/change ` in the message box; the user says what to change (`/change drop test orders`). With nothing attached, `/change` says "Attach a pipeline first (Ask RPCN Assistant on it)" and nothing runs.
+2. The turn runs `rpcn-author`'s change mode. Each Edit of an existing file is a **diff card** under its step row: "Edit N · `<file>`", the hunk's removed and added lines, **Open diff** (VS Code's diff: the file now ↔ the file with the hunk, before it runs; a hunk no longer in the file says so and the card stays) and **Apply** / **Skip**. Focus moves to the card; Escape is Skip. There is no Allow for this session: every Edit asks.
+3. Apply lets the Edit run as sent; Skip denies it, the file stays byte-identical and the skill is told "The user skipped this edit." (it reports the item and moves on). The step row reads Applied or Skipped.
+4. Whole-file writes over the pipeline's files are denied with no card (a Write, an Edit of the whole file, MultiEdit). A new file asks with the normal card. The note's own change edits (a Deviations row, the `updated:` line) need none.
+5. The ended turn: the lint rounds (and the lint-failing state as for `/build`), "N edits skipped", the files with +N/−N (the note's row: "1 deviation added"), Keep / Undo, Open graph, then the chips **Update the design note** (only when a Deviations row was added) and **/test**.
+
+`/build` on a note whose pipeline exists does not run: its hint reads "The pipeline exists: change it with /change".
+
 ## Deferred (later phases, not specced)
 
 - Data-flow visualization between steps.

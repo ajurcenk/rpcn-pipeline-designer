@@ -242,3 +242,7 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-bump-the-bundled-rpcn-skills-to-3b66fdb-plan.md`
   summary: rpcn-author's headless change mode writes `<name>.change.md` (change@1), which `STAGE_ARTIFACTS['rpcn-author']` doesn't cover (it asks with session key `Write`) — 8.14 decides whether the extension's change flow uses it.
   evidence: `assets/rpcn-skills/skills/rpcn-author/references/change.md` §5 and `change-format.md`; the extension's runs are interactive, so it doesn't arise today.
+
+- source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-change-an-existing-pipeline-one-approved-edit-at-a-time-plan.md`
+  summary: Three integration tests outside 8.14's surface each timed out once in 8.14's local full stable runs (Live Bloblang diagnostics NO_BINARY at 90 s; Environment view HOVER CURRENT at 180 s; story 8.7 HAPPY_AUTHOR (fake model) at 120 s, in a slow 24-minute run); every earlier flaky-test bug (19, 21, 27, 37, 41, 61) is done.
+  evidence: stable runs 1-3 of 8.14's verification (2026-12-07/08), each with one different timeout; each test passed alone (the first two twice, HAPPY_AUTHOR six times), and stable runs 4 and 5 were clean (2229 passing). Settled by a new bug if one recurs in CI.

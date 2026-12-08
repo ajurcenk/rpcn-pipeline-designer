@@ -9,7 +9,8 @@
 // off: a blocking decision open, or the Author stage not here yet). Story 9: `/test`'s hint is the state's too
 // (no pipeline: "Build the pipeline first (/build)"), and `/test` alone sends (the stage's pipeline). Story 13:
 // the attached pipeline's chip above the box (its name; × posts `detach`, off while a run goes); a message
-// with no command then explains the pipeline (the host decides).
+// with no command then explains the pipeline (the host decides). Story 14: `/change` in the list; its hint is the
+// state's (no attached pipeline: "Attach a pipeline first …"), and it sends only with a request after it.
 
 import { useState, type KeyboardEvent } from 'react';
 import {
@@ -37,12 +38,14 @@ export function sendable(text: string, hints: Readonly<Record<AssistantCommand, 
 	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test'), hint };
 }
 
-export function Composer({ text, setText, busy, model, buildHint, testHint, attachment = null, post }: {
+export function Composer({ text, setText, busy, model, buildHint, testHint, changeHint, attachment = null, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
 	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly buildHint?: string | null;
 	/** Story 9: why `/test` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly testHint?: string | null;
+	/** Story 14: why `/change` is off, as the state gives it (`undefined`: the command's own hint). */
+	readonly changeHint?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
 	readonly model?: string;
 	/** Story 13: the attached pipeline (`null`: none). */
@@ -54,7 +57,7 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, atta
 	const offered = closed ? undefined : commandsFor(text);
 	const list = offered && offered.length > 0 ? offered : undefined;
 	const at = list ? Math.min(index, list.length - 1) : 0;
-	const hints = commandHints(buildHint, testHint);
+	const hints = commandHints(buildHint, testHint, changeHint);
 	// Story 13: a plain message explains the attachment: not while it has a hint (gone, outside the folder).
 	const plain = parseCommand(text).command === null;
 	const send = attachment?.hint && plain ? { command: 'design' as const, ok: false, hint: attachment.hint } : sendable(text, hints);

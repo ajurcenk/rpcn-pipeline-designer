@@ -3,7 +3,9 @@
 // undo", with no diff. Story 13: a describe turn's pipeline row says "unchanged" (no counts, no diff). Story 6 (manual check): a row is clickable while its copy is kept (`viewable`:
 // after Keep and later Sends too, until New conversation; never for an undone turn). Manual check 1: the design note's row also shows its status badge.
 
-import { TOO_LARGE_TEXT, UNCHANGED_TEXT, type AssistantFileView, type AssistantNoteView } from '../../../src/shared/assistantProtocol';
+// Story 14: a change turn's note row also says how many Deviations rows the turn added ("1 deviation added").
+
+import { deviationsAddedText, TOO_LARGE_TEXT, UNCHANGED_TEXT, type AssistantFileView, type AssistantNoteView } from '../../../src/shared/assistantProtocol';
 
 /** Manual check 1: the design note's status badge (`ready`, `draft`, …). */
 export function NoteStatus({ status }: { readonly status: string | null }) {
@@ -23,6 +25,7 @@ function Counts({ file }: { readonly file: AssistantFileView }) {
 			<span className="rpcn-assistant-added">+{file.added}</span>
 			<span className="rpcn-assistant-removed">−{file.removed}</span>
 			{file.created ? <span className="rpcn-assistant-file-new">new</span> : null}
+			{file.deviations ? <span className="rpcn-assistant-file-deviations">{deviationsAddedText(file.deviations)}</span> : null}
 		</span>
 	);
 }

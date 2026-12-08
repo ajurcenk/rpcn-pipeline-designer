@@ -21,7 +21,9 @@
 //     before a run's first write to a path in the workspace (the PreToolUse hook, unless denied), that
 //     file's content as a `fileChanging` (its snapshot, in memory only);
 //   - story 13: a request with `mode` runs on an attached pipeline: `describe` (rpcn-design's describe mode,
-//     "Describe the pipeline `<file>`: …") or `explain` (no skill named; the rules deny every write);
+//     "Describe the pipeline `<file>`: …") or `explain` (no skill named; the rules deny every write); story 14:
+//     `change` (rpcn-author's change mode, "Change the pipeline `<file>`: …"): an Edit that asks carries its hunk
+//     (`edit`, the diff card), and a skipped one is denied with "The user skipped this edit.";
 //   - story 9: a `/test` request names its pipeline (`Test the pipeline \`<file>\`.`); the agent's `TMPDIR` is
 //     its own folder in the extension's storage, emptied as each run starts, where writes need no card;
 //   - a refusal by the endpoint (401, 403), which Claude Code retries for about three minutes, ends the
@@ -41,12 +43,12 @@ import type { CanUseTool, HookCallback, Options, PermissionResult } from '@anthr
 import { agentFolders, agentTmpDir, buildAgentEnv, resetAgentTmp } from './env';
 import { isNoConversation, NEW_SESSION_TEXT, resultEventOf, retryOf, StreamMapper } from './events';
 import {
-	RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
+	editOf, RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
 } from './host';
 import { isExecutable } from './runtime';
 import { basicMask, callRpcnTool, rpcnCheckScript, RPCN_TOOLS, type RpcnToolContext } from './rpcnTools';
 import { snapshotOf, SNAPSHOT_TOOLS } from './snapshot';
-import { approvalDetail, approvalSummary, canUseToolDecision, isInside, preToolUseDecision, type BoundaryContext } from './rules';
+import { approvalDetail, approvalSummary, canUseToolDecision, isInside, preToolUseDecision, SKIPPED_EDIT_TEXT, type BoundaryContext } from './rules';
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk', { with: { 'resolution-mode': 'import' } });
 
@@ -134,6 +136,16 @@ export function describePipelineText(pipeline: string): string {
 		+ 'Never change the pipeline, its resources, .blobl or .env.example files: those writes are denied.';
 }
 
+/**
+ * Story 14: the lead of a change run's prompt (rpcn-author's change mode, interactive: `references/change.md`,
+ * "change `orders.yaml` to …").
+ */
+export function changePipelineText(pipeline: string): string {
+	return `Change the pipeline \`${pipeline}\` as the request below asks (change mode, interactive): apply each change to the files with Edit, one hunk per Edit; `
+		+ 'the user applies or skips each one. Never Write an existing file nor replace a whole file; a skipped Edit is reported, never retried another way. '
+		+ 'Write no .change.md proposal.';
+}
+
 /** Story 13: the line of an explain run's prompt (no skill: an answer from the files, nothing written). */
 export function explainPipelineText(pipeline: string): string {
 	return `Explain the pipeline \`${pipeline}\`: answer from its files (the pipeline, its resources, .blobl and .env.example files, its design note and test report when they exist) `
@@ -146,12 +158,14 @@ export function explainPipelineText(pipeline: string): string {
  * pipeline (`/test`), "Test the pipeline `<file>`." first, and (`tmpDir`) the temporary files rule.
  * Story 13: `mode` first: `describe` leads with "Describe the pipeline `<file>`: …" (rpcn-design named);
  * `explain` names no skill, and leads with "Explain the pipeline `<file>`: …". A describe follow-up (`sessionId`) has no lead.
+ * Story 14: `change` leads with "Change the pipeline `<file>` …" (rpcn-author named), on every request.
  */
 export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	const pipeline = request.pipeline ?? '';
 	// Story 13: a describe follow-up (a resumed session) sends the user's text after the skill line, with no lead again.
 	const lead = request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
 		: request.mode === 'explain' ? explainPipelineText(pipeline)
+			: request.mode === 'change' ? changePipelineText(pipeline)
 			: request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
 	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
 	if (request.mode === 'explain' || request.skill === undefined) {
@@ -160,6 +174,15 @@ export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	// Story 8.16: rpcn-author's change mode (rpcn-skills 3b66fdb) also lints copies in a temp folder.
 	const tmp = (request.skill === 'rpcn-test' || request.skill === 'rpcn-author') && tmpDir !== undefined ? ` ${tmpDirRule(tmpDir)}` : '';
 	return `Use the ${request.skill} skill (rpcn-skills:${request.skill}) for this request. ${PREFER_TOOLS_RULE}${tmp}\n\n${text}`;
+}
+
+/**
+ * Story 14: whether a denied approval is a diff card's Skip: an explicit Deny (`decided`; not a Stop or a withdrawn
+ * card, `undefined`) of a change run's Edit that asks with no key (`skippable`), carrying its hunk, of a file that
+ * exists. Anything else gets the usual "The user denied this.".
+ */
+export function isSkippedEdit(decided: unknown, skippable: boolean, hasEdit: boolean, fileExists: boolean): boolean {
+	return decided === 'deny' && skippable && hasEdit && fileExists;
 }
 
 /** The text of an error, without a stack. */
@@ -201,7 +224,7 @@ export class AgentSdkHost implements AssistantHost {
 			}
 			listener(event);
 		};
-		// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as it snapshots them).
+		// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as their first write lands).
 		// Story 9: a test's, its pipeline file's name; the agent's own temporary folder.
 		const pipeline = request.pipeline !== undefined ? path.basename(request.pipeline).replace(/\.ya?ml$/, '')
 			: request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
@@ -409,23 +432,32 @@ export class AgentSdkHost implements AssistantHost {
 	 */
 	private async ask(
 		tool: string, input: Record<string, unknown>, sessionKey: string | null, stepId: string | undefined, title: string | undefined, signal: AbortSignal,
-		emit: (event: AssistantEvent) => void,
-	): Promise<boolean> {
+		emit: (event: AssistantEvent) => void, skippable = false,
+	): Promise<'allowed' | 'skipped' | 'denied'> {
 		const step = stepId ? { stepId } : {};
 		if (sessionKey !== null && this.config.isRemembered?.(sessionKey) === true) {
 			emit({ type: 'remembered', sessionKey, ...step });
-			return true;
+			return 'allowed';
 		}
 		const id = `approval-${++this.seq}`;
 		const detail = approvalDetail(tool, input) ?? title;
-		emit({ type: 'approval', id, tool, summary: approvalSummary(tool, input), sessionKey, ...(detail ? { detail } : {}), ...step });
+		// Story 14: an Edit's hunk, for the view's diff card.
+		const edit = editOf(tool, input);
+		emit({ type: 'approval', id, tool, summary: approvalSummary(tool, input), sessionKey, ...(detail ? { detail } : {}), ...step, ...(edit ? { edit } : {}) });
 		const decided = await this.wait(id, signal, emit);
-		return decided === 'once' || decided === 'session';
+		if (decided === 'once' || decided === 'session') {
+			return 'allowed';
+		}
+		const p = input.file_path;
+		return isSkippedEdit(decided, skippable, edit !== undefined, typeof p === 'string' && fs.existsSync(path.resolve(this.config.workspace, p))) ? 'skipped' : 'denied';
 	}
 
 	private options(sdk: Sdk, ctx: BoundaryContext, abort: AbortController, emit: (event: AssistantEvent) => void, onStderr: (line: string) => void = () => undefined): Options {
 		// Story 8.12: the paths this run has snapshotted (the first write to each only).
 		const snapshotted = new Set<string>();
+		// Story 14: the files absent before the run's first write to them, counted as the run's own once that write lands
+		// (PostToolUse): a write the user still has to approve (a change run's new file) is not allowed by it.
+		const creating = new Set<string>();
 		const preToolUse: HookCallback = async (input) => {
 			if (input.hook_event_name !== 'PreToolUse') {
 				return {};
@@ -441,7 +473,7 @@ export class AgentSdkHost implements AssistantHost {
 					if (snapshot) {
 						// Story 8.7: absent before the run's first write to it: a file this run creates.
 						if (snapshot.type === 'fileChanging' && snapshot.before === null && !snapshot.tooLarge) {
-							(ctx.createdFiles as Set<string>).add(file);
+							creating.add(file);
 						}
 						emit(snapshot);
 					}
@@ -456,7 +488,11 @@ export class AgentSdkHost implements AssistantHost {
 				const ti = (input.tool_input ?? {}) as Record<string, unknown>;
 				const p = ti.file_path ?? ti.notebook_path;
 				if (typeof p === 'string') {
-					emit({ type: 'fileWritten', path: path.resolve(ctx.workspace, p) });
+					const file = path.resolve(ctx.workspace, p);
+					if (creating.delete(file)) {
+						(ctx.createdFiles as Set<string>).add(file);
+					}
+					emit({ type: 'fileWritten', path: file });
 				}
 			}
 			return {};
@@ -480,9 +516,12 @@ export class AgentSdkHost implements AssistantHost {
 						? { behavior: 'allow', updatedInput: { ...input, answers } }
 						: { behavior: 'deny', message: 'The user dismissed the question.' };
 				}
-				case 'ask':
-					return await this.ask(toolName, input, decision.sessionKey, opts.toolUseID, opts.title, opts.signal, emit)
-						? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user denied this.' };
+				case 'ask': {
+					const asked = await this.ask(toolName, input, decision.sessionKey, opts.toolUseID, opts.title, opts.signal, emit, ctx.mode === 'change' && decision.sessionKey === null);
+					// Story 14: a skipped diff card (change.md §6: the skill reports it and does not retry).
+					return asked === 'allowed' ? { behavior: 'allow', updatedInput: input }
+						: { behavior: 'deny', message: asked === 'skipped' ? SKIPPED_EDIT_TEXT : 'The user denied this.' };
+				}
 			}
 		};
 		const env = buildAgentEnv({ ...this.config });
