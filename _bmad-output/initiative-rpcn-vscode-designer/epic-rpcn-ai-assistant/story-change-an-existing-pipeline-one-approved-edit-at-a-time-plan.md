@@ -3,7 +3,7 @@ title: 'Change an existing pipeline, one approved edit at a time'
 type: 'feature'
 ticket: '14'
 created: '2026-12-05'
-status: 'built'
+status: done
 baseline_revision: '79cdd862a58bfe893e630c278bd7a0cff2bf92cb'
 route: 'full'
 route_source: 'auto'
