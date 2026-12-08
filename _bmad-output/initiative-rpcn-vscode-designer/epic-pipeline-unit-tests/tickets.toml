@@ -1,0 +1,85 @@
+# tickets.toml — epic 9, Pipeline unit tests. The order of the tables is the build order.
+# Lanes: 1 the tracer (core model + parser, tests adapter, Testing view); 2 the assistant lane (assistantView, rules);
+# 3 extends 1's adapter and controller; 4 its own lane (detection, Red Hat schema), beside 2 and 3;
+# 5 owns the core case writer and the pipeline CodeLens; 6 the Bloblang panel lane, after 5's writer; 7 the refactor sweep.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Test files and their cases in the Testing view, and Run"
+description = "The tracer: a pure core model reads a test file's (and a config's inline `tests:`) cases and their lines, a core parser reads `rpk connect test`'s text output into each case's pass or fail, and a tests adapter registers a VS Code test controller that lists each pipeline's test file and cases (following creates, edits, renames and deletes) and runs `rpk connect test` on a file, a case (its whole file) or all through the RedpandaConnect adapter's argument builder (resources as story 71, working directory as bug 67), marking each case passed or failed with the failure's text; it owns the model, the parser, the run arguments and the controller that entries 2, 3, 5 and 6 extend, and records the pinned 4.100.0 and 4.112.0 outputs in the corpus."
+verify = "Opening `.vscode-test/story-8-12` shows `flows/story73/orders_benthos_test.yaml` in the Testing view with its 3 cases at their lines; Run passes all three, and with one expected value changed fails that case only; unit tests cover the model and the parser on both pinned binaries' recorded outputs."
+covers = ["R1", "R2", "R3"]
+after = ["epic-foundation", "epic-smart-yaml-editing"]
+hitl = false
+risk = "medium"
+unknown = "Whether 4.100.0 prints the same text as 4.112.0, and how a config with its own `tests:` and a test file beside it is reported; this entry records both."
+
+[[entry]]
+id = 2
+type = "story"
+title = "Write unit tests from the assistant"
+description = "A Write unit tests chip on a built pipeline, the same action on a Test turn's report card, and a `/unittests` command run rpcn-test on the pipeline as `/test` does (8.9), which writes cases only when no test file exists and runs them; the turn names the test file and how its cases ran, the Testing view refreshes and shows them, and with a test file already there the action says rpcn-test will only run it; no rpcn-skills change."
+verify = "With the fake model, `/unittests` on a pipeline with no test file ends with `<name>_benthos_test.yaml` written and its cases in the Testing view; on a pipeline with one, the chip's text says it only runs it and the file is unchanged; a manual check runs one real `/unittests`."
+covers = ["R7"]
+after = [1, "8.9"]
+hitl = false
+risk = "medium"
+unknown = "How the turn tells the unit-test part from the rest of rpcn-test's full run (the report's Unit tests section, or the test file's change); settled in this entry's plan."
+
+[[entry]]
+id = 3
+type = "story"
+title = "Failure details, Problems and the run states"
+description = "A failing case's message in the Testing view gets the expected and actual values as a diff for a JSON mismatch (parsed from the `old => new` output) and its text otherwise, failing cases become Problems on their line (cleared by the next run), a test file that does not parse or a run error that is not a case failure (a missing resource, a stale mock) is reported on the file, and no binary and a cancelled run show their state with what to do."
+verify = "A `json_equals` case with a wrong total shows a diff naming `total` and a Problem on its line that a passing run clears; a broken test file, a missing resources file, no binary and a cancel each show their own message; integration tests cover each."
+covers = ["R3", "R8"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Schema help in test files"
+description = "Detection (AD-18) gains a test-file kind (`<name>_benthos_test.yaml`/`.yml`, or a document whose only top-level key is `tests`) that is never a pipeline (no config lint, graph, Run or assistant pipeline), and the Red Hat contributor (AD-11) serves such files a schema of the binary's `tests` part (AD-10's cached schema, unknown keys flagged), so completion, hover and validation work in them as under a config's inline `tests:`."
+verify = "In `orders_benthos_test.yaml`, completion offers `input_batch`, `output_batches` and the condition names, hover describes them and an unknown key is flagged, while no lint, graph or Run appears for it; detection unit tests cover the new kind."
+covers = ["R4"]
+after = ["epic-smart-yaml-editing"]
+hitl = false
+risk = "medium"
+unknown = "Whether a test file outside the `_benthos_test` name is worth detecting by its content alone; settled in this entry's plan."
+
+[[entry]]
+id = 5
+type = "story"
+title = "New test file from a pipeline"
+description = "A New test file command and a CodeLens on a pipeline with no test file write `<name>_benthos_test.yaml` beside it with one starter case (`target_processors: /pipeline/processors`, one input message, one condition to fill in) through a pure core case writer that appends a case under a unique name without touching the others, then open it; never over an existing file; entry 6 adds cases through the same writer."
+verify = "On a pipeline with no test file the CodeLens writes and opens a test file whose case shows in the Testing view; with a file there no CodeLens shows and the command opens it; unit tests cover the writer's append, unique names and comments kept."
+covers = ["R5"]
+after = [1]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Add as test case from the Test mapping panel"
+description = "Add as test case in the Test mapping panel turns the selected sample's input and the mapping's current output into a case for that processor (its path as `target_processors`, `json_equals` for JSON output, else `content_equals`, the sample's metadata as the message's `metadata`) and appends it through entry 5's writer to the pipeline's test file (created when missing) under a unique name, then reveals it."
+verify = "In the `story73` pipeline's `shape` panel, Add as test case on a sample appends a case that passes when run, and a second add of the same sample gets a new name; a sample whose run fails, and a panel of a `.blobl` no pipeline imports, offer no action."
+covers = ["R6"]
+after = [5, "epic-bloblang-check-and-test"]
+hitl = false
+risk = "medium"
+unknown = "Which `target_processors` path a `.blobl` imported by several processors gets (the panel's processor, as story 73 does); settled in this entry's plan."
+
+[[entry]]
+id = 7
+type = "story"
+title = "Refactor sweep"
+description = "Cleanup only, scoped when it starts from this epic's build records and the review findings deferred during it."
+verify = "The full stable suite, the multiroot suite, `vsce package` and `check:vsix` pass with no behaviour change, and each item taken is named in its plan."
+covers = []
+after = [1, 2, 3, 4, 5, 6]
+hitl = false
+risk = "low"
