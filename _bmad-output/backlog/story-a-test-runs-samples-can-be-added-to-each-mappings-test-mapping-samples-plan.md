@@ -3,7 +3,7 @@ title: 'A test run''s samples can be added to each mapping''s Test mapping sampl
 type: 'feature'
 ticket: '73'
 created: '2026-12-08'
-status: 'built'
+status: done
 baseline_revision: '53100c9714ed22cc019fc543e62533493f2f3e3a'
 route: 'full'
 route_source: 'auto'
