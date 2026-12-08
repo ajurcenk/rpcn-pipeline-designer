@@ -119,17 +119,23 @@
 // still uses the pipeline's working directory and settings.
 // Story 69: the `.blobl` back lens's command (`openImporter`) opens the importing pipeline with the
 // cursor on the processor's mapping line, through the same finder and pick (its own placeholder).
+// Story 73: `addTestSamples` (the assistant's Add test samples to Test mapping) appends rpcn-test's
+// `samples@1` inputs to the samples of the processors that load each `.blobl`, in one write, and
+// the config's open panels get the file's samples (the store's own writes fire no `onDidChange`).
 
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
 	bloblangProcessorAt, bloblangProcessorByPath, bloblangProcessors, previousSteps, stepTitle, type BloblangProcessor,
 } from '../../core/bloblangProcessors';
-import { fromPathOf } from '../../core/bloblImporters';
+import { fromPathOf, fromTargetOf } from '../../core/bloblImporters';
 import { plainPositions } from '../../core/bloblangPositions';
 import { documentLabels, labelError, labelInsertion, suggestLabel, type TextInsertion } from '../../core/labelEdit';
+import { parseYaml } from '../../core/yamlPath';
 import { mapRange, matchProcessors, parses, type OffsetRange, type TextChange, type TrackedProcessor } from '../../core/processorTracking';
-import { freeSampleName, inputMetaOf, linkOf, samplesFor, type RelinkMove, type SampleChange, type SampleRef } from '../../core/samples';
+import {
+	freeSampleName, inputMetaOf, linkOf, parseTestSamples, samplesFor, testSampleContent, type RelinkMove, type SampleChange, type SampleRef,
+} from '../../core/samples';
 import {
 	parseBloblangWebviewMessage, type BinaryStatus, type BloblangHostMessage, type BloblangProcessorKind, type InputMeta,
 } from '../../shared/bloblangProtocol';
@@ -148,7 +154,7 @@ import { SET_MISSING_COMMAND } from '../vscode/environmentView';
 import { parsedDocument } from '../vscode/parseCache';
 import { workingDirectoryFor } from '../vscode/workingDirectory';
 import { BloblangHints } from './hint';
-import { SampleStore, samplesUri, type DeleteFile } from './sampleStore';
+import { legacySamplesUri, SampleStore, samplesUri, type DeleteFile, type SamplesAppend } from './sampleStore';
 
 export const TEST_MAPPING_COMMAND = 'redpandaConnect.testMapping';
 export { BLOBLANG_VIEW_TYPE };
@@ -207,6 +213,22 @@ export const OPEN_IMPORTER_COMMAND = 'redpandaConnect.openBloblImporter';
 export const PICK_PIPELINE_PLACEHOLDER = 'Several processors load this file: pick the one to open';
 /** How many of a panel's posted messages `posted` keeps (test seam). */
 export const MAX_BLOBLANG_POSTED = 50;
+/** Story 73: Add test samples to Test mapping's messages. */
+export const noTestSamples = (file: string): string => `${file} holds no test samples to add.`;
+export const testSamplesNotAdded = (reason: string): string => `The test samples were not added: ${reason}`;
+/** Story 73: `Added 2 samples to shape` (several mappings: `…to shape, 1 sample to enrich`). */
+export function addedTestSamplesText(added: readonly { readonly mapping: string; readonly count: number }[]): string {
+	return `Added ${added.map((a) => `${a.count} sample${a.count === 1 ? '' : 's'} to ${a.mapping}`).join(', ')}`;
+}
+/** Story 73: the `samples@1` keys no processor of the pipeline loads. */
+export const notLoadedText = (files: readonly string[]): string => `No mapping of the pipeline loads ${files.join(', ')}.`;
+
+/** Story 73: what Add test samples to Test mapping did (`undefined`: nothing to add, or it failed). */
+export interface TestSamplesAdded {
+	readonly added: readonly { readonly mapping: string; readonly count: number }[];
+	/** The `samples@1` keys that no processor loads. */
+	readonly missing: readonly string[];
+}
 
 /** A rename's key in `BloblangPanels.targets` (bug 24). */
 const targetKey = (from: vscode.Uri, to: vscode.Uri): string => `${from.toString()}\n${to.toString()}`;
@@ -439,6 +461,11 @@ class BloblangPanel implements BloblangPanelHandle {
 	 * or the last match in a document with no unsaved changes. A close with unsaved changes resets to it.
 	 */
 	private saved: SampleRef;
+
+	/** Story 73: where its processor is in the saved file (`saved`): what a processor parsed from the saved file matches. */
+	get savedRef(): SampleRef {
+		return this.saved;
+	}
 
 	constructor(
 		public uri: vscode.Uri,
@@ -1780,6 +1807,91 @@ export class BloblangPanels implements vscode.Disposable {
 			return this.options.findImporters(blobl);
 		}
 		return findImporters(blobl, importerSource(this.source.workspace, (uri) => this.options.detection.isDetected(uri), (uri) => this.workingDirectory(uri)));
+	}
+
+	/**
+	 * Story 73: Add test samples to Test mapping: each sample's input of rpcn-test's `samples@1` file
+	 * beside `pipeline` (`<name>.samples.json`) is appended to the samples of every `mapping` /
+	 * `mutation` processor of the pipeline whose Bloblang is only `from "<path>"` of that key's
+	 * `.blobl` (beside the samples file; the path from the pipeline's working directory). Inline
+	 * Bloblang and `generate` inputs get none; a key no processor loads is skipped and named. Existing
+	 * samples and the selected one are kept; the open panels of the pipeline show the result. The
+	 * message says what was added.
+	 */
+	async addTestSamples(pipeline: vscode.Uri): Promise<TestSamplesAdded | undefined> {
+		const samplesFile = legacySamplesUri(pipeline);
+		if (!samplesFile) {
+			return undefined;
+		}
+		const name = path.posix.basename(samplesFile.path);
+		let text: string;
+		try {
+			text = new TextDecoder().decode(await vscode.workspace.fs.readFile(samplesFile));
+		} catch {
+			this.tell(noTestSamples(name), 'error');
+			return undefined;
+		}
+		const tests = parseTestSamples(text);
+		if (!tests) {
+			this.tell(noTestSamples(name), 'error');
+			return undefined;
+		}
+		// The saved pipeline: samples are linked to the saved file (an open document may lag behind it).
+		let yaml: string;
+		try {
+			yaml = new TextDecoder().decode(await vscode.workspace.fs.readFile(pipeline));
+		} catch (e) {
+			this.tell(testSamplesNotAdded(`${path.posix.basename(pipeline.path)}: ${errorText(e)}`), 'error');
+			return undefined;
+		}
+		const processors = bloblangProcessors(parseYaml(yaml)).filter((p) => p.kind !== 'generate');
+		const cwd = this.workingDirectory(pipeline);
+		const dir = path.dirname(samplesFile.fsPath);
+		const entries = this.panelsOf(pipeline);
+		// Held first: an in-flight Add label or save relink changes the panels' links (as `relinkOnSave`).
+		const releases = await Promise.all(entries.map((entry) => entry.hold()));
+		const appends: SamplesAppend[] = [];
+		const mappings: string[] = [];
+		const missing: string[] = [];
+		const links = new Set<string>();
+		for (const [key, list] of tests.mappings) {
+			const file = path.resolve(dir, key);
+			const loading = processors.filter((p) => {
+				const target = fromTargetOf(p, cwd);
+				return target !== undefined && path.resolve(target.file) === file;
+			});
+			if (loading.length === 0) {
+				missing.push(key);
+				continue;
+			}
+			for (const p of loading) {
+				// An open panel's samples link (it may differ from the processor's until a save).
+				// Matched by its saved place: `p` is from the saved file, and a panel's `path` follows unsaved edits.
+				const panel = entries.find((entry) => !entry.removed && !entry.sampleless && entry.ref && linkOf(entry.savedRef) === linkOf(linkOfProcessor(p)));
+				const ref = panel?.ref ?? linkOfProcessor(p);
+				if (links.has(linkOf(ref))) {
+					continue;
+				}
+				links.add(linkOf(ref));
+				appends.push({ ref, samples: list.map((s) => ({ name: s.name, content: testSampleContent(s.input) })) });
+				mappings.push(p.label ?? p.path);
+			}
+		}
+		let outcome;
+		try {
+			outcome = await this.samples.append(pipeline, appends);
+		} finally {
+			releases.forEach((release) => release());
+		}
+		await Promise.all(entries.map((entry) => entry.postSamples()));
+		if (outcome.kind !== 'written') {
+			this.tell(testSamplesNotAdded(outcome.kind === 'unreadable' ? samplesUnreadable(outcome.reason) : outcome.reason), 'error');
+			return undefined;
+		}
+		const added = mappings.map((mapping, i) => ({ mapping, count: outcome.added[i].length })).filter((a) => a.count > 0);
+		const told = added.length > 0 ? addedTestSamplesText(added) : '';
+		this.tell(missing.length === 0 ? told || noTestSamples(name) : told ? `${told}. ${notLoadedText(missing)}` : notLoadedText(missing));
+		return { added, missing };
 	}
 
 	/**

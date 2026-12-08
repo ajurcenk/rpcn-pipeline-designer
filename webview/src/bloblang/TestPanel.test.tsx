@@ -724,7 +724,7 @@ describe('Bloblang test panel fixtures', () => {
 });
 
 describe('Bloblang test panel: saved samples (4.9)', () => {
-	const FILE = 'orders.samples.json';
+	const FILE = 'orders.mapping-samples.json';
 	const A: BloblangSample = { name: 'a', content: '{"a":1}', meta: { k: 'v' } };
 	const B: BloblangSample = { name: 'b', content: '{"a":2}', meta: {} };
 	const C: BloblangSample = { name: 'c', content: '{"a":3}', meta: { z: '1' } };
@@ -1059,7 +1059,7 @@ describe('Bloblang test panel: saved samples (4.9)', () => {
 });
 
 describe('Bloblang test panel: Add label (4.16)', () => {
-	const FILE = 'orders.samples.json';
+	const FILE = 'orders.mapping-samples.json';
 	const PATH = 'pipeline.processors[2]';
 	const UNLABELLED = { ...SNAPSHOT, title: `Bloblang: ${PATH}`, unlabelledPath: PATH };
 	const note = () => host.querySelector('.rpcn-bl-labelnote');
@@ -1111,7 +1111,7 @@ describe('Bloblang test panel: removed processor (4.10)', () => {
 
 	it('REMOVED: the header stays; the notice replaces the toolbar and the columns; announced; nothing runs', async () => {
 		vi.useFakeTimers();
-		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.samples.json');
+		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.mapping-samples.json');
 		await send(SNAPSHOT);
 		expect(runs().length).toBe(1);
 		await send({ type: 'result', result: OK_B2, durationMs: 1, binary: null });
@@ -1144,7 +1144,7 @@ describe('Bloblang test panel: removed processor (4.10)', () => {
 
 	it.each([true, false])('UNDO (Run on change %s): back to normal; the input and samples stay; it runs once with Run on change', async (runOnChange) => {
 		vi.useFakeTimers();
-		await render({ content: '{"a":1}', runOnChange }, 'orders.yaml', 'orders.samples.json');
+		await render({ content: '{"a":1}', runOnChange }, 'orders.yaml', 'orders.mapping-samples.json');
 		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one' });
 		const before = runs().length;
 		await send({ ...REMOVED, samples: [SAMPLE], selected: 'one' });
@@ -1197,17 +1197,17 @@ describe('Bloblang test panel: renamed config (4.17)', () => {
 	const SAMPLE: BloblangSample = { name: 'one', content: '{"a":1}', meta: {} };
 
 	it('RENAME: the snapshot\'s file and samples file names win over the page\'s', async () => {
-		await render({ content: '{"a":1}' }, 'a.yaml', 'a.samples.json');
+		await render({ content: '{"a":1}' }, 'a.yaml', 'a.mapping-samples.json');
 		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one' });
-		expect(host.querySelector('.rpcn-bl-saved')?.textContent).toBe('Saved in a.samples.json');
-		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', fileName: 'b.yaml', samplesFile: 'b.samples.json' });
-		expect(host.querySelector('.rpcn-bl-saved')?.textContent).toBe('Saved in b.samples.json');
-		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', fileName: 'b.yaml', samplesFile: 'b.samples.json', removed: true });
+		expect(host.querySelector('.rpcn-bl-saved')?.textContent).toBe('Saved in a.mapping-samples.json');
+		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', fileName: 'b.yaml', samplesFile: 'b.mapping-samples.json' });
+		expect(host.querySelector('.rpcn-bl-saved')?.textContent).toBe('Saved in b.mapping-samples.json');
+		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', fileName: 'b.yaml', samplesFile: 'b.mapping-samples.json', removed: true });
 		expect(host.querySelector('[role="region"]')?.textContent).toBe(removedText('b.yaml'));
 	});
 
 	it('a snapshot without the names keeps the page\'s', async () => {
-		await render({ content: '{"a":1}' }, 'a.yaml', 'a.samples.json');
+		await render({ content: '{"a":1}' }, 'a.yaml', 'a.mapping-samples.json');
 		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', removed: true });
 		expect(host.querySelector('[role="region"]')?.textContent).toBe(removedText('a.yaml'));
 	});
@@ -1242,7 +1242,7 @@ describe('Bloblang test panel: keyboard and screen reader (4.11)', () => {
 	const stopName = (el: HTMLElement): string => el.getAttribute('aria-label') ?? (el.id || el.textContent || el.className);
 
 	async function withResult(result: unknown = OK_TOTAL, durationMs = 12): Promise<void> {
-		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.samples.json');
+		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.mapping-samples.json');
 		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one' });
 		await send({ type: 'result', result, durationMs, binary: null });
 	}
@@ -1280,7 +1280,7 @@ describe('Bloblang test panel: keyboard and screen reader (4.11)', () => {
 	});
 
 	it('TAB_WALK_PREVIOUS (4.18): From previous step is a Tab stop after Delete', async () => {
-		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.samples.json');
+		await render({ content: '{"a":1}' }, 'orders.yaml', 'orders.mapping-samples.json');
 		await send({ ...SNAPSHOT, samples: [SAMPLE], selected: 'one', previousStep: 'normalize' });
 		expect(tabStops().map(stopName).slice(0, 6)).toEqual(['rpcn-bl-sample', 'New sample', 'Rename', 'Delete', 'New sample from normalize', 'rpcn-bl-auto']);
 	});
@@ -1416,7 +1416,7 @@ describe('Bloblang test panel: generate mapping (16)', () => {
 
 	it('OPEN_RUN: output only; runs once on open, even with Run on change off; no input, samples, label note or Changed footer', async () => {
 		// A page that still names a samples file (an older host): the controls stay hidden for generate.
-		await render({ runOnChange: false }, 'gen.yaml', 'gen.samples.json');
+		await render({ runOnChange: false }, 'gen.yaml', 'gen.mapping-samples.json');
 		await send({ ...GENERATE, samples: [{ name: 'sample 1', content: '{}', meta: {} }], selected: 'sample 1', unlabelledPath: 'input.generate', previousStep: 'x' });
 		expect(host.querySelector('.rpcn-bl-kind')?.textContent).toBe('generate');
 		expect(host.querySelector('h1')?.textContent).toBe('Bloblang: gen');
@@ -1651,7 +1651,7 @@ describe('Bloblang test panel: Set NAME… (ticket 32)', () => {
 });
 
 describe('Bloblang test panel: line numbers and Format JSON (ticket 40)', () => {
-	const FILE = 'orders.samples.json';
+	const FILE = 'orders.mapping-samples.json';
 	const SAMPLE: BloblangSample = { name: 'one', content: '{"a":1}', meta: {} };
 	const gutter = () => host.querySelector<HTMLElement>('.rpcn-bl-in .rpcn-bl-gutter');
 	const gutterNumbers = () => gutter()?.textContent?.split('\n');

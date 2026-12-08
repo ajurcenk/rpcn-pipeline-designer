@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import {
-	applySampleChange, entryFor, freeSampleName, hasLabelEntry, inputMetaOf, linkOf, parseSamplesFile, relinkAll, relinkSamples, sampleCount, samplesFileName, samplesFor, serializeSamplesFile,
+	appendSamples, applySampleChange, entryFor, freeSampleName, legacySamplesFileName, parseTestSamples, SAMPLES_FILE_SUFFIX, testSampleContent, hasLabelEntry, inputMetaOf, linkOf, parseSamplesFile, relinkAll, relinkSamples, sampleCount, samplesFileName, samplesFor, serializeSamplesFile,
 	type SampleChange, type SampleRef, type SamplesFile,
 } from '../../core/samples';
 import { MAX_SAMPLE_NAME_LENGTH } from '../../shared/bloblangProtocol';
@@ -34,10 +34,10 @@ function apply(file: SamplesFile | undefined, ref: SampleRef, ...changes: Sample
 
 suite('core/samples (4.9, AD-22)', () => {
 	test('samplesFileName: beside the config, without .yaml / .yml', () => {
-		assert.strictEqual(samplesFileName('orders.yaml'), 'orders.samples.json');
-		assert.strictEqual(samplesFileName('orders.YML'), 'orders.samples.json');
-		assert.strictEqual(samplesFileName('a.b.yaml'), 'a.b.samples.json');
-		assert.strictEqual(samplesFileName('config'), 'config.samples.json');
+		assert.strictEqual(samplesFileName('orders.yaml'), 'orders.mapping-samples.json');
+		assert.strictEqual(samplesFileName('orders.YML'), 'orders.mapping-samples.json');
+		assert.strictEqual(samplesFileName('a.b.yaml'), 'a.b.mapping-samples.json');
+		assert.strictEqual(samplesFileName('config'), 'config.mapping-samples.json');
 	});
 
 	test('parse + serialize: a round trip; 2-space indentation and a trailing newline', () => {
@@ -231,5 +231,86 @@ suite('core/samples (4.9, AD-22)', () => {
 			s: 'x', n: '1.5', t: 'true', z: 'null', a: '[1,"two"]', o: '{"p":{"q":[]}}',
 		});
 		assert.deepStrictEqual(inputMetaOf({}), {});
+	});
+});
+
+suite('core/samples: a test run\'s samples (story 73)', () => {
+	const AT1 = (mappings: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ format: 'samples@1', pipeline: 'p', mappings, ...extra });
+
+	test('the names: the panel\'s <name>.mapping-samples.json, the old (rpcn-test\'s) <name>.samples.json', () => {
+		assert.strictEqual(SAMPLES_FILE_SUFFIX, '.mapping-samples.json');
+		assert.strictEqual(samplesFileName('p.yaml'), 'p.mapping-samples.json');
+		assert.strictEqual(legacySamplesFileName('p.yaml'), 'p.samples.json');
+		assert.strictEqual(legacySamplesFileName('p.YML'), 'p.samples.json');
+	});
+
+	test('parseTestSamples: a valid samples@1 file, its inputs in order', () => {
+		const parsed = parseTestSamples(AT1({
+			'p.shape.blobl': [{ name: 'a', input: { x: 1 }, output: { x: 1 } }, { name: 'b', input: 'raw', deleted: true }],
+			'p.other.blobl': [{ name: 'a', input: null, output: 'ok' }],
+		}));
+		assert.ok(parsed);
+		assert.strictEqual(parsed.pipeline, 'p');
+		assert.deepStrictEqual([...parsed.mappings], [
+			['p.shape.blobl', [{ name: 'a', input: { x: 1 } }, { name: 'b', input: 'raw' }]],
+			['p.other.blobl', [{ name: 'a', input: null }]],
+		]);
+		assert.ok(parseTestSamples(`\uFEFF${AT1({ 'p.a.blobl': [{ name: 'a', input: 1, output: 1 }] })}`), 'a BOM');
+	});
+
+	test('parseTestSamples: anything else is undefined', () => {
+		const ok = { name: 'a', input: 1, output: 1 };
+		for (const [why, text] of [
+			['not JSON', '{'],
+			['the panel\'s format', JSON.stringify({ version: 1, mappings: [] })],
+			['another format', JSON.stringify({ format: 'samples@2', pipeline: 'p', mappings: {} })],
+			['an extra key', AT1({ 'p.a.blobl': [ok] }, { extra: 1 })],
+			['no pipeline', JSON.stringify({ format: 'samples@1', mappings: {}, x: 1 })],
+			['mappings an array', AT1([])],
+			['a key with a folder', AT1({ 'flows/p.a.blobl': [ok] })],
+			['a key that is no .blobl', AT1({ 'p.a.txt': [ok] })],
+			['an empty list', AT1({ 'p.a.blobl': [] })],
+			['two names alike', AT1({ 'p.a.blobl': [ok, ok] })],
+			['no input', AT1({ 'p.a.blobl': [{ name: 'a', output: 1 }] })],
+			['output and deleted', AT1({ 'p.a.blobl': [{ ...ok, deleted: true }] })],
+			['neither', AT1({ 'p.a.blobl': [{ name: 'a', input: 1 }] })],
+			['deleted false', AT1({ 'p.a.blobl': [{ name: 'a', input: 1, deleted: false }] })],
+			['a name that is no string', AT1({ 'p.a.blobl': [{ ...ok, name: 1 }] })],
+			['another key in a sample', AT1({ 'p.a.blobl': [{ ...ok, meta: {} }] })],
+		]) {
+			assert.strictEqual(parseTestSamples(text), undefined, why);
+		}
+	});
+
+	test('testSampleContent: a string raw; any other value as 2-space JSON', () => {
+		assert.strictEqual(testSampleContent('hello'), 'hello');
+		assert.strictEqual(testSampleContent('{"a":1}'), '{"a":1}');
+		assert.strictEqual(testSampleContent({ a: 1, b: [true] }), '{\n  "a": 1,\n  "b": [\n    true\n  ]\n}');
+		assert.strictEqual(testSampleContent(12), '12');
+		assert.strictEqual(testSampleContent(null), 'null');
+	});
+
+	test('appendSamples: added after the existing ones, no meta; a taken name is suffixed; selected kept; other entries unchanged', () => {
+		const next = appendSamples(FILE, FIRST, [{ name: 'a', content: 'x' }, { name: 'new', content: 'y' }, { name: 'a', content: 'z' }]);
+		assert.deepStrictEqual(next.added, ['a 2', 'new', 'a 3']);
+		assert.deepStrictEqual(next.file, {
+			version: 1,
+			mappings: [
+				{ ...FILE.mappings[0], samples: [...FILE.mappings[0].samples, { name: 'a 2', content: 'x', meta: {} }, { name: 'new', content: 'y', meta: {} }, { name: 'a 3', content: 'z', meta: {} }] },
+				FILE.mappings[1],
+			],
+		});
+		assert.strictEqual(entryFor(next.file, FIRST)?.selected, 'b');
+	});
+
+	test('appendSamples: a new entry (by label, else by path) has none selected; no file yet; nothing to add changes nothing', () => {
+		const labelled = appendSamples(undefined, { label: 'shape', path: 'pipeline.processors[0]' }, [{ name: 'a', content: '1' }]);
+		assert.deepStrictEqual(labelled.file, { version: 1, mappings: [{ label: 'shape', selected: null, samples: [{ name: 'a', content: '1', meta: {} }] }] });
+		const unlabelled = appendSamples(FILE, { path: 'pipeline.processors[5]' }, [{ name: '  ', content: '' }]);
+		assert.deepStrictEqual(unlabelled.file?.mappings[2], { path: 'pipeline.processors[5]', selected: null, samples: [{ name: 'test sample', content: '', meta: {} }] });
+		assert.deepStrictEqual(appendSamples(FILE, FIRST, []), { file: FILE, added: [] });
+		const long = appendSamples(undefined, FIRST, [{ name: 'n'.repeat(150), content: '' }]);
+		assert.strictEqual(long.added[0].length, MAX_SAMPLE_NAME_LENGTH);
+		assert.ok(parseSamplesFile(serializeSamplesFile(long.file!)).ok, 'the result is a valid samples file');
 	});
 });

@@ -1,5 +1,6 @@
 // The saved samples file (ticket 4.9, AD-22), pure: each config's samples live in one JSON file beside
-// it, `<config without .yaml/.yml>.samples.json`, as `{"version": 1, "mappings": [{label?, path?,
+// it, `<config without .yaml/.yml>.mapping-samples.json` (story 73; `.samples.json` before, now
+// rpcn-test's `samples@1` file's name), as `{"version": 1, "mappings": [{label?, path?,
 // selected, samples: [{name, content, meta}]}]}`. A labelled processor links to the entry with its
 // `label`; an unlabelled one to the entry with its `path` (and no label). New entries are written with
 // the label when there is one. Every update returns the next file value, or `undefined` once no entry
@@ -9,6 +10,8 @@
 // ticket 4.10 generalizes the relink to any pair of links (label or path, either way) and adds a
 // config's save relink, all its panels' moves in one step (`relinkAll`). Ticket 4.18: a free name
 // for a new sample (`freeSampleName`) and a run's output metadata as a sample's (`inputMetaOf`).
+// Story 73: rpcn-test's `samples@1` file (`parseTestSamples`) and its samples' inputs appended to an
+// entry (`appendSamples`, never changing `selected` or an existing sample).
 
 import {
 	isSampleName, MAX_SAMPLE_NAME_LENGTH, type BloblangSample, type InputMeta, type ResultMeta,
@@ -54,8 +57,19 @@ export type SamplesParse =
 	| { readonly ok: true; readonly file: SamplesFile }
 	| { readonly ok: false; readonly reason: string };
 
-/** The samples file's name for a config's file name (`orders.yaml` → `orders.samples.json`). */
+/** Story 73: the end of every samples file's name. */
+export const SAMPLES_FILE_SUFFIX = '.mapping-samples.json';
+
+/** The samples file's name for a config's file name (`orders.yaml` → `orders.mapping-samples.json`, story 73). */
 export function samplesFileName(configName: string): string {
+	return `${configName.replace(/\.ya?ml$/i, '')}${SAMPLES_FILE_SUFFIX}`;
+}
+
+/**
+ * Story 73: the name the samples file had before (`orders.yaml` → `orders.samples.json`), now
+ * rpcn-test's `samples@1` file's; a panel-format file there is moved to `samplesFileName` once.
+ */
+export function legacySamplesFileName(configName: string): string {
 	return `${configName.replace(/\.ya?ml$/i, '')}.samples.json`;
 }
 
@@ -380,4 +394,97 @@ export function relinkAll(
 		return to ? { ...(to.label !== undefined ? { label: to.label } : { path: to.path }), selected: m.selected, samples: m.samples } : m;
 	});
 	return { file: { version: SAMPLES_FILE_VERSION, mappings }, applied, hadEntry };
+}
+
+/** Story 73: one sample of rpcn-test's `samples@1` file (its expected output is not kept). */
+export interface TestSample {
+	readonly name: string;
+	readonly input: unknown;
+}
+
+/** Story 73: rpcn-test's `samples@1` file: per bare `.blobl` file name, its samples in order. */
+export interface TestSamplesFile {
+	readonly pipeline: string;
+	readonly mappings: ReadonlyMap<string, readonly TestSample[]>;
+}
+
+const TEST_SAMPLES_KEYS = ['format', 'pipeline', 'mappings'];
+
+/**
+ * Story 73: parses rpcn-test's `samples@1` file (`assets/rpcn-skills/skills/rpcn-test/references/
+ * samples-format.md`): exactly `format` (`samples@1`), `pipeline` and `mappings`; each key a bare
+ * `.blobl` file name with a non-empty array of samples, each with a `name` unique in its mapping, an
+ * `input`, and exactly one of `output` and `deleted: true`. `undefined` for any other text. Never throws.
+ */
+export function parseTestSamples(text: string): TestSamplesFile | undefined {
+	let value: unknown;
+	try {
+		value = JSON.parse(text.replace(/^\uFEFF/, ''));
+	} catch {
+		return undefined;
+	}
+	if (!isObject(value) || Object.keys(value).length !== TEST_SAMPLES_KEYS.length || !TEST_SAMPLES_KEYS.every((k) => k in value)) {
+		return undefined;
+	}
+	if (value.format !== 'samples@1' || typeof value.pipeline !== 'string' || !isObject(value.mappings)) {
+		return undefined;
+	}
+	const mappings = new Map<string, TestSample[]>();
+	for (const [key, list] of Object.entries(value.mappings)) {
+		if (!/^[^/\\]+\.blobl$/.test(key) || !Array.isArray(list) || list.length === 0) {
+			return undefined;
+		}
+		const names = new Set<string>();
+		const samples: TestSample[] = [];
+		for (const s of list) {
+			if (!isObject(s) || typeof s.name !== 'string' || names.has(s.name) || !('input' in s)) {
+				return undefined;
+			}
+			const rest = Object.keys(s).filter((k) => k !== 'name' && k !== 'input');
+			if (rest.length !== 1 || (rest[0] !== 'output' && !(rest[0] === 'deleted' && s.deleted === true))) {
+				return undefined;
+			}
+			names.add(s.name);
+			samples.push({ name: s.name, input: s.input });
+		}
+		mappings.set(key, samples);
+	}
+	return { pipeline: value.pipeline, mappings };
+}
+
+/** Story 73: a `samples@1` input as a sample's content: a string as its raw text, any other value as JSON (2-space indentation). */
+export function testSampleContent(input: unknown): string {
+	return typeof input === 'string' ? input : JSON.stringify(input, null, 2);
+}
+
+/** Story 73: the name a test sample with no usable name gets. */
+export const TEST_SAMPLE_FALLBACK_NAME = 'test sample';
+
+/**
+ * Story 73: appends `samples` to `ref`'s entry in `file` (`undefined`: no file yet), each with no
+ * metadata, named by `freeSampleName` (a taken name gets a suffix). Existing samples and `selected`
+ * are unchanged (a new entry has none selected). `added`: the new samples' names, in order.
+ */
+export function appendSamples(
+	file: SamplesFile | undefined, ref: SampleRef, samples: readonly { readonly name: string; readonly content: string }[],
+): { readonly file: SamplesFile | undefined; readonly added: readonly string[] } {
+	if (samples.length === 0) {
+		return { file, added: [] };
+	}
+	const i = indexOf(file, ref);
+	const mappings = file?.mappings ?? [];
+	const entry: SampleEntry = i >= 0
+		? mappings[i]
+		: { ...(ref.label !== undefined ? { label: ref.label } : { path: ref.path }), selected: null, samples: [] };
+	const all: BloblangSample[] = [...entry.samples];
+	const added: string[] = [];
+	for (const s of samples) {
+		const base = s.name.trim() === '' ? TEST_SAMPLE_FALLBACK_NAME : s.name.trim();
+		const name = freeSampleName(base, all);
+		all.push({ name, content: s.content, meta: {} });
+		added.push(name);
+	}
+	const next: SampleEntry = { ...entry, samples: all };
+	const rest = i >= 0 ? mappings.map((m, j) => (j === i ? next : m)) : [...mappings, next];
+	return { file: { version: SAMPLES_FILE_VERSION, mappings: rest }, added };
 }

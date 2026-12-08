@@ -24,7 +24,7 @@ import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, PENDING_SCHEME, bundledSkillsDir, RUN
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
-	editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
+	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
 	ASK_ASSISTANT_COMMAND, ASK_ASSISTANT_LABEL, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT,
 	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
@@ -1903,6 +1903,52 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(await view().undo(turn().id), 'undone');
 			assert.ok(!fs.existsSync(path.join(ws, REPORT)));
 			assert.strictEqual(turn().reportPreview, null);
+		});
+
+		test('story 73 ACTION + ADD: a valid samples@1 file beside the pipeline: the report card offers Add test samples to Test mapping; it adds them to the mapping\'s Test mapping samples; none or an invalid one: not offered', async () => {
+			const samples = path.join(ws, 'x.samples.json');
+			const panelSamples = path.join(ws, 'x.mapping-samples.json');
+			const PIPE = ['input:', '  stdin: {}', 'pipeline:', '  processors:', '    - label: shape', '      mapping: \'from "./x.shape.blobl"\'', '    - mapping: \'root = this\'', 'output:', '  stdout: {}', ''].join('\n');
+			try {
+				await built();
+				fs.writeFileSync(pipe(), PIPE);
+				fs.writeFileSync(path.join(ws, 'x.shape.blobl'), 'root = this\n');
+				const at1 = JSON.stringify({ format: 'samples@1', pipeline: 'x', mappings: { 'x.shape.blobl': [
+					{ name: 'small', input: { a: 1 }, output: { a: 1 } }, { name: 'raw', input: 'hello', deleted: true },
+				] } });
+				fs.writeFileSync(samples, at1);
+				await hostsFor(testScript('pass'));
+				assert.strictEqual(await view().run('/test'), 'done', JSON.stringify(state()));
+				const t = turn();
+				assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openReport', 'Open report', true], [ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, true]]);
+				assert.strictEqual(ADD_TEST_SAMPLES_LABEL, 'Add test samples to Test mapping');
+				assert.ok(!fs.existsSync(panelSamples), 'never added by itself');
+				const from = api().outputLines().length;
+				await view().receive({ type: 'turnAction', turn: t.id, action: ADD_TEST_SAMPLES_ACTION });
+				assert.ok(await waitFor(() => fs.existsSync(panelSamples), 10_000), `the samples were added: ${api().outputLines().slice(from).join('\n')}`);
+				assert.deepStrictEqual(JSON.parse(fs.readFileSync(panelSamples, 'utf8')), { version: 1, mappings: [{ label: 'shape', selected: null, samples: [
+					{ name: 'small', content: '{\n  "a": 1\n}', meta: {} }, { name: 'raw', content: 'hello', meta: {} },
+				] }] }, 'the inline mapping gets none');
+				assert.ok(api().outputLines().slice(from).some((l) => l.includes('Added 2 samples to shape')), api().outputLines().slice(from).join('\n'));
+				assert.strictEqual(fs.readFileSync(samples, 'utf8'), at1, 'the samples@1 file is never written');
+
+				// Not offered: an invalid samples@1 file, or none.
+				for (const content of [JSON.stringify({ format: 'samples@1', pipeline: 'x', mappings: { 'x.shape.blobl': [{ name: 'a', input: 1 }] } }), undefined]) {
+					await view().newConversation();
+					if (content === undefined) {
+						fs.rmSync(samples);
+					} else {
+						fs.writeFileSync(samples, content);
+					}
+					await hostsFor(testScript('pass'));
+					assert.strictEqual(await view().run('/test'), 'done');
+					assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openReport'], content ?? 'no file');
+				}
+			} finally {
+				fs.rmSync(samples, { force: true });
+				fs.rmSync(panelSamples, { force: true });
+				fs.rmSync(path.join(ws, 'x.shape.blobl'), { force: true });
+			}
 		});
 
 		test('LEAK: the key and the home folder in the report\'s status, the reply and the path are masked in every posted message', async () => {

@@ -41,7 +41,7 @@ const HOST_MESSAGES: readonly BloblangHostMessage[] = [
 	// 4.10: the processor was removed.
 	{ type: 'snapshot', title: 'Bloblang: first', kind: 'mapping', source: 'root = this', binary: 'ok', samples: SAMPLES, selected: null, removed: true },
 	// 4.17: the file's and samples file's names.
-	{ type: 'snapshot', title: 't', kind: 'mapping', source: '', binary: 'ok', samples: [], selected: null, fileName: 'b.yaml', samplesFile: 'b.samples.json' },
+	{ type: 'snapshot', title: 't', kind: 'mapping', source: '', binary: 'ok', samples: [], selected: null, fileName: 'b.yaml', samplesFile: 'b.mapping-samples.json' },
 	// 4.18: the previous step's title.
 	{ type: 'snapshot', title: 't', kind: 'mapping', source: '', binary: 'ok', samples: [], selected: null, previousStep: 'pipeline.processors[0]' },
 	...(['ok', 'missing', 'invalid', 'unresolved'] as const).map((status): BloblangHostMessage => ({ type: 'binary', status })),

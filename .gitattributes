@@ -3,8 +3,8 @@ test/corpus/*.yaml text eol=lf
 test/corpus/*.graph/*.json text eol=lf
 # Bloblang records hold raw binary output; the samples feed it byte for byte.
 test/corpus/*.bloblang/*.json text eol=lf
-test/corpus/*.samples.json text eol=lf
+test/corpus/*.mapping-samples.json text eol=lf
 test/corpus/fixtures/*.bloblang/*.json text eol=lf
-test/corpus/fixtures/*.samples.json text eol=lf
+test/corpus/fixtures/*.mapping-samples.json text eol=lf
 src/test/fixtures/models/*.yaml text eol=lf
 src/test/fixtures/models/*.json text eol=lf

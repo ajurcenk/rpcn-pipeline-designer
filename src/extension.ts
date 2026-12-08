@@ -532,6 +532,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		hostFactory: agentSdkHost,
 		// Story 8.7: a build does not open the graph of a file the user hid.
 		graphHidden: (uri) => graphPanels.isHidden(uri),
+		// Story 73: the test report card's Add test samples to Test mapping.
+		addTestSamples: (pipeline) => bloblangPanels.addTestSamples(pipeline),
 	});
 	assistantRunning = () => assistantView.running;
 	assistantSkillsInUse = () => {

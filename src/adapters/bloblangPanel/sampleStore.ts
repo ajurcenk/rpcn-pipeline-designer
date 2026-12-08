@@ -14,12 +14,16 @@
 // Bug 24: a rename that overwrote a config (`moveFile`'s `overwrite`) first moves that config's
 // samples file to the OS trash, and a config whose content a later rename of its batch overwrote has
 // its samples file moved to the trash (`discard`); a failed trash leaves the files and is logged.
+// Story 73: the file is `<name>.mapping-samples.json`; a read that finds none moves a panel-format
+// `<name>.samples.json` (the old name, now rpcn-test's `samples@1` file's) to it once, in the read's
+// queue (a failed move reads the old file and is logged; a `samples@1` file is never moved or read).
+// `append` adds a test run's samples to several entries in one write.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	applySampleChange, parseSamplesFile, relinkAll, relinkSamples, samplesFileName, serializeSamplesFile, type RelinkMove, type SampleChange,
-	type SampleRef, type SamplesFile,
+	appendSamples, applySampleChange, legacySamplesFileName, parseSamplesFile, relinkAll, relinkSamples, samplesFileName, serializeSamplesFile,
+	type RelinkMove, type SampleChange, type SampleRef, type SamplesFile,
 } from '../../core/samples';
 import { errorText } from '../../shared/errorText';
 
@@ -68,6 +72,39 @@ export function samplesUri(config: vscode.Uri): vscode.Uri | undefined {
 	}
 	return config.with({ path: path.posix.join(path.posix.dirname(config.path), samplesFileName(path.posix.basename(config.path))) });
 }
+
+/** Story 73: the file `config`'s samples were kept in before (`<name>.samples.json`); `undefined` for an untitled config. */
+export function legacySamplesUri(config: vscode.Uri): vscode.Uri | undefined {
+	if (config.scheme === 'untitled') {
+		return undefined;
+	}
+	return config.with({ path: path.posix.join(path.posix.dirname(config.path), legacySamplesFileName(path.posix.basename(config.path))) });
+}
+
+/**
+ * Story 73: whether `text` is the panel's samples file (a JSON object with a `version` and no
+ * `format`, as the rules' `samplesFileKind`), not rpcn-test's `samples@1` one.
+ */
+export function isPanelSamplesText(text: string): boolean {
+	try {
+		const v: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
+		return typeof v === 'object' && v !== null && !Array.isArray(v) && 'version' in v && !('format' in v);
+	} catch {
+		return false;
+	}
+}
+
+/** Story 73: one entry's samples to append (`append`). */
+export interface SamplesAppend {
+	readonly ref: SampleRef;
+	readonly samples: readonly { readonly name: string; readonly content: string }[];
+}
+
+/** Story 73: what `append` did: the names added per append (in order), or why nothing was. */
+export type SamplesAppendOutcome =
+	| { readonly kind: 'written'; readonly added: readonly (readonly string[])[] }
+	| { readonly kind: 'unreadable'; readonly reason: string }
+	| { readonly kind: 'failed'; readonly reason: string };
 
 /** The file's text, or `null` when there is no file. Throws on any other failure. */
 async function readText(uri: vscode.Uri): Promise<string | null> {
@@ -120,6 +157,8 @@ export class SampleStore implements vscode.Disposable {
 	/** Per config: its watcher and how many panels hold it. */
 	private readonly watched = new Map<string, Watched>();
 	private readonly saves: vscode.Disposable;
+	/** Story 73: old-name files whose move failed and was logged (logged once). */
+	private readonly unmoved = new Set<string>();
 
 	constructor(
 		private readonly log: (line: string) => void,
@@ -163,6 +202,35 @@ export class SampleStore implements vscode.Disposable {
 			}
 			const next = applySampleChange(state.file, ref, change);
 			return next ? this.write(config, uri, next.file) : 'unchanged';
+		});
+	}
+
+	/**
+	 * Story 73: appends each of `appends` to its entry of `config`'s samples (`appendSamples`), in one
+	 * write; existing samples and `selected` are kept. Never throws, as `update`.
+	 */
+	append(config: vscode.Uri, appends: readonly SamplesAppend[]): Promise<SamplesAppendOutcome> {
+		const uri = samplesUri(config);
+		if (!uri) {
+			return Promise.resolve({ kind: 'written', added: appends.map(() => []) });
+		}
+		return this.queued(uri, async (): Promise<SamplesAppendOutcome> => {
+			const state = await this.load(config, uri);
+			if (state.kind === 'unreadable') {
+				return { kind: 'unreadable', reason: state.reason };
+			}
+			let file = state.file;
+			const added: (readonly string[])[] = [];
+			for (const a of appends) {
+				const next = appendSamples(file, a.ref, a.samples);
+				file = next.file;
+				added.push(next.added);
+			}
+			if (added.every((names) => names.length === 0)) {
+				return { kind: 'written', added };
+			}
+			const written = await this.write(config, uri, file);
+			return written === 'written' ? { kind: 'written', added } : { kind: 'failed', reason: written.failed };
 		});
 	}
 
@@ -252,7 +320,7 @@ export class SampleStore implements vscode.Disposable {
 			return Promise.resolve('none');
 		}
 		return this.queued(to, async (): Promise<SamplesMove> => {
-			const outcome = await this.moveSamplesFile(renamed, from, to, overwrite);
+			const outcome = await this.moveSamplesFile(config, renamed, from, to, overwrite);
 			// A cache `rekey` copied to the new name holds the old file's text: it stays only when that
 			// file is now there (moved, or a folder's rename moved it), else the next read would see an
 			// outside edit.
@@ -263,10 +331,20 @@ export class SampleStore implements vscode.Disposable {
 		});
 	}
 
-	private async moveSamplesFile(renamed: vscode.Uri, from: vscode.Uri, to: vscode.Uri, overwrite: boolean): Promise<SamplesMove | 'folder'> {
+	private async moveSamplesFile(
+		config: vscode.Uri, renamed: vscode.Uri, from: vscode.Uri, to: vscode.Uri, overwrite: boolean,
+	): Promise<SamplesMove | 'folder'> {
 		try {
 			if (!(await exists(renamed, vscode.FileType.File))) {
 				return 'folder';
+			}
+			// Story 73: an old-name panel file not read yet moves to the new name first, so it follows the
+			// rename (and an overwritten config's is trashed) as a migrated one does.
+			if (!(await exists(to))) {
+				await this.migrate(renamed, to);
+			}
+			if (!(await exists(from))) {
+				await this.migrate(config, from);
 			}
 			// A case-only rename (`orders.yaml` → `Orders.yaml`): on a case-insensitive file system the
 			// new name "exists" as the same file, so the file service decides (it allows that move and
@@ -321,6 +399,10 @@ export class SampleStore implements vscode.Disposable {
 			return Promise.resolve('none');
 		}
 		return this.queued(uri, async (): Promise<SamplesDiscard> => {
+			// Story 73: an old-name panel file not read yet is moved to the new name, then trashed.
+			if (!(await exists(uri))) {
+				await this.migrate(config, uri);
+			}
 			if (!(await exists(uri, vscode.FileType.File))) {
 				return 'none';
 			}
@@ -410,6 +492,9 @@ export class SampleStore implements vscode.Disposable {
 		let text: string | null;
 		try {
 			text = await readText(uri);
+			if (text === null) {
+				text = await this.migrate(config, uri);
+			}
 		} catch (e) {
 			const reason = errorText(e);
 			return { kind: 'unreadable', reason };
@@ -425,6 +510,44 @@ export class SampleStore implements vscode.Disposable {
 		}
 		const parsed = parseSamplesFile(text);
 		return parsed.ok ? { kind: 'ok', file: parsed.file } : { kind: 'unreadable', reason: parsed.reason };
+	}
+
+	/**
+	 * Story 73: `config` has no samples file at `uri`: a panel-format one at the old name is moved
+	 * there, and its text is the file's (`null`: none, or a `samples@1` one, which is left as it is).
+	 * A failed move leaves it, is logged, and its text is read as the file's.
+	 */
+	private async migrate(config: vscode.Uri, uri: vscode.Uri): Promise<string | null> {
+		const legacy = legacySamplesUri(config);
+		if (!legacy) {
+			return null;
+		}
+		let text: string | null;
+		try {
+			text = await readText(legacy);
+		} catch {
+			return null;
+		}
+		if (text === null || !isPanelSamplesText(text)) {
+			return null;
+		}
+		try {
+			await vscode.workspace.fs.rename(legacy, uri, { overwrite: false });
+			this.log(`Samples: moved ${path.posix.basename(legacy.path)} to ${path.posix.basename(uri.path)}.`);
+			this.seen.delete(legacy.toString());
+		} catch (e) {
+			// Written meanwhile (the new one is used), else the old file is read where it is.
+			const now = await readText(uri).catch(() => null);
+			if (now !== null) {
+				return now;
+			}
+			if (this.unmoved.has(legacy.toString())) {
+				return text;
+			}
+			this.unmoved.add(legacy.toString());
+			this.log(`Samples: ${path.posix.basename(legacy.path)} was not moved to ${path.posix.basename(uri.path)}: ${errorText(e)}; reading it where it is.`);
+		}
+		return text;
 	}
 
 	/** Runs `task` after every earlier task of `uri`. */

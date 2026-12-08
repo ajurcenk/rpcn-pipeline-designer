@@ -246,3 +246,6 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-change-an-existing-pipeline-one-approved-edit-at-a-time-plan.md`
   summary: Three integration tests outside 8.14's surface each timed out once in 8.14's local full stable runs (Live Bloblang diagnostics NO_BINARY at 90 s; Environment view HOVER CURRENT at 180 s; story 8.7 HAPPY_AUTHOR (fake model) at 120 s, in a slow 24-minute run); every earlier flaky-test bug (19, 21, 27, 37, 41, 61) is done.
   evidence: stable runs 1-3 of 8.14's verification (2026-12-07/08), each with one different timeout; each test passed alone (the first two twice, HAPPY_AUTHOR six times), and stable runs 4 and 5 were clean (2229 passing). Settled by a new bug if one recurs in CI.
+- source_plan: `_bmad-output/backlog/story-a-test-runs-samples-can-be-added-to-each-mappings-test-mapping-samples-plan.md`
+  summary: Two more full-stable flakes outside story 73's code: ticket 39 VALUE_DEFAULT / VALUE_AND_NAME / CANCEL ("its record goes too", 95-environment-view) and GRAPH AT_END (ticket 20, 90 s timeout, Live Bloblang diagnostics).
+  evidence: each failed once in one of two full stable runs (2026-12-08; the second run spanned a machine sleep) and passed alone with `--grep`; story 73 changes neither the environment view nor the diagnostics.

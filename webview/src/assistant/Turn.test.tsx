@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	APPLY_WITH_BUILD_TEXT, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, APPLY_WITH_BUILD_TEXT, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { CopyContext } from './CopyButton';
 import { COPY_REPLY_LABEL, SETTLE_ARM_MS, splitCommand, Turn, TURN_MODEL_TITLE } from './Turn';
@@ -267,6 +267,17 @@ describe('Turn', () => {
 		expect(host.querySelector('.rpcn-assistant-report-status')).toBeNull();
 		// No diff-apply button anywhere on the card.
 		expect([...host.querySelectorAll('.rpcn-assistant-report-card button')].map((b) => b.textContent)).toEqual(['x.test-report.md']);
+	});
+
+	it('story 73: the report card\'s Add test samples to Test mapping posts its action', async () => {
+		await render({
+			...DONE_TURN, command: 'test', text: '/test', skill: 'rpcn-test', chips: [], note: null, notePreview: null,
+			actions: [{ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null }, { id: ADD_TEST_SAMPLES_ACTION, label: ADD_TEST_SAMPLES_LABEL, enabled: true, hint: null }],
+			reportPreview: { file: 'x.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0 },
+		});
+		expect(ADD_TEST_SAMPLES_LABEL).toBe('Add test samples to Test mapping');
+		await click(button(ADD_TEST_SAMPLES_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'addTestSamples' }]);
 	});
 
 	it('PLAIN: a message with no command shows as typed, nothing highlighted', async () => {

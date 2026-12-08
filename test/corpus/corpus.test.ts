@@ -45,7 +45,7 @@
 // node's (through nodeAt). Needs no binary and no records.
 //
 // Bloblang parity (ticket 4.12, R11, AD-21): every corpus `mapping` / `mutation` processor (as
-// `bloblangProcessors` finds them, `generate` input mappings left out by `processorsOnly`) has samples in test/corpus/<name>.samples.json (AD-22's format,
+// `bloblangProcessors` finds them, `generate` input mappings left out by `processorsOnly`) has samples in test/corpus/<name>.mapping-samples.json (AD-22's format,
 // linked by label, else by path; a sample carries the metadata its mapping reads). Record mode runs,
 // per pinned version, the harness's own copy of the AD-21 one-message pipeline
 // (test/corpus/bloblangReference.ts, not the extension's `testConfig`) on every sample, and
@@ -1084,9 +1084,9 @@ describe('corpus layout', () => {
 	it('every Bloblang processor has a sample, and every samples entry and file has its processor and config (4.12)', () => {
 		const missing = PARITY_CONFIGS.flatMap((c) => bloblangCases(c).processors.filter((p) => p.samples.length === 0)
 			.map((p) => `${c} ${p.processor.label ?? p.processor.path}`));
-		expect(missing, `processors with no sample in their <config>.samples.json: ${missing.join(', ')}`).toEqual([]);
+		expect(missing, `processors with no sample in their <config>.mapping-samples.json: ${missing.join(', ')}`).toEqual([]);
 		const stale: string[] = [];
-		for (const file of fs.readdirSync(CORPUS).filter((f) => f.endsWith('.samples.json'))) {
+		for (const file of fs.readdirSync(CORPUS).filter((f) => f.endsWith('.mapping-samples.json'))) {
 			const config = configs.find((c) => samplesFileName(c) === file);
 			if (!config) {
 				stale.push(`${file} (no config)`);

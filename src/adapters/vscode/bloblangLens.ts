@@ -7,8 +7,8 @@
 // (`· 1 sample`; none, or a samples file that is missing or can't be read: no count), read through
 // the panels' `SampleStore` with the panel's linking rule (the label, else the unlabelled path
 // entry). Lenses also refresh after the store writes a samples file, on any create, change or delete
-// of a `*.samples.json` (one workspace watcher, plus a folder watcher for a config outside every
-// workspace folder while it is open), and on a VS Code save of one.
+// of a `*.mapping-samples.json` (story 73's name; one workspace watcher, plus a folder watcher for a
+// config outside every workspace folder while it is open), and on a VS Code save of one.
 // Story 68: a `.blobl` file (language `bloblang`, saved: untitled gets none) has one plain lens on its
 // first line; it runs Test mapping on the file (the panel of the processor that loads it).
 // Story 69: after each Test mapping lens of a processor whose mapping is only `from "<path>"` of an
@@ -19,7 +19,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { bloblangProcessors } from '../../core/bloblangProcessors';
-import { sampleCount, type SamplesFile } from '../../core/samples';
+import { sampleCount, SAMPLES_FILE_SUFFIX, type SamplesFile } from '../../core/samples';
 import { TEST_MAPPING_COMMAND } from '../bloblangPanel/panels';
 import type { SampleStore } from '../bloblangPanel/sampleStore';
 import { BLOBLANG_LANGUAGE_ID } from './bloblang';
@@ -34,13 +34,13 @@ export function testMappingLensTitle(count: number): string {
 	return count <= 0 ? TEST_MAPPING_LENS_TITLE : `${TEST_MAPPING_LENS_TITLE} · ${count} ${count === 1 ? 'sample' : 'samples'}`;
 }
 
-const SAMPLES_GLOB = '**/*.samples.json';
+const SAMPLES_GLOB = `**/*${SAMPLES_FILE_SUFFIX}`;
 
 export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Disposable {
 	private readonly changed = new vscode.EventEmitter<void>();
 	readonly onDidChangeCodeLenses = this.changed.event;
 	private readonly subscriptions: vscode.Disposable[] = [];
-	/** Per folder outside every workspace folder that holds a lensed config: its `*.samples.json` watcher. */
+	/** Per folder outside every workspace folder that holds a lensed config: its `*.mapping-samples.json` watcher. */
 	private readonly folders = new Map<string, vscode.Disposable>();
 
 	constructor(
@@ -66,7 +66,7 @@ export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Dis
 				watcher.onDidChange(refresh),
 				watcher.onDidDelete(refresh),
 				vscode.workspace.onDidSaveTextDocument((doc) => {
-					if (doc.uri.path.endsWith('.samples.json')) {
+					if (doc.uri.path.endsWith(SAMPLES_FILE_SUFFIX)) {
 						refresh();
 					}
 				}),
@@ -129,7 +129,7 @@ export class BloblangLensProvider implements vscode.CodeLensProvider, vscode.Dis
 		if (this.folders.has(key)) {
 			return;
 		}
-		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, '*.samples.json'));
+		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, `*${SAMPLES_FILE_SUFFIX}`));
 		const refresh = () => this.changed.fire();
 		const subscriptions = [watcher.onDidCreate(refresh), watcher.onDidChange(refresh), watcher.onDidDelete(refresh)];
 		this.folders.set(key, new vscode.Disposable(() => {

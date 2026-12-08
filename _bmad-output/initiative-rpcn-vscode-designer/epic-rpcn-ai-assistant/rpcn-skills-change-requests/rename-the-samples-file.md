@@ -1,5 +1,7 @@
 # Change request: rpcn-test writes its samples to a file the editor does not use
 
+> **Superseded (2026-12-08) by backlog story 73** (`_bmad-output/backlog/story-a-test-runs-samples-can-be-added-to-each-mappings-test-mapping-samples.md`): the extension's panel moved to `<name>.mapping-samples.json` instead, and rpcn-test keeps `<name>.samples.json`. No change to rpcn-test is needed; do not send this request.
+
 ## Context
 
 The Redpanda Connect VS Code extension has a Bloblang test panel (ticket 4.9, AD-22). It keeps each config's samples in one JSON file beside the config: `<name>.samples.json` for `<name>.yaml` or `<name>.yml`. Its shape is the panel's own:

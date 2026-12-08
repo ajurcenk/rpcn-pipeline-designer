@@ -109,7 +109,7 @@ import {
 	ASK_ASSISTANT_COMMAND, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, START_CHIP_IDS, START_CHIP_LABELS, type AssistantAttachmentView, type AssistantMode, type AssistantStartChipId, type AssistantStartChipView,
 	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText, lintRoundLabel, MAX_DEVIATIONS, MAX_LINT_REVISIONS, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, OPEN_GRAPH_ACTION, OPEN_GRAPH_LABEL, OPEN_PIPELINE_ACTION, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_ACTION, SHOW_PROBLEMS_LABEL,
-	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
+	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
 	type AssistantActionView, type AssistantReportPreviewView,
 	type AssistantAccess as AccessState, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantChipView, type AssistantCommand, type AssistantFileView, type AssistantOutcome, type AssistantReview, type AssistantStepView, type AssistantStepApproval,
 	type AssistantTurnView, type SkillsPathProblem, type AssistantHostMessage, type AssistantNoteView, type AssistantNotePreviewView, type AssistantStageView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantStatus,
@@ -119,6 +119,7 @@ import { errorText } from '../../shared/errorText';
 import { addedDeviations, designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions, type DeviationRow, type OpenDecision } from '../../core/designNote';
 import { isRedpandaConnectConfig } from '../../core/detection';
 import { testReportOf, type TestReportSummary } from '../../core/testReport';
+import { legacySamplesFileName, parseTestSamples } from '../../core/samples';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
 import { findStageNote, noteName, noteOfFile, NO_STAGE, stageOfNote, stageOfPipeline } from './assistantStage';
 import { SKILLS_CHECKOUT_FILES } from '../assistant/skillsDownload';
@@ -345,6 +346,21 @@ export function reportOfPipeline(pipeline: string): string {
 	return path.join(path.dirname(path.resolve(pipeline)), `${path.basename(pipeline).replace(/\.ya?ml$/, '')}.test-report.md`);
 }
 
+/** Story 73: rpcn-test's `samples@1` file beside a pipeline (`<dir>/<name>.samples.json`). */
+export function testSamplesOfPipeline(pipeline: string): string {
+	return path.join(path.dirname(path.resolve(pipeline)), legacySamplesFileName(path.basename(pipeline)));
+}
+
+/** Story 73: whether the pipeline's `samples@1` file is there, valid and has a mapping (the report card's Add test samples to Test mapping). */
+export function hasTestSamples(pipeline: string | undefined): boolean {
+	if (!pipeline) {
+		return false;
+	}
+	const text = readText(testSamplesOfPipeline(pipeline));
+	const parsed = text === null ? undefined : parseTestSamples(text);
+	return parsed !== undefined && parsed.mappings.size > 0;
+}
+
 /**
  * Story 14 (BUILD_EXISTING, REPORT_APPLY): whether `/build` on a note whose pipeline is `pipeline` is turned away
  * for `/change`: the pipeline exists, and its test report beside it is not a `fail` with Proposed changes (which
@@ -478,6 +494,8 @@ export interface AssistantViewOptions {
 	readonly graphHidden?: (uri: vscode.Uri) => boolean;
 	/** Story 10: the downloaded skills (`skillsSource: latest`'s copy); absent: none is ever there. */
 	readonly skills?: Pick<AssistantSkills, 'latestCopy' | 'onDidChange' | 'recordUse'>;
+	/** Story 73: adds the `samples@1` inputs beside a pipeline to its mappings' Test mapping samples; absent: no such action. */
+	readonly addTestSamples?: (pipeline: vscode.Uri) => Promise<unknown>;
 }
 
 /** Test seam: the access, plus the binary state and the workspace folder a request sees (`null`: back to the real one). */
@@ -1112,6 +1130,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		} : null;
 		if (ended && reportPreview) {
 			actions.push({ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null });
+			// Story 73: rpcn-test's samples into each mapping's Test mapping samples, when its file is valid `samples@1`.
+			if (this.options.addTestSamples && hasTestSamples(t.testPipeline)) {
+				actions.push({ id: ADD_TEST_SAMPLES_ACTION, label: ADD_TEST_SAMPLES_LABEL, enabled: true, hint: null });
+			}
 		}
 		const view = {
 			id: t.id,
@@ -2464,7 +2486,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 	}
 
-	/** Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph; story 9: Test the pipeline, Open report). */
+	/** Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph; story 9: Test the pipeline, Open report; story 73: Add test samples to Test mapping). */
 	async turnAction(turnId: string, action: string): Promise<void> {
 		const turn = this.turn(turnId);
 		if (!turn || turn.review === 'undone') {
@@ -2486,6 +2508,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			await this.run('/test', 'test', turn.id);
 		} else if (action === OPEN_REPORT_ACTION && turn.reportFile && fs.existsSync(turn.reportFile)) {
 			await vscode.window.showTextDocument(vscode.Uri.file(turn.reportFile), { preview: false });
+		} else if (action === ADD_TEST_SAMPLES_ACTION && turn.command === 'test' && turn.testPipeline && this.options.addTestSamples) {
+			// Story 73: never automatic; the samples' own messages say what was added.
+			await this.options.addTestSamples(vscode.Uri.file(turn.testPipeline));
 		}
 	}
 

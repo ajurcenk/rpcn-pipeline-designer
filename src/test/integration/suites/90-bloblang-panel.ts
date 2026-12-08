@@ -37,9 +37,10 @@ import {
 	LABEL_PROCESSOR_CHANGED, labelInSamples, labelSamplesNotSaved, labelSamplesUnreadable, SAMPLES_USE_IT, SAMPLES_WAIT_FOR_SAVE,
 	NO_LONGER_THERE, NO_MAPPING_AT_CURSOR, PREVIOUS_FILE_CHANGED, PREVIOUS_NAME_TAKEN, previousDeleted, previousFailed, previousHasNoSample, saveFirst,
 	OPEN_IMPORTER_COMMAND, PICK_PIPELINE_PLACEHOLDER, samplesNotMoved, samplesUnreadable, TEST_MAPPING_COMMAND,
+	addedTestSamplesText, noTestSamples, notLoadedText,
 	type BloblangPanelHandle, type LabelRequest, type MappingTestRunner,
 } from '../../../adapters/bloblangPanel/panels';
-import { samplesUri, type DeleteFile } from '../../../adapters/bloblangPanel/sampleStore';
+import { legacySamplesUri, samplesUri, type DeleteFile } from '../../../adapters/bloblangPanel/sampleStore';
 import { GRAPH_VIEW_TYPE } from '../../../adapters/graphPanel/panels';
 import { NO_BINARY_MESSAGE, runMappingTest } from '../../../adapters/redpandaConnect/bloblang';
 import { INSTALL_GUIDE_URL, type BinaryActions } from '../../../adapters/redpandaConnect/notify';
@@ -249,7 +250,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 	test('LENS: one lens per mapping / mutation processor on its key line, with its sample count (4.16); none in YAML that is not a config', async () => {
 		// 4.16: three samples by label, one by path; the others have none.
 		const s = (name: string) => ({ name, content: '', meta: {} });
-		fs.writeFileSync(path.join(dir, 'lens.samples.json'), JSON.stringify({ version: 1, mappings: [
+		fs.writeFileSync(path.join(dir, 'lens.mapping-samples.json'), JSON.stringify({ version: 1, mappings: [
 			{ label: 'first', selected: null, samples: [s('a'), s('b'), s('c')] },
 			{ path: 'pipeline.processors[2]', selected: null, samples: [s('x')] },
 			{ path: FIRST, selected: null, samples: [s('ignored: the processor has a label')] },
@@ -287,7 +288,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		assert.deepStrictEqual(handle.posted.find((m) => m.type === 'snapshot'),
 			{
 				type: 'snapshot', title: 'Bloblang: first', kind: 'mapping', source: 'root.b = this.a + 1', binary: 'ok', samples: [], selected: null,
-				fileName: 'open.yaml', samplesFile: 'open.samples.json',
+				fileName: 'open.yaml', samplesFile: 'open.mapping-samples.json',
 			});
 		assert.notStrictEqual(handle.panel.viewColumn, vscode.ViewColumn.One);
 		assert.strictEqual(vscode.window.tabGroups.activeTabGroup.viewColumn, vscode.ViewColumn.One, 'focus stays in the YAML group');
@@ -362,7 +363,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			'',
 		].join('\n');
 		// A samples entry at a generate path is no sample of it: no count.
-		fs.writeFileSync(path.join(dir, 'generate.samples.json'), JSON.stringify({ version: 1, mappings: [
+		fs.writeFileSync(path.join(dir, 'generate.mapping-samples.json'), JSON.stringify({ version: 1, mappings: [
 			{ path: 'input.broker.inputs[0].generate', selected: null, samples: [{ name: 'x', content: '', meta: {} }] },
 		] }));
 		const editor = await open('generate.yaml', text);
@@ -1324,7 +1325,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 	type SamplesMessage = Extract<BloblangHostMessage, { type: 'samples' }>;
 	const samplesMessages = (handle: BloblangPanelHandle) => handle.posted.filter((m): m is SamplesMessage => m.type === 'samples');
 	/** The samples file beside `name` in the temp folder. */
-	const samplesFile = (name: string) => path.join(dir, name.replace(/\.yaml$/, '.samples.json'));
+	const samplesFile = (name: string) => path.join(dir, name.replace(/\.yaml$/, '.mapping-samples.json'));
 	const readSamples = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 	const sample = (name: string, content = '', meta: Record<string, string> = {}) => ({ name, content, meta });
 
@@ -1345,7 +1346,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		const { panels } = samplePanels();
 		try {
 			let handle = (await panels.show(doc.uri, FIRST))!;
-			assert.match(handle.panel.webview.html, /data-samples="orders\.samples\.json"/);
+			assert.match(handle.panel.webview.html, /data-samples="orders\.mapping-samples\.json"/);
 			await handle.receive({ type: 'ready' });
 			assert.deepStrictEqual(lastSnapshot(handle), { ...lastSnapshot(handle), samples: [], selected: null });
 			assert.strictEqual(lastSnapshot(handle)?.samplesError, undefined);
@@ -1597,7 +1598,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			await handle.receive({ type: 'ready' });
 			assert.deepStrictEqual(lastSnapshot(handle), {
 				type: 'snapshot', title: `Bloblang: ${UNLABELLED}`, kind: 'mapping', source: 'root.b = this.nope.or("FAIL_ME")', binary: 'ok',
-				samples: pathEntry.samples, selected: 'b', unlabelledPath: UNLABELLED, fileName: 'label.yaml', samplesFile: 'label.samples.json',
+				samples: pathEntry.samples, selected: 'b', unlabelledPath: UNLABELLED, fileName: 'label.yaml', samplesFile: 'label.mapping-samples.json',
 			});
 
 			// INVALID / DUP / USED, then ACCEPT.
@@ -1631,7 +1632,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			assert.strictEqual(handle.panel.title, 'Bloblang: mapping_1');
 			assert.deepStrictEqual(lastSnapshot(handle), {
 				type: 'snapshot', title: 'Bloblang: mapping_1', kind: 'mapping', source: 'root.b = this.nope.or("FAIL_ME")', binary: 'ok',
-				samples: pathEntry.samples, selected: 'b', fileName: 'label.yaml', samplesFile: 'label.samples.json',
+				samples: pathEntry.samples, selected: 'b', fileName: 'label.yaml', samplesFile: 'label.mapping-samples.json',
 			});
 			await lensReads(doc, UNLABELLED, '▷ Test mapping · 2 samples');
 
@@ -2013,7 +2014,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 				assert.deepStrictEqual(lastSnapshot(deleted), {
 					type: 'snapshot', title: `Bloblang: ${P(1)}`, kind: 'mapping', source: 'root.c = 2\nroot.x = this.nope + 1 # FAIL_ON_2\n',
 					binary: 'ok', samples: [], selected: null, removed: true,
-					fileName: name('follow-delete'), samplesFile: name('follow-delete').replace(/\.yaml$/, '.samples.json'),
+					fileName: name('follow-delete'), samplesFile: name('follow-delete').replace(/\.yaml$/, '.mapping-samples.json'),
 				});
 				assert.strictEqual(deleted.path, P(1), 'its last path');
 				assert.deepStrictEqual(panels.hintRanges(doc.uri), [], 'the hint clears');
@@ -2365,7 +2366,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		assert.strictEqual(handle.uri.toString(), to.toString());
 		assert.ok(await waitFor(() => lastSnapshot(handle)?.fileName === 'rename-b.yaml', 10_000), JSON.stringify(lastSnapshot(handle)));
 		assert.deepStrictEqual([lastSnapshot(handle)?.samplesFile, lastSnapshot(handle)?.samples, lastSnapshot(handle)?.selected],
-			['rename-b.samples.json', entry.samples, 'one']);
+			['rename-b.mapping-samples.json', entry.samples, 'one']);
 		// The samples file moves after the snapshot is posted (bug 41): one rename, so the old one gone
 		// means the new one is there.
 		assert.ok(await waitFor(() => !fs.existsSync(samplesFile('rename-a.yaml')), 10_000), 'the old samples file is gone');
@@ -2460,7 +2461,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 	test('RENAME_FOLDER (4.17): the config\'s folder renamed: the panel follows; its samples file moved with the folder', async () => {
 		const entry = { label: 'first', selected: null, samples: [sample('f')] };
 		fs.mkdirSync(path.join(dir, 'rename-folder'));
-		fs.writeFileSync(path.join(dir, 'rename-folder', 'cfg.samples.json'), JSON.stringify({ version: 1, mappings: [entry] }));
+		fs.writeFileSync(path.join(dir, 'rename-folder', 'cfg.mapping-samples.json'), JSON.stringify({ version: 1, mappings: [entry] }));
 		const doc = (await open(path.join('rename-folder', 'cfg.yaml'), CONFIG)).document;
 		const handle = await show(doc.uri, FIRST);
 		const gone = disposal(handle);
@@ -2472,8 +2473,8 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		assert.ok(await waitFor(() => api().bloblangPanels.panelFor(to, FIRST) === handle, 10_000), 'the panel follows the folder');
 		assert.ok(await waitFor(() => snapshots(handle) > before, 10_000), 'a new snapshot');
 		assert.deepStrictEqual([lastSnapshot(handle)?.fileName, lastSnapshot(handle)?.samplesFile, lastSnapshot(handle)?.samples],
-			['cfg.yaml', 'cfg.samples.json', entry.samples]);
-		assert.deepStrictEqual(readSamples(path.join(folder.fsPath, 'cfg.samples.json')).mappings, [entry]);
+			['cfg.yaml', 'cfg.mapping-samples.json', entry.samples]);
+		assert.deepStrictEqual(readSamples(path.join(folder.fsPath, 'cfg.mapping-samples.json')).mappings, [entry]);
 		await settle();
 		assert.ok(!gone(), 'the rename did not close the panel');
 	});
@@ -2493,7 +2494,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			const to = vscode.Uri.file(path.join(dir, 'target-b.yaml'));
 			await renameFile(doc.uri, to);
 			assert.ok(await waitFor(() => shown.length > 0, 10_000), 'the user is told');
-			assert.deepStrictEqual(shown, [[samplesNotMoved('target-b.samples.json'), 'info']]);
+			assert.deepStrictEqual(shown, [[samplesNotMoved('target-b.mapping-samples.json'), 'info']]);
 			assert.ok(await waitFor(() => lastSnapshot(handle)?.fileName === 'target-b.yaml', 10_000));
 			assert.deepStrictEqual([lastSnapshot(handle)?.samples, lastSnapshot(handle)?.selected], [theirs.samples, 'theirs']);
 			assert.deepStrictEqual(readSamples(samplesFile('target-a.yaml')).mappings, [mine]);
@@ -2705,11 +2706,11 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			await registry.rename([doc.uri, to]);
 			await samplesRead(samplesFile('over-b.yaml'), [mine]);
 			assert.ok(!fs.existsSync(samplesFile('over-a.yaml')), 'the moved samples file left its old name');
-			assert.deepStrictEqual(registry.deletes, [['over-b.samples.json', true]], 'the overwritten samples file went to the trash');
+			assert.deepStrictEqual(registry.deletes, [['over-b.mapping-samples.json', true]], 'the overwritten samples file went to the trash');
 			assert.strictEqual(registry.panels.panelFor(to, FIRST), handle);
 			assert.ok(await waitFor(() => lastSnapshot(handle)?.fileName === 'over-b.yaml', 10_000), JSON.stringify(lastSnapshot(handle)));
 			assert.deepStrictEqual([lastSnapshot(handle)?.samplesFile, lastSnapshot(handle)?.samples, lastSnapshot(handle)?.selected],
-				['over-b.samples.json', mine.samples, 'mine']);
+				['over-b.mapping-samples.json', mine.samples, 'mine']);
 			await settle();
 			assert.deepStrictEqual(registry.shown, [], 'no "weren\'t moved" message');
 		} finally {
@@ -2757,7 +2758,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			await samplesRead(samplesFile('batch-x.yaml'), [ofC]);
 			assert.ok(await waitFor(() => !fs.existsSync(samplesFile('batch-a.yaml')), 10_000), 'a\'s samples file is gone');
 			assert.ok(!fs.existsSync(samplesFile('batch-c.yaml')));
-			assert.deepStrictEqual(registry.deletes, [['batch-a.samples.json', true]], 'the loser\'s samples file went to the trash');
+			assert.deepStrictEqual(registry.deletes, [['batch-a.mapping-samples.json', true]], 'the loser\'s samples file went to the trash');
 			assert.ok(aGone(), 'the loser\'s panel closed');
 			assert.strictEqual(registry.panels.panelFor(x, FIRST), fromC);
 			assert.ok(await waitFor(() => lastSnapshot(fromC)?.fileName === 'batch-x.yaml', 10_000));
@@ -2788,7 +2789,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			await samplesRead(samplesFile('batch-over-x.yaml'), [ofC]);
 			assert.ok(await waitFor(() => !fs.existsSync(samplesFile('batch-over-a.yaml')), 10_000), 'a\'s samples file is gone');
 			assert.ok(!fs.existsSync(samplesFile('batch-over-c.yaml')));
-			assert.deepStrictEqual([...registry.deletes].sort(), [['batch-over-a.samples.json', true], ['batch-over-x.samples.json', true]]);
+			assert.deepStrictEqual([...registry.deletes].sort(), [['batch-over-a.mapping-samples.json', true], ['batch-over-x.mapping-samples.json', true]]);
 			assert.ok(await waitFor(() => lastSnapshot(fromC)?.fileName === 'batch-over-x.yaml', 10_000));
 			assert.deepStrictEqual([lastSnapshot(fromC)?.samples, lastSnapshot(fromC)?.selected], [ofC.samples, 'from c']);
 			await settle();
@@ -2812,8 +2813,8 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			const to = vscode.Uri.file(path.join(dir, 'trash-fails-b.yaml'));
 			await registry.rename([doc.uri, to]);
 			assert.ok(await waitFor(() => registry.shown.length > 0, 10_000), 'the user is told');
-			assert.deepStrictEqual(registry.shown, [[samplesNotMoved('trash-fails-b.samples.json'), 'info']]);
-			assert.ok(registry.log.some((line) => line.includes('trash-fails-b.samples.json') && line.includes('no trash here')), registry.log.join('\n'));
+			assert.deepStrictEqual(registry.shown, [[samplesNotMoved('trash-fails-b.mapping-samples.json'), 'info']]);
+			assert.ok(registry.log.some((line) => line.includes('trash-fails-b.mapping-samples.json') && line.includes('no trash here')), registry.log.join('\n'));
 			assert.deepStrictEqual(readSamples(samplesFile('trash-fails-a.yaml')).mappings, [mine]);
 			assert.deepStrictEqual(readSamples(samplesFile('trash-fails-b.yaml')).mappings, [theirs]);
 			assert.ok(await waitFor(() => lastSnapshot(handle)?.fileName === 'trash-fails-b.yaml', 10_000));
@@ -3518,7 +3519,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 
 	test('story 68 ONE_IMPORTER / BLOBL_EDIT: the .blobl lens opens the loading processor\'s panel with its samples; runs inline the unsaved .blobl, located in it, with Go to line there', async () => {
 		const s = (name: string, content: string) => ({ name, content, meta: {} });
-		fs.writeFileSync(path.join(dir, 'pipe68.samples.json'), JSON.stringify({ version: 1, mappings: [
+		fs.writeFileSync(path.join(dir, 'pipe68.mapping-samples.json'), JSON.stringify({ version: 1, mappings: [
 			{ label: 'clean', selected: 'one', samples: [s('one', '{"a":1}')] },
 		] }));
 		await open('pipe68.yaml', IMPORTER('flows68/pipe68.clean.blobl'));
@@ -3534,7 +3535,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		assert.ok(await waitFor(() => lastSnapshot(handle) !== undefined, 15_000), 'the webview never posted ready');
 		assert.deepStrictEqual(lastSnapshot(handle), {
 			type: 'snapshot', title: 'Bloblang: clean', kind: 'mapping', source: text, binary: 'ok',
-			samples: [s('one', '{"a":1}')], selected: 'one', fileName: 'pipe68.clean.blobl', samplesFile: 'pipe68.samples.json',
+			samples: [s('one', '{"a":1}')], selected: 'one', fileName: 'pipe68.clean.blobl', samplesFile: 'pipe68.mapping-samples.json',
 		});
 
 		// A run: the .blobl's text in place of `from`; the failure located in the .blobl, its hint there.
@@ -3577,7 +3578,7 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 		});
 		await run(standalone, '{"a":1}');
 		assert.ok(lastRun().config.includes('root.b = this.a'), lastRun().config);
-		assert.ok(!fs.existsSync(path.join(dir, 'flows68', 'lone68.samples.json')), 'no samples file');
+		assert.ok(!fs.existsSync(path.join(dir, 'flows68', 'lone68.mapping-samples.json')), 'no samples file');
 
 		// Two processors load the same .blobl: the pick names both; Escape opens nothing, the second opens its panel.
 		await open('many68a.yaml', IMPORTER('flows68/many68.blobl', 'first68'));
@@ -3708,6 +3709,158 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.toString() === second.document.uri.toString(), 5_000), focusState());
 			assert.deepStrictEqual(picks.map((p) => p.slice(1)), [['back69a.yaml first69', 'back69b.yaml second69'], ['back69a.yaml first69', 'back69b.yaml second69']]);
 			assert.deepStrictEqual(picks.map((p) => p[0]), [PICK_PIPELINE_PLACEHOLDER, PICK_PIPELINE_PLACEHOLDER]);
+		} finally {
+			panels.dispose();
+		}
+	});
+
+	// Story 73: the samples file's own name, the one-time move of the old one, and a test run's samples added.
+	const SAMPLES_AT1 = (pipeline: string, mappings: Record<string, unknown[]>) => JSON.stringify({ format: 'samples@1', pipeline, mappings });
+	const oldSamplesFile = (name: string) => path.join(dir, name.replace(/\.yaml$/, '.samples.json'));
+
+	test('story 73 NEW_NAME + MIGRATE + RENAME: a sample goes to <name>.mapping-samples.json; an old panel-format <name>.samples.json moves once; the moved file follows a rename', async () => {
+		assert.strictEqual(path.basename(samplesUri(vscode.Uri.file('/w/flows/p.yaml'))!.path), 'p.mapping-samples.json');
+		assert.strictEqual(path.basename(legacySamplesUri(vscode.Uri.file('/w/flows/p.yaml'))!.path), 'p.samples.json');
+		// NEW_NAME
+		const fresh = (await open('new73.yaml', CONFIG)).document;
+		const { panels, log } = samplePanels();
+		try {
+			const first = await panels.show(fresh.uri, FIRST);
+			await first!.receive({ type: 'sampleAdded', name: 'one' });
+			assert.strictEqual(readSamples(samplesFile('new73.yaml')).mappings[0].samples[0].name, 'one');
+			assert.ok(!fs.existsSync(oldSamplesFile('new73.yaml')), 'no <name>.samples.json');
+
+			// MIGRATE: the panel shows the old file's samples, now under the new name.
+			const entry = { label: 'first', selected: 'a', samples: [sample('a', '{"a":1}')] };
+			fs.writeFileSync(oldSamplesFile('mig73.yaml'), JSON.stringify({ version: 1, mappings: [entry] }));
+			const doc = (await open('mig73.yaml', CONFIG)).document;
+			const handle = (await panels.show(doc.uri, FIRST))!;
+			await handle.receive({ type: 'ready' });
+			assert.deepStrictEqual([lastSnapshot(handle)?.samples, lastSnapshot(handle)?.selected, lastSnapshot(handle)?.samplesError], [entry.samples, 'a', undefined]);
+			assert.ok(!fs.existsSync(oldSamplesFile('mig73.yaml')), 'the old file moved');
+			assert.deepStrictEqual(readSamples(samplesFile('mig73.yaml')).mappings, [entry]);
+			// The extension's own lens may read (and move) it first: either store logs the move.
+			const moved = (l: string) => l.includes('moved mig73.samples.json to mig73.mapping-samples.json');
+			assert.ok(log.some(moved) || api().outputLines().some(moved), log.join('\n'));
+			await lensReads(doc, FIRST, '▷ Test mapping · 1 sample');
+			handle.panel.dispose();
+
+			// RENAME: the moved file follows the config (AD-22 rename, on the new name).
+			const to = vscode.Uri.file(path.join(dir, 'mig73b.yaml'));
+			await renameFile(doc.uri, to);
+			assert.ok(await waitFor(() => fs.existsSync(samplesFile('mig73b.yaml')) && !fs.existsSync(samplesFile('mig73.yaml')), 10_000), 'the samples file followed the rename');
+			assert.deepStrictEqual(readSamples(samplesFile('mig73b.yaml')).mappings, [entry]);
+		} finally {
+			panels.dispose();
+		}
+	});
+
+	test('story 73 BOTH + SAMPLES_AT1 + MOVE_FAILS: the new file wins; a samples@1 file is never moved or read; a failed move reads the old file and says so', async () => {
+		const { panels, log } = samplePanels();
+		try {
+			// BOTH
+			const mine = { label: 'first', selected: null, samples: [sample('new')] };
+			const old = { label: 'first', selected: null, samples: [sample('old')] };
+			fs.writeFileSync(samplesFile('both73.yaml'), JSON.stringify({ version: 1, mappings: [mine] }));
+			fs.writeFileSync(oldSamplesFile('both73.yaml'), JSON.stringify({ version: 1, mappings: [old] }));
+			const both = vscode.Uri.file(path.join(dir, 'both73.yaml'));
+			fs.writeFileSync(both.fsPath, CONFIG);
+			assert.deepStrictEqual(await panels.samples.read(both), { kind: 'ok', file: { version: 1, mappings: [mine] } });
+			assert.deepStrictEqual(readSamples(oldSamplesFile('both73.yaml')).mappings, [old], 'the old one is left');
+
+			// SAMPLES_AT1: no samples, no error; the file is left as it is.
+			const at1 = SAMPLES_AT1('at173', { 'at173.first.blobl': [{ name: 'x', input: { a: 1 }, output: { a: 1 } }] });
+			fs.writeFileSync(oldSamplesFile('at173.yaml'), at1);
+			const doc = (await open('at173.yaml', CONFIG)).document;
+			const handle = (await panels.show(doc.uri, FIRST))!;
+			await handle.receive({ type: 'ready' });
+			assert.deepStrictEqual([lastSnapshot(handle)?.samples, lastSnapshot(handle)?.samplesError], [[], undefined]);
+			assert.strictEqual(fs.readFileSync(oldSamplesFile('at173.yaml'), 'utf8'), at1);
+			assert.ok(!fs.existsSync(samplesFile('at173.yaml')));
+			// A sample saved then goes to the new file; the samples@1 file is untouched.
+			await handle.receive({ type: 'sampleAdded', name: 'mine' });
+			assert.strictEqual(readSamples(samplesFile('at173.yaml')).mappings[0].samples[0].name, 'mine');
+			assert.strictEqual(fs.readFileSync(oldSamplesFile('at173.yaml'), 'utf8'), at1);
+
+			// MOVE_FAILS: a read-only folder: the old file is read where it is, and the log says why (once).
+			if (process.platform !== 'win32') {
+				const ro = path.join(dir, 'ro73');
+				fs.mkdirSync(ro, { recursive: true });
+				fs.writeFileSync(path.join(ro, 'p.yaml'), CONFIG);
+				fs.writeFileSync(path.join(ro, 'p.samples.json'), JSON.stringify({ version: 1, mappings: [old] }));
+				fs.chmodSync(ro, 0o555);
+				try {
+					const config = vscode.Uri.file(path.join(ro, 'p.yaml'));
+					assert.deepStrictEqual(await panels.samples.read(config), { kind: 'ok', file: { version: 1, mappings: [old] } });
+					await panels.samples.read(config);
+					assert.ok(fs.existsSync(path.join(ro, 'p.samples.json')));
+					assert.strictEqual(log.filter((l) => l.includes('p.samples.json was not moved to p.mapping-samples.json')).length, 1, log.join('\n'));
+				} finally {
+					fs.chmodSync(ro, 0o755);
+				}
+			}
+		} finally {
+			panels.dispose();
+		}
+	});
+
+	const ADD73 = [
+		'input:',
+		'  stdin: {}',
+		'pipeline:',
+		'  processors:',
+		'    - label: shape',
+		'      mapping: \'from "./add73.shape.blobl"\'',
+		'    - label: inline',
+		'      mapping: \'root = this\'',
+		'    - mutation: \'from "./add73.shape.blobl"\'',
+		'output:',
+		'  stdout: {}',
+		'',
+	].join('\n');
+
+	test('story 73 ADD + MISSING + INLINE + OPEN_PANEL: each test sample\'s input is added to every processor that loads its .blobl; names kept or suffixed, selected kept; the open panel shows them', async () => {
+		fs.writeFileSync(path.join(dir, 'add73.shape.blobl'), 'root = this\n');
+		const existing = { label: 'shape', selected: 'small', samples: [sample('small', '{"x":0}')] };
+		fs.writeFileSync(samplesFile('add73.yaml'), JSON.stringify({ version: 1, mappings: [existing] }));
+		fs.writeFileSync(oldSamplesFile('add73.yaml'), SAMPLES_AT1('add73', {
+			'add73.shape.blobl': [
+				{ name: 'small', input: { a: 1 }, output: { a: 1 } },
+				{ name: 'raw', input: 'hello', deleted: true },
+			],
+			'add73.gone.blobl': [{ name: 'g', input: 1, output: 1 }],
+		}));
+		const doc = (await open('add73.yaml', ADD73)).document;
+		const shown: [string, string | undefined][] = [];
+		const { panels } = testBloblangPanels(undefined, undefined, (message, kind) => shown.push([message, kind]));
+		try {
+			const handle = (await panels.show(doc.uri, FIRST))!;
+			await handle.receive({ type: 'ready' });
+			const before = samplesMessages(handle).length;
+			const added = await panels.addTestSamples(doc.uri);
+			const UNLABELLED_MUTATION = 'pipeline.processors[2]';
+			assert.deepStrictEqual(added, { added: [{ mapping: 'shape', count: 2 }, { mapping: UNLABELLED_MUTATION, count: 2 }], missing: ['add73.gone.blobl'] });
+			const asAdded = [sample('small 2', '{\n  "a": 1\n}'), sample('raw', 'hello')];
+			assert.deepStrictEqual(readSamples(samplesFile('add73.yaml')).mappings, [
+				{ ...existing, samples: [...existing.samples, ...asAdded] },
+				{ path: UNLABELLED_MUTATION, selected: null, samples: [sample('small', '{\n  "a": 1\n}'), sample('raw', 'hello')] },
+			], 'INLINE: the inline mapping gets nothing');
+			assert.deepStrictEqual(shown, [[`${addedTestSamplesText([{ mapping: 'shape', count: 2 }, { mapping: UNLABELLED_MUTATION, count: 2 }])}. ${notLoadedText(['add73.gone.blobl'])}`, 'info']]);
+			assert.strictEqual(addedTestSamplesText([{ mapping: 'shape', count: 2 }]), 'Added 2 samples to shape');
+			// OPEN_PANEL: the panel got the file's samples.
+			assert.ok(samplesMessages(handle).length > before, 'the open panel was posted its samples');
+			assert.deepStrictEqual(samplesMessages(handle).at(-1), { type: 'samples', samples: [...existing.samples, ...asAdded], selected: 'small' });
+			await lensReads(doc, FIRST, '▷ Test mapping · 3 samples');
+
+			// No samples@1 file, or an invalid one: nothing added, and the message says so.
+			shown.length = 0;
+			fs.writeFileSync(oldSamplesFile('add73.yaml'), JSON.stringify({ format: 'samples@1', pipeline: 'add73', mappings: { 'add73.shape.blobl': [] } }));
+			const bytes = fs.readFileSync(samplesFile('add73.yaml'), 'utf8');
+			assert.strictEqual(await panels.addTestSamples(doc.uri), undefined);
+			fs.rmSync(oldSamplesFile('add73.yaml'));
+			assert.strictEqual(await panels.addTestSamples(doc.uri), undefined);
+			assert.deepStrictEqual(shown, [[noTestSamples('add73.samples.json'), 'error'], [noTestSamples('add73.samples.json'), 'error']]);
+			assert.strictEqual(fs.readFileSync(samplesFile('add73.yaml'), 'utf8'), bytes, 'nothing written');
 		} finally {
 			panels.dispose();
 		}

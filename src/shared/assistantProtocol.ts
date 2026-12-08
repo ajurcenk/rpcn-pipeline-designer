@@ -655,6 +655,9 @@ export const TEST_PIPELINE_ACTION = 'testPipeline';
 export const TEST_PIPELINE_LABEL = 'Test the pipeline';
 export const OPEN_REPORT_ACTION = 'openReport';
 export const OPEN_REPORT_LABEL = 'Open report';
+/** Story 73: the report card's Add test samples to Test mapping (rpcn-test's `samples@1` inputs into each mapping's Test mapping samples). */
+export const ADD_TEST_SAMPLES_ACTION = 'addTestSamples';
+export const ADD_TEST_SAMPLES_LABEL = 'Add test samples to Test mapping';
 /** Story 9: the report card's texts. */
 export const VERDICT_PASS_TEXT = 'pass';
 export const VERDICT_FAIL_TEXT = 'fail';

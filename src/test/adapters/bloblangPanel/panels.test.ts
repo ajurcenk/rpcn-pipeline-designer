@@ -207,7 +207,7 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 		assert.deepStrictEqual(logs.filter((l) => l.includes('ignored')), []);
 		await handle.receive({ type: 'sampleAdded', name: 's' });
 		assert.strictEqual(logs.filter((l) => l.includes('sampleAdded ignored')).length, 1);
-		assert.ok(!fs.existsSync(path.join(dir, 'm.samples.json')) && fs.readdirSync(dir).length === 0, 'nothing written');
+		assert.ok(!fs.existsSync(path.join(dir, 'm.mapping-samples.json')) && fs.readdirSync(dir).length === 0, 'nothing written');
 		// An edit of the file: a snapshot with its new text.
 		blobl.text = 'root = 2\n';
 		edit();
@@ -230,7 +230,7 @@ suite('adapters/bloblangPanel BloblangPanels on a .blobl file (story 68)', () =>
 		// The .blobl's text and name; the processor's samples file.
 		assert.deepStrictEqual(snapshots(handle.posted).at(-1), {
 			type: 'snapshot', title: 'Bloblang: clean', kind: 'mapping', source: BLOBL, binary: 'ok', samples: [], selected: null,
-			fileName: 'm.blobl', samplesFile: 'p.samples.json',
+			fileName: 'm.blobl', samplesFile: 'p.mapping-samples.json',
 		});
 		await handle.receive({ type: 'run', content: 'in', meta: {} });
 		// The .blobl's text in place of `from`, at its own positions, from the pipeline's working directory.

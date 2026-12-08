@@ -48,7 +48,7 @@ with `--resources` only where this file marks a dependency: `set_grab_cache.yaml
   needs both binaries even for a graph-only change; to re-record only the graphs, run
   `npx vitest run --config vitest.config.mts --mode record -t "graph accuracy"` (this skips the layout checks, so it does not delete orphaned graph records; the full `npm run test:corpus:record` does).
 - Bloblang parity (ticket 4.12, R11, AD-21): every `mapping` / `mutation` processor that the extension's
-  `bloblangProcessors` finds has at least one sample in `<name>.samples.json` beside its config, in the
+  `bloblangProcessors` finds has at least one sample in `<name>.mapping-samples.json` beside its config, in the
   panel's own samples format (AD-22: `{"version": 1, "mappings": [{label | path, selected, samples: [{name,
   content, meta}]}]}`, linked by label, else by path). A sample carries the metadata its mapping reads
   (`@operation` in `cdc_replication`), and together the samples give an output, a `deleted()`
@@ -79,7 +79,7 @@ with `--resources` only where this file marks a dependency: `set_grab_cache.yaml
   mapping errors); the `batch_index() != 0 { deleted() }` mapping can't delete in a one-message run. The
   deprecated `bloblang:` processor is not checked. Beside the corpus, the harness fixture
   `fixtures/bloblang_env.yaml` (written for this repository; its mapping reads the never-set
-  `${RPCN_CORPUS_UNSET_4_12}`), with `fixtures/bloblang_env.samples.json` and records in
+  `${RPCN_CORPUS_UNSET_4_12}`), with `fixtures/bloblang_env.mapping-samples.json` and records in
   `fixtures/bloblang_env.bloblang/<ver>.json`, makes the lint-stop and non-parse `blobl` checks run on
   both real binaries.
 - The YAML and the records are checked out with LF line endings (`.gitattributes`): recorded ranges are
