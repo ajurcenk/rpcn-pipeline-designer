@@ -3,7 +3,7 @@ title: 'Test files and their cases in the Testing view, and Run'
 type: 'feature'
 ticket: '1'
 created: '2026-12-08'
-status: 'built'
+status: done
 baseline_revision: 'cdc6fe83bb7fd7db54846e799a5b7068d5bee2e7'
 route: 'full'
 route_source: 'auto'
