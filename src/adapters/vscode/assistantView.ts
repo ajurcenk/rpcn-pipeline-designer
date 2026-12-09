@@ -657,6 +657,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint: NO_PIPELINE_TEST_HINT, folder: undefined,
 	};
 	private stageSeq = 0;
+	/** The latest stage lookup (`refreshStage`); an overtaken one waits for it. */
+	private stageLookup: Promise<void> = Promise.resolve();
 	/** Story 10: `skillsKey` of the last state posted. */
 	private postedSkills: string | undefined;
 	/** Story 13: the attached pipeline (absolute), its start chips' turn (no run on it yet), and one asked for while a run went. */
@@ -1302,7 +1304,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	/**
 	 * Story 6: looks the workspace's note up again (its files, the active editor), then posts. Called on the
 	 * view's first state, after each turn ends, after Undo and New conversation (a test's seam too: the
-	 * view reopening). A lookup overtaken by a newer one changes nothing. Until the view is resolved it does
+	 * view reopening). A lookup overtaken by a newer one changes nothing; it resolves once the newest has (so
+	 * the stage is then read from the files as they were at the call, or later: the debounced refresh of an
+	 * active-editor change cannot leave it stale). Until the view is resolved it does
 	 * nothing (no `findFiles`, no reads); there is no tracking of files or documents (story 9: the active editor, debounced, while the view shows).
 	 */
 	async refreshStage(): Promise<void> {
@@ -1312,7 +1316,16 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return;
 		}
 		this.stageLookedUp = true;
-		const seq = ++this.stageSeq;
+		this.stageLookup = this.lookUpStage(++this.stageSeq);
+		let lookup: Promise<void>;
+		do {
+			lookup = this.stageLookup;
+			await lookup;
+		} while (lookup !== this.stageLookup);
+	}
+
+	/** `refreshStage`'s lookup number `seq`: applied only while no newer one has started. */
+	private async lookUpStage(seq: number): Promise<void> {
 		const active = vscode.window.activeTextEditor?.document.uri;
 		let note: string | undefined;
 		try {

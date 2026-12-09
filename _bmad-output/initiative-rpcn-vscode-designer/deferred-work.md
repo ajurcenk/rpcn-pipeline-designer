@@ -249,3 +249,6 @@
 - source_plan: `_bmad-output/backlog/story-a-test-runs-samples-can-be-added-to-each-mappings-test-mapping-samples-plan.md`
   summary: Two more full-stable flakes outside story 73's code: ticket 39 VALUE_DEFAULT / VALUE_AND_NAME / CANCEL ("its record goes too", 95-environment-view) and GRAPH AT_END (ticket 20, 90 s timeout, Live Bloblang diagnostics).
   evidence: each failed once in one of two full stable runs (2026-12-08; the second run spanned a machine sleep) and passed alone with `--grep`; story 73 changes neither the environment view nor the diagnostics.
+- source_plan: none (the CI fix after story 9.1)
+  summary: Two more full-stable flakes, each once in two runs on 2026-12-09 and passing alone: rpcn tools HUNG (story 8.4, "it did not wait for the script", in a 46-minute run) and Cloud DISCONNECT (ticket 5.2, the ID and secret still stored right after the disconnect).
+  evidence: HUNG is a time-limit check that a slow run breaks; DISCONNECT connects and disconnects within milliseconds, which `96-cloud.ts` L139-144 says VS Code's secret storage can undo (the suite's `settleSecrets` waits elsewhere, not between this test's connect and disconnect); both passed alone, DISCONNECT also twice after the story 9.1 suite.
