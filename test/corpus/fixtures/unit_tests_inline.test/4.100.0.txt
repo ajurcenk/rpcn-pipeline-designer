@@ -1,0 +1,15 @@
+# redpanda-connect 4.100.0 (NO_COLOR=1)
+# argv: redpanda-connect test --verbose <CORPUS>/fixtures/unit_tests_inline.yaml
+# exit: 1
+  - upper cases
+  - wrong expectation
+Test '<CORPUS>/fixtures/unit_tests_inline.yaml' failed
+
+Failures:
+
+--- <CORPUS>/fixtures/unit_tests_inline.yaml ---
+
+wrong expectation [line 14]:
+batch 0 message 0: content_equals: content mismatch
+  expected: abc
+  received: ABC

@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import './suites/settings';
 import './suites/environment';
 import './suites/cloud';
+import './suites/tests';
 
 // As the stable run's root hook: the suites open detected YAML, so the graph does not auto-open.
 suiteSetup(async () => {

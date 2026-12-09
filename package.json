@@ -28,7 +28,8 @@
   ],
   "activationEvents": [
     "onLanguage:yaml",
-    "onLanguage:bloblang"
+    "onLanguage:bloblang",
+    "workspaceContains:**/*_benthos_test.{yaml,yml}"
   ],
   "main": "./dist/extension.js",
   "contributes": {

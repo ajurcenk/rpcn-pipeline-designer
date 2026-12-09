@@ -101,11 +101,11 @@ export interface ConnectScriptOptions {
 	 */
 	readonly test?: string;
 	/**
-	 * Ticket 30: each `lint`, `run` and `blobl` appends `<command> NAME=<value or <unset>> …` for these
+	 * Ticket 30: each `lint`, `run`, `blobl` and (epic 9) `test` appends `<command> NAME=<value or <unset>> …` for these
 	 * variables of its environment to `file`, before its body.
 	 */
 	readonly envCapture?: { readonly file: string; readonly names: readonly string[] };
-	/** Bug 67: each `lint`, `run` and `blobl` appends `<command> <working directory>` to this file, before its body. */
+	/** Bug 67: each `lint`, `run`, `blobl` and (epic 9) `test` appends `<command> <working directory>` to this file, before its body. */
 	readonly cwdCapture?: string;
 }
 
@@ -115,7 +115,7 @@ export function readCwdCapture(file: string): [string, string][] {
 }
 
 /** One line of `ConnectScriptOptions.envCapture`'s file, as the fake binary writes it. */
-export function envCaptureLine(command: 'lint' | 'run' | 'blobl', values: Readonly<Record<string, string | undefined>>): string {
+export function envCaptureLine(command: 'lint' | 'run' | 'blobl' | 'test', values: Readonly<Record<string, string | undefined>>): string {
 	return [command, ...Object.entries(values).map(([name, value]) => `${name}=${value ?? '<unset>'}`)].join(' ');
 }
 
@@ -168,6 +168,8 @@ export function connectScript(options: ConnectScriptOptions): string {
 		';;',
 		'"test "*)',
 		count('test'),
+		env('test'),
+		cwd('test'),
 		'for last in "$@"; do :; done',
 		options.test ?? 'echo "Test \'$last\' succeeded"; exit 0',
 		';;',

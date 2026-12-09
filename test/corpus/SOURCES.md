@@ -118,3 +118,13 @@ file detection.
 missing required field, YAML syntax error, env var with and without default plus a dotenv file,
 deprecated field, resource reference plus its resource file, and a long-running `generate` config for
 Run + Stop). They are original to this repository (Apache-2.0) and are not copied from anywhere.
+
+- Unit test output (epic 9, story 1, AD-27): the harness fixtures `fixtures/unit_tests.yaml` (with
+  `fixtures/unit_tests_benthos_test.yaml` beside it and its own `tests:`, which the binary does not run while the
+  test file is there) and `fixtures/unit_tests_inline.yaml` (its own `tests:` only), written for this repository,
+  each with a passing and a failing case, are run with `test --verbose` (the extension's `buildTestArgs`, the
+  corpus as working directory). `fixtures/<name>.test/<ver>.txt` holds the lint record's three header lines, then
+  the output verbatim (stdout, then stderr; ANSI codes kept, not sorted). Compare mode runs them again and compares
+  the text exactly; without a binary each record is read by the extension's `src/core/testOutput.ts` with the
+  cases of `src/core/testCases.ts` and must give each case's recorded outcome (the harness's `UNIT_TEST_FIXTURES`).
+  Both pinned versions print the same text.

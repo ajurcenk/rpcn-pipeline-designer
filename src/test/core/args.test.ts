@@ -1,9 +1,33 @@
 import * as assert from 'assert';
-import { buildBloblArgs, buildLintArgs, buildRunArgs, escapeGlob, FORBIDDEN_ARGS } from '../../core/args';
+import { buildBloblArgs, buildLintArgs, buildRunArgs, buildTestArgs, escapeGlob, FORBIDDEN_ARGS, isRpkInvocation } from '../../core/args';
 
 const BIN = '/opt/rc/redpanda-connect';
 
 suite('core/args', () => {
+	test('epic 9: test --verbose, resources and env files, then the one target, glob-escaped on POSIX', () => {
+		assert.deepStrictEqual(buildTestArgs({
+			invocation: [BIN], targets: ['/w/[a]/p.yaml'], resourceFiles: ['/w/r1.yaml', '/w/r1.yaml', '/w/p.resources.yaml'], envFiles: ['/w/.env', undefined, '/s/env-1.env'],
+		}), {
+			kind: 'ok',
+			argv: [BIN, 'test', '--verbose', '--resources', '/w/r1.yaml', '--resources', '/w/p.resources.yaml',
+				'--env-file', '/w/.env', '--env-file', '/s/env-1.env', '/w/\\[a]/p.yaml'],
+		});
+		assert.deepStrictEqual(buildTestArgs({ invocation: [BIN], targets: ['C:\\w\\[a].yaml'], resourceFiles: [], platform: 'win32' }),
+			{ kind: 'ok', argv: [BIN, 'test', '--verbose', 'C:\\w\\[a].yaml'] });
+	});
+
+	test('epic 9: through rpk, test has no --verbose (rpk consumes it); exactly one target; no --templates', () => {
+		assert.strictEqual(isRpkInvocation(['/usr/bin/rpk', 'connect']), true);
+		assert.strictEqual(isRpkInvocation([BIN]), false);
+		assert.deepStrictEqual(buildTestArgs({ invocation: ['/usr/bin/rpk', 'connect'], targets: ['/w/p.yaml'], resourceFiles: [] }),
+			{ kind: 'ok', argv: ['/usr/bin/rpk', 'connect', 'test', '/w/p.yaml'] });
+		assert.deepStrictEqual(buildTestArgs({ invocation: [BIN], targets: [], resourceFiles: [] }), { kind: 'targetCount', expected: 'exactlyOne', actual: 0 });
+		assert.deepStrictEqual(buildTestArgs({ invocation: [BIN], targets: ['/a.yaml', '/b.yaml'], resourceFiles: [] }), { kind: 'targetCount', expected: 'exactlyOne', actual: 2 });
+		assert.deepStrictEqual(buildTestArgs({ invocation: [], targets: ['/a.yaml'], resourceFiles: [] }), { kind: 'emptyInvocation' });
+		const built = buildTestArgs({ invocation: [BIN], targets: ['/a.yaml'], resourceFiles: [] });
+		assert.ok(built.kind === 'ok' && !built.argv.includes('--templates'));
+	});
+
 	test('lint: invocation, subcommand, flags, resources, env file, targets', () => {
 		assert.deepStrictEqual(buildLintArgs({
 			invocation: [BIN], targets: ['/w/a.yaml', '/w/b.yaml'], resourceFiles: ['/w/r1.yaml'], envFiles: ['/w/.env'],

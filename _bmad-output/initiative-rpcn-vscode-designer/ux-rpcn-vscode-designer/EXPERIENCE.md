@@ -291,6 +291,10 @@ The rest of the assistant's experience is 8.11's to write; this is the change fl
 
 Story 73. An ended `/test` turn whose pipeline has a valid `samples@1` file beside it (`<name>.samples.json`, rpcn-test's) shows **Add test samples to Test mapping** after **Open report** on the report card; with no such file, or one that is not valid `samples@1`, it is not offered. Nothing is added by itself. On click, each test sample's input (a JSON string as its raw text, any other value as 2-space JSON; no metadata) is added under the test sample's name to the Test mapping samples of every `mapping` / `mutation` processor whose Bloblang is only `from "<path>"` of that `.blobl` file. A name already taken gets " 2", " 3", …; existing samples and the selected one are unchanged. Inline mappings and `generate` inputs get none. VS Code says "Added 2 samples to shape" (several mappings: "…to shape, 1 sample to enrich"), then "No mapping of the pipeline loads <file>." for a `.blobl` file no processor loads. Open panels and lenses show the new samples.
 
+## The Testing view: a pipeline's unit tests
+
+Epic 9, story 1. VS Code's Testing view lists, under **Redpanda Connect**, each `<name>_benthos_test.yaml` (or `.yml`) and each config with its own top-level `tests:` in the workspace folders (and such a file outside them while it is open), labelled with its workspace-relative path, with its cases under it by name at their `- name:` lines; the case lines get VS Code's gutter run icons. The list follows creates, edits (as you type), renames and deletes; a renamed case is a new item. A test file that does not parse shows the parser's error on its row. **Run** (on all, a file or a case) saves the test file and its pipeline when they have unsaved edits, then runs `rpk connect test` once per pipeline, one after another; a case's Run runs its whole pipeline and updates every case of it. Each case is marked passed (with the run's duration), failed with its failure text (colour codes removed), or skipped (a config's own `tests:` while a test file is beside it, which the binary does not run). A run that is no case result errors each case with its reason: "No pipeline x.yaml beside it.", no usable binary (with the binary warning), "Not saved: …", a pipeline that does not load (the binary's `Failed to execute test target` text), a test file that does not parse, "No result after 120 s; stopped.". Cancel stops the process and skips the cases not done. The run's output is in the Test Results panel. Failure diffs, Problems and the full states are story 9.3.
+
 ## Deferred (later phases, not specced)
 
 - Data-flow visualization between steps.
@@ -299,7 +303,7 @@ Story 73. An ended `/test` turn whose pipeline has a valid `samples@1` file besi
 - Lint while typing (architecture Deferred; revisit if save-only lint feels slow).
 - Restoring the graph panel after a window reload (architecture Deferred; reopens via auto-open or Show graph; an explicit Hide still persists).
 - Lint-warning flicker is accepted for the POC: a deprecation warning clears when an edit touches its line and returns on the next save; since ticket 10 (2026-10-24), edits elsewhere leave it in place (Flow 1 step 8). Revisit with the architecture's "lint while typing" deferral.
-- BYOC deploy, testing, AI assist, debugging (brief Vision). Metrics were built in epic 7 (Pipeline Metrics above).
+- BYOC deploy, AI assist, debugging (brief Vision). Metrics were built in epic 7 (Pipeline Metrics above), unit tests in epic 9 (the Testing view above).
 
 ## Open Questions
 

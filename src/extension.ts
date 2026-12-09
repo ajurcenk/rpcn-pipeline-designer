@@ -20,6 +20,7 @@ import { BLOBLANG_LANGUAGE_ID, BloblangProvider } from './adapters/vscode/blobla
 import { SnippetCompletionProvider } from './adapters/vscode/snippets';
 import { forgetDocument } from './adapters/vscode/parseCache';
 import { RunController } from './adapters/vscode/run';
+import { PipelineTests } from './adapters/tests/pipelineTests';
 import { lintFile } from './adapters/redpandaConnect/lint';
 import { GraphPanels } from './adapters/graphPanel/panels';
 import { BloblangPanels } from './adapters/bloblangPanel/panels';
@@ -93,6 +94,8 @@ export interface ExtensionApi {
 	readonly bloblangDiagnostics: Pick<BloblangDiagnostics, 'diagnostics' | 'parseCount' | 'inFlight' | 'onDidParse' | 'onDidChangeDiagnostics'>;
 	/** Run and Stop (2.7). */
 	readonly run: RunController;
+	/** Epic 9: the Testing view's pipeline tests; tests list, run and read results through it. */
+	readonly pipelineTests: Pick<PipelineTests, 'controller' | 'discover' | 'listedFiles' | 'resultOf' | 'run' | 'onDidFinishRun' | 'onDidChangeList'>;
 	/** The pipeline graph panels, one per file (3.1); tests use `panelFor` as their seam. */
 	readonly graphPanels: GraphPanels;
 	/** The Bloblang test panels, one per mapping (4.2); tests use `panelFor` as their seam. */
@@ -316,6 +319,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		showMetrics: (uri) => vscode.commands.executeCommand(SHOW_METRICS_COMMAND, uri),
 	});
 	context.subscriptions.push(run, ...run.registerCommands());
+	// Epic 9: the pipelines' `rpk connect test` cases in the Testing view, and their Run (AD-27).
+	const pipelineTests = new PipelineTests({ binary: redpandaConnect, log });
+	context.subscriptions.push(pipelineTests);
 	// The metrics feeds (tickets 7.2, 7.3, AD-25): one reader of the run's `/metrics` per file, shared by its
 	// Pipeline Metrics tab and its graph, reading while either is visible.
 	// Ticket 9: the Cloud view's loaded pipelines, for the tab's pick (the view is built below).
@@ -582,6 +588,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		lintDiagnostics,
 		bloblangDiagnostics,
 		run,
+		pipelineTests,
 		graphPanels,
 		bloblangPanels,
 		bloblangLens,

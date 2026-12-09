@@ -331,6 +331,16 @@ graph LR
   - **Stage from files.** The stage comes from the artifacts on disk (the design note's `status` via the handoff check, the pipeline and the test report), not from the conversation.
   - **Other models are a later adapter behind the same port** (the VS Code Language Model API, or an OpenAI-compatible endpoint). That adapter owns its agent loop, and is added only when a requirement asks for it.
 
+### AD-27 — Pipeline unit tests: a tests adapter on the RedpandaConnect adapter, a pure output parser [ADOPTED]
+
+- **Binds:** epic 9 (`epic-pipeline-unit-tests`): the new `src/adapters/tests` (the VS Code test controller), the pure `src/core/testCases.ts` (a file's cases and their lines) and `src/core/testOutput.ts` (the `rpk connect test` text parser and each case's outcome), the `test` argument list (`buildTestArgs` in `src/core/args.ts`, `buildTestCommand` in the adapter) and the runner `src/adapters/redpandaConnect/unitTests.ts`; entries 2 to 6 extend them.
+- **Prevents:** a second spawn site, a second argument builder, a parser per story, and results mapped by name when names repeat.
+- **Rule:** (story 9.1, user 2026-12-08)
+  - Only `src/adapters/redpandaConnect` spawns (AD-9): `rpk connect test <pipeline>` runs on the streaming spawn site (a cancel stops it), with lint's and Run's `--resources` (the pipeline's own `<name>.resources.yaml`, story 71) and `--env-file`s, `NO_COLOR=1`, the working directory of bug 67, a 120 s timeout. `--verbose` names each case; rpk consumes it, so through rpk it is not passed and a target's result stands for the cases it did not fail. The target is glob-escaped on POSIX, as lint's. No `--templates`.
+  - One run per pipeline, one after another: the binary finds `<name>_benthos_test.yaml` beside it, else the config's own `tests:` (a config's own `tests:` is not run while a test file is beside it, probed on 4.100.0 and 4.112.0). Run on a case runs its pipeline and updates every case of it.
+  - A case is its file and line (the line its mapping starts on, as the binary's `[line N]`) and its name; names may repeat. Results are read from the text output only: `Test '<f>' succeeded|failed`, the `Failures:` block, `Failed to execute test target`, `Failed to obtain test targets`, `No tests were found`, ANSI codes stripped (they survive `NO_COLOR=1`). A run that is not a case result errors every case with its reason, never throws.
+  - The Testing view is the stable `vscode.tests` API: one Run profile, no debug, coverage or continuous run. The corpus records both pinned binaries' output (`test/corpus/fixtures/*.test/`).
+
 ## Consistency Conventions
 
 | Concern | Convention |
@@ -448,7 +458,7 @@ Operational envelope:
 | Streams mode (multiple pipelines) | Out of scope in the brief. |
 | ~~BYOC deploy~~ Closed | Built in epic 5 (AD-23) for BYOC and Dedicated clusters, in its own `src/adapters/cloud` adapter; Dedicated is the verified type. |
 | ~~Metrics~~ Closed | Built in epic 7 (AD-25, `epic-pipeline-metrics`, done 2026-11-21) for a local run and a Cloud pipeline, in its own `src/adapters/metrics` adapter. |
-| Testing (`rpk connect test`), debugging | Later phases in the brief. They will build on the RedpandaConnect adapter (AD-9). |
+| Testing (`rpk connect test`), debugging | Unit tests are epic 9 (AD-27, from 2026-12-08), on the RedpandaConnect adapter (AD-9). Debugging is a later phase in the brief. |
 | AI assist | AD-26 (adopted 2026-11-24 from spike 65) fixes the RPCN AI Assistant's host (design and author first). Tune, scale and deploy stages wait for their skills. Packaging per platform is the epic's decision. |
 | elkjs license | Accepted for the POC. Revisit before 1.0 (alternative: @dagrejs/dagre 3.1.1, MIT). |
 | Bundled schema fallback | Parked in the brief. The schema always comes from the user's binary for now. |

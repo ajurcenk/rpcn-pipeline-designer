@@ -1,4 +1,4 @@
-// Pure argv construction for `lint` and `run` (AD-9): the one place where their flags live.
+// Pure argv construction for `lint`, `run` and (epic 9) `test` (AD-9): the one place where their flags live.
 // Spike 1.1 (Q1, Q3, Q5, Q6):
 //   - rpk consumes `-v`, `--verbose` and a bare `-`, so they are never passed.
 //   - `lint` with no paths exits 0 silently, so lint always gets at least one path.
@@ -21,7 +21,10 @@ export const RUN_FLAGS: readonly string[] = ['--set', 'http.enabled=false'];
 export function metricsRunFlags(port: number): string[] {
 	return ['--set', 'http.enabled=true', '--set', `http.address=127.0.0.1:${port}`];
 }
-/** Never part of a built argv (spike 1.1). */
+/**
+ * Never part of a built `lint`, `run` or `blobl` argv (spike 1.1). `test` (epic 9) passes `--verbose` to
+ * the standalone binary only (`buildTestArgs`): rpk consumes it (probed 2026-12-08).
+ */
 export const FORBIDDEN_ARGS: readonly string[] = ['--verbose', '-v', '-', '--chilled'];
 
 export interface ArgvInput {
@@ -79,6 +82,26 @@ export function buildRunArgs(input: ArgvInput): ArgvResult {
 		return { kind: 'targetCount', expected: 'exactlyOne', actual: input.targets.length };
 	}
 	return build('run', input.httpPort === undefined ? RUN_FLAGS : metricsRunFlags(input.httpPort), input);
+}
+
+/**
+ * Epic 9: `[...invocation, 'test', (--verbose), …resources/env…, target]` for exactly one target (a
+ * pipeline; the binary finds its `<name>_benthos_test.yaml` beside it, else its own `tests:`).
+ * `--verbose` names each case before it runs; rpk consumes it (probed 2026-12-08), so an invocation
+ * through rpk (`[rpk, 'connect']`) does not pass it. The target is expanded as a glob, as lint's (probed
+ * the same day), so on POSIX it is escaped. No `--templates` (the epic's boundary).
+ */
+export function buildTestArgs(input: ArgvInput): ArgvResult {
+	if (input.targets.length !== 1) {
+		return { kind: 'targetCount', expected: 'exactlyOne', actual: input.targets.length };
+	}
+	const targets = input.platform === 'win32' ? input.targets : input.targets.map(escapeGlob);
+	return build('test', isRpkInvocation(input.invocation) ? [] : ['--verbose'], { ...input, targets });
+}
+
+/** Whether `invocation` runs Redpanda Connect through rpk (`[rpk, 'connect']`, as `binary.ts` builds it). */
+export function isRpkInvocation(invocation: readonly string[]): boolean {
+	return invocation.length > 1 && invocation[invocation.length - 1] === 'connect';
 }
 
 export interface BloblArgvInput {

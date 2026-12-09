@@ -1,0 +1,28 @@
+tests:
+  - name: no items has zero total
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{"id":1,"items":[]}'
+    output_batches:
+      - - json_equals: {"order_id": 1, "total": 0}
+
+  - name: several items sum
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{"id":2,"items":[{"qty":3,"price":2},{"qty":1,"price":5}]}'
+    output_batches:
+      - - json_equals: {"order_id": 2, "total": 12}
+
+  - name: a repeated name
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{"id":3,"items":[]}'
+    output_batches:
+      - - json_equals: {"order_id": 3, "total": 0}
+
+  - name: a repeated name
+    target_processors: shape
+    input_batch:
+      - content: '{"id":4,"items":[]}'
+    output_batches:
+      - - content_equals: 'not this'

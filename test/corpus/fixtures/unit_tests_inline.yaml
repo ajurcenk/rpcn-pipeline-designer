@@ -1,0 +1,19 @@
+# Harness fixture (epic 9, story 1): a pipeline whose cases are its own `tests:` (no test file beside it).
+pipeline:
+  processors:
+    - mapping: 'root = content().uppercase()'
+
+tests:
+  - name: upper cases
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: 'abc'
+    output_batches:
+      - - content_equals: 'ABC'
+
+  - name: wrong expectation
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: 'abc'
+    output_batches:
+      - - content_equals: 'abc'

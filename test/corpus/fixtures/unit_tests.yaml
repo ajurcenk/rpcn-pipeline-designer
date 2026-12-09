@@ -1,0 +1,25 @@
+# Harness fixture (epic 9, story 1): a pipeline with a test file beside it (unit_tests_benthos_test.yaml)
+# and its own `tests:`, which the binary does not run while the test file is there.
+input:
+  generate:
+    count: 1
+    interval: ""
+    mapping: 'root = {"id": 1, "items": []}'
+
+pipeline:
+  processors:
+    - label: shape
+      mapping: |
+        root.order_id = this.id
+        root.total = this.items.map_each(i -> i.qty * i.price).sum()
+
+output:
+  stdout: {}
+
+tests:
+  - name: inline case the binary skips
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{"id":1,"items":[]}'
+    output_batches:
+      - - json_equals: {"order_id": 1, "total": 0}

@@ -1,0 +1,367 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { type ExtensionApi } from '../../../extension';
+import { PipelineTests } from '../../../adapters/tests/pipelineTests';
+import { connectScript, fixtureBodies, makeTempDir, readCounter, readCwdCapture, REPO_ROOT, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
+import { EXTENSION_ID, waitFor } from '../helpers';
+
+// Epic 9, story 1: the pipelines' `rpk connect test` cases in the Testing view, and Run. The stable run opens
+// no folder, so the files here are listed while they are open (the multi-root run covers the folder search).
+// The fake binary's `test` prints `<pipeline>.out` and exits with `<pipeline>.exit` (default 0); with
+// `<pipeline>.sleep` it first sleeps that many seconds; it appends `start <pipeline>` / `end <pipeline>` to
+// `events` and its argv to `argv`. The real pinned binaries run PASS and FAIL (skipped locally without them).
+const ORDERS = [
+	'pipeline:',
+	'  processors:',
+	'    - mapping: root = this',
+	'',
+].join('\n');
+const ORDERS_TESTS = [
+	'tests:',
+	'  - name: typical order totals its items',
+	'    input_batch: []',
+	'',
+	'  - name: order with no items has zero total',
+	'    input_batch: []',
+	'',
+	'  - name: order with several items sums them',
+	'    input_batch: []',
+	'',
+].join('\n');
+const LINES = [2, 5, 8];
+const VERSIONS = ['4.100.0', '4.112.0'];
+const IN_CI = !!process.env.CI && process.env.CI !== 'false';
+const binaryOf = (ver: string) => path.join(REPO_ROOT, '.cache', 'redpanda-connect', ver, 'redpanda-connect');
+
+suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', function () {
+	this.timeout(90_000);
+	let dir: string;
+	let counter: string;
+	let events: string;
+	let argvFile: string;
+	let cwdFile: string;
+	let fakeBin: string;
+	const originalPath = process.env.PATH;
+	const api = () => vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.exports;
+	const tests = () => api().pipelineTests;
+	const config = () => vscode.workspace.getConfiguration('redpandaConnect');
+	const testing = () => vscode.workspace.getConfiguration('testing');
+	const item = (uri: vscode.Uri) => tests().controller.items.get(uri.toString());
+	const caseItems = (uri: vscode.Uri) => {
+		const out: vscode.TestItem[] = [];
+		item(uri)?.children.forEach((c) => out.push(c));
+		return out.sort((a, b) => (a.range?.start.line ?? 0) - (b.range?.start.line ?? 0));
+	};
+	const states = (uri: vscode.Uri, lines: readonly number[]) => lines.map((l) => tests().resultOf(uri, l)?.state);
+	/** The results of `uri`'s cases at `lines`, for a failure's message. */
+	const shown = (uri: vscode.Uri, lines: readonly number[]) => JSON.stringify(lines.map((l) => tests().resultOf(uri, l)));
+	const testRuns = () => readCounter(counter).filter((l) => l === 'test').length;
+
+	/** Writes `name` in a fresh folder of `dir` and opens it (listed while open: no workspace folder). */
+	async function open(folder: string, name: string, text: string): Promise<vscode.TextDocument> {
+		fs.mkdirSync(path.join(dir, folder), { recursive: true });
+		const file = path.join(dir, folder, name);
+		fs.writeFileSync(file, text);
+		const doc = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(doc, { preview: false });
+		return doc;
+	}
+	/** A pipeline and its 3-case test file, both open; the pipeline's fake output and exit. */
+	async function orders(folder: string, output = '', exit = 0): Promise<{ pipeline: vscode.TextDocument; testFile: vscode.TextDocument }> {
+		const pipeline = await open(folder, 'orders.yaml', ORDERS);
+		const testFile = await open(folder, 'orders_benthos_test.yaml', ORDERS_TESTS);
+		fake(pipeline.uri.fsPath, output, exit);
+		assert.ok(await waitFor(() => caseItems(testFile.uri).length === 3, 10_000), 'the test file is listed with its 3 cases');
+		return { pipeline, testFile };
+	}
+	function fake(pipeline: string, output: string, exit = 0): void {
+		fs.writeFileSync(`${pipeline}.out`, output);
+		fs.writeFileSync(`${pipeline}.exit`, String(exit));
+	}
+	const verbose = (pipeline: string, result: 'succeeded' | 'failed') =>
+		['  - typical order totals its items', '  - order with no items has zero total', '  - order with several items sums them', `Test '${pipeline}' ${result}`, ''].join('\n');
+
+	suiteSetup(async () => {
+		await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
+		// A run would open the Test Results panel, and a failure the peek view in the editor, which changes the
+		// layout later suites see.
+		await testing().update('automaticallyOpenTestResults', 'neverOpen', vscode.ConfigurationTarget.Global);
+		await testing().update('automaticallyOpenPeekView', 'never', vscode.ConfigurationTarget.Global);
+		const [cat, sleep] = [toolPath('cat'), toolPath('sleep')];
+		process.env.PATH = (originalPath ?? '').split(path.delimiter)
+			.filter((d) => d && !['rpk', 'redpanda-connect'].some((b) => fs.existsSync(path.join(d, b))))
+			.join(path.delimiter);
+		dir = makeTempDir('rpcn-unit-tests-');
+		counter = path.join(dir, 'counter');
+		events = path.join(dir, 'events');
+		argvFile = path.join(dir, 'argv');
+		cwdFile = path.join(dir, 'cwd');
+		const test = [
+			`echo "$*" >> '${argvFile}'`,
+			`echo "start $last" >> '${events}'`,
+			`if [ -f "$last.sleep" ]; then '${sleep}' "$('${cat}' "$last.sleep")"; fi`,
+			`if [ -f "$last.out" ]; then '${cat}' "$last.out"; else echo "Test '$last' succeeded"; fi`,
+			`echo "end $last" >> '${events}'`,
+			`exit "$('${cat}' "$last.exit" 2>/dev/null || echo 0)"`,
+		].join('\n');
+		fakeBin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtureBodies('4.112.0'), test, counterFile: counter, cwdCapture: cwdFile }));
+		await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
+		assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok'
+			&& (api().redpandaConnect.state as { path: string }).path === fakeBin, 30_000));
+	});
+
+	suiteTeardown(async () => {
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		process.env.PATH = originalPath;
+		await config().update('binaryPath', undefined, vscode.ConfigurationTarget.Global);
+		await testing().update('automaticallyOpenTestResults', undefined, vscode.ConfigurationTarget.Global);
+		await testing().update('automaticallyOpenPeekView', undefined, vscode.ConfigurationTarget.Global);
+		await vscode.commands.executeCommand('workbench.action.closePanel');
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	teardown(async () => {
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+	});
+
+	test('LIST / INLINE: a test file with its cases at their lines, labelled by its path; a config with its own tests:', async () => {
+		const { testFile } = await orders('list');
+		const file = item(testFile.uri)!;
+		assert.strictEqual(file.label, vscode.workspace.asRelativePath(testFile.uri));
+		assert.deepStrictEqual(caseItems(testFile.uri).map((c) => [c.label, c.range!.start.line + 1]), [
+			['typical order totals its items', 2], ['order with no items has zero total', 5], ['order with several items sums them', 8],
+		]);
+		assert.ok(caseItems(testFile.uri).every((c) => c.uri?.toString() === testFile.uri.toString()));
+		const inline = await open('inline', 'own.yaml', `${ORDERS}tests:\n  - name: own case\n    input_batch: []\n`);
+		assert.ok(await waitFor(() => caseItems(inline.uri).length === 1, 10_000), 'the config with its own tests: is listed');
+		assert.strictEqual(caseItems(inline.uri)[0].range!.start.line + 1, 5);
+		const plain = await open('inline', 'plain.yaml', ORDERS);
+		const other = await open('inline', 'other.yaml', 'name: not a pipeline\ntests:\n  - name: a case of something else\n');
+		await new Promise((r) => setTimeout(r, 500));
+		assert.strictEqual(item(plain.uri), undefined, 'a config without tests: is not listed');
+		assert.strictEqual(item(other.uri), undefined, 'a YAML with tests: that is no Redpanda Connect config is not listed');
+	});
+
+	test('FOLLOW: an added and a renamed case, a renamed and a deleted test file', async () => {
+		const { testFile } = await orders('follow');
+		const ids = caseItems(testFile.uri).map((c) => c.id);
+		const edit = new vscode.WorkspaceEdit();
+		edit.insert(testFile.uri, new vscode.Position(testFile.lineCount, 0), '  - name: a fourth case\n    input_batch: []\n');
+		edit.replace(testFile.uri, new vscode.Range(1, 10, 1, 17), 'TYPICAL');
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		assert.ok(await waitFor(() => caseItems(testFile.uri).length === 4, 10_000), 'the added case is listed');
+		const after = caseItems(testFile.uri);
+		assert.strictEqual(after[0].label, 'TYPICAL order totals its items');
+		assert.notStrictEqual(after[0].id, ids[0], 'a renamed case is a new item');
+		assert.deepStrictEqual(after.slice(1, 3).map((c) => c.id), ids.slice(1), 'the others keep their ids');
+		await testFile.save();
+
+		const renamed = vscode.Uri.file(path.join(path.dirname(testFile.uri.fsPath), 'other_benthos_test.yaml'));
+		const rename = new vscode.WorkspaceEdit();
+		rename.renameFile(testFile.uri, renamed);
+		assert.ok(await vscode.workspace.applyEdit(rename));
+		assert.ok(await waitFor(() => item(testFile.uri) === undefined && caseItems(renamed).length === 4, 10_000), 'the rename is followed');
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		// No trash in the test machine's temp folder.
+		const files = vscode.workspace.getConfiguration('files');
+		await files.update('enableTrash', false, vscode.ConfigurationTarget.Global);
+		try {
+			const del = new vscode.WorkspaceEdit();
+			del.deleteFile(renamed, { ignoreIfNotExists: true });
+			assert.ok(await vscode.workspace.applyEdit(del));
+		} finally {
+			await files.update('enableTrash', undefined, vscode.ConfigurationTarget.Global);
+		}
+		assert.ok(await waitFor(() => item(renamed) === undefined, 10_000), 'the deleted file leaves the list');
+
+	});
+
+	test('PASS: Run on the file runs `test --verbose <pipeline>` once, in its folder, and passes each case with the run\'s duration', async () => {
+		const { pipeline, testFile } = await orders('pass');
+		fake(pipeline.uri.fsPath, verbose(pipeline.uri.fsPath, 'succeeded'));
+		const runs = testRuns();
+		const cwds = readCwdCapture(cwdFile).length;
+		await tests().run([item(testFile.uri)!]);
+		assert.strictEqual(testRuns(), runs + 1);
+		assert.strictEqual(fs.readFileSync(argvFile, 'utf8').trim().split('\n').pop(), `test --verbose ${pipeline.uri.fsPath}`);
+		assert.deepStrictEqual(readCwdCapture(cwdFile).slice(cwds), [['test', fs.realpathSync(path.dirname(pipeline.uri.fsPath))]], 'bug 67: the file\'s own folder');
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['passed', 'passed', 'passed'], shown(testFile.uri, LINES));
+		assert.ok(LINES.every((l) => typeof tests().resultOf(testFile.uri, l)?.duration === 'number'));
+	});
+
+	test('FAIL: one wrong expected value fails that case with its text, ANSI stripped; the others pass', async () => {
+		const { pipeline, testFile } = await orders('fail');
+		const p = pipeline.uri.fsPath;
+		fake(p, `${verbose(p, 'failed')}\nFailures:\n\n--- ${p} ---\n\norder with several items sums them [line 8]:\nbatch 0 message 0: json_equals: JSON content mismatch\n{\n    "total": \x1b[0;33m11 => 12\x1b[0m\n}\n`, 1);
+		await tests().run([item(testFile.uri)!]);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['passed', 'passed', 'failed'], shown(testFile.uri, LINES));
+		assert.strictEqual(tests().resultOf(testFile.uri, 8)?.message, 'batch 0 message 0: json_equals: JSON content mismatch\n{\n    "total": 11 => 12\n}');
+	});
+
+	test('ONE_CASE: Run on one case runs its pipeline once and updates every case of it', async () => {
+		const { pipeline, testFile } = await orders('one');
+		fake(pipeline.uri.fsPath, verbose(pipeline.uri.fsPath, 'succeeded'));
+		const runs = testRuns();
+		await tests().run([caseItems(testFile.uri)[1]]);
+		assert.strictEqual(testRuns(), runs + 1);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['passed', 'passed', 'passed'], shown(testFile.uri, LINES));
+	});
+
+	test('RUN_ALL: two pipelines, one run each, one after another (through the Testing view\'s Run all)', async () => {
+		const a = await orders('all-a');
+		const b = await orders('all-b');
+		fake(a.pipeline.uri.fsPath, verbose(a.pipeline.uri.fsPath, 'succeeded'));
+		fake(b.pipeline.uri.fsPath, verbose(b.pipeline.uri.fsPath, 'succeeded'));
+		fs.writeFileSync(`${a.pipeline.uri.fsPath}.sleep`, '0.5');
+		fs.writeFileSync(events, '');
+		const finished = new Promise<void>((resolve) => { const d = tests().onDidFinishRun(() => { d.dispose(); resolve(); }); });
+		await vscode.commands.executeCommand('testing.runAll');
+		await finished;
+		const lines = fs.readFileSync(events, 'utf8').split('\n').filter(Boolean);
+		const ofA = lines.filter((l) => l.endsWith(a.pipeline.uri.fsPath));
+		const ofB = lines.filter((l) => l.endsWith(b.pipeline.uri.fsPath));
+		assert.deepStrictEqual(ofA.map((l) => l.split(' ')[0]), ['start', 'end'], lines.join('\n'));
+		assert.deepStrictEqual(ofB.map((l) => l.split(' ')[0]), ['start', 'end'], lines.join('\n'));
+		const [startA, endA, startB, endB] = [lines.indexOf(ofA[0]), lines.indexOf(ofA[1]), lines.indexOf(ofB[0]), lines.indexOf(ofB[1])];
+		assert.ok(endA < startB || endB < startA, `one after another: ${lines.join(' | ')}`);
+		assert.deepStrictEqual(states(a.testFile.uri, LINES), ['passed', 'passed', 'passed'], shown(a.testFile.uri, LINES));
+		assert.deepStrictEqual(states(b.testFile.uri, LINES), ['passed', 'passed', 'passed'], shown(b.testFile.uri, LINES));
+	});
+
+	test('NO_PIPELINE: a test file with no x.yaml beside it is listed; Run errors each case', async () => {
+		const doc = await open('nopipe', 'x_benthos_test.yaml', ORDERS_TESTS);
+		assert.ok(await waitFor(() => caseItems(doc.uri).length === 3, 10_000));
+		const runs = testRuns();
+		await tests().run([item(doc.uri)!]);
+		assert.strictEqual(testRuns(), runs, 'nothing ran');
+		assert.deepStrictEqual(states(doc.uri, LINES), ['errored', 'errored', 'errored'], shown(doc.uri, LINES));
+		assert.strictEqual(tests().resultOf(doc.uri, 2)?.message, 'No pipeline x.yaml beside it.');
+	});
+
+	test('RUN_ERROR: a pipeline that does not load, a test file that does not parse, no result, a timeout: errored with the reason', async () => {
+		const { pipeline, testFile } = await orders('error');
+		const p = pipeline.uri.fsPath;
+		fake(p, `  - typical order totals its items\nFailed to execute test target '${p}': test case 0 failed: processor resource 'missing' was not found\n`, 1);
+		await tests().run([item(testFile.uri)!]);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['errored', 'errored', 'errored'], shown(testFile.uri, LINES));
+		assert.strictEqual(tests().resultOf(testFile.uri, 5)?.message, "test case 0 failed: processor resource 'missing' was not found");
+
+		fake(p, 'panic: something\n', 2);
+		await tests().run([item(testFile.uri)!]);
+		assert.strictEqual(tests().resultOf(testFile.uri, 2)?.message, 'Redpanda Connect exited with code 2: panic: something');
+
+		const broken = await open('broken', 'b.yaml', ORDERS);
+		const brokenTests = await open('broken', 'b_benthos_test.yaml', 'tests:\n  - name: x\n    input_batch: [\n');
+		assert.ok(await waitFor(() => item(brokenTests.uri)?.error !== undefined, 10_000), 'the file item shows the parse error');
+		fake(broken.uri.fsPath, `Failed to obtain test targets: failed to parse test definition from '${brokenTests.uri.fsPath}': yaml: line 3: did not find expected node content\n`, 1);
+		await tests().run([item(brokenTests.uri)!]);
+		assert.strictEqual(tests().resultOf(brokenTests.uri)?.state, 'errored');
+		assert.match(tests().resultOf(brokenTests.uri)?.message ?? '', /^failed to parse test definition from .*did not find expected node content$/);
+
+		// A timeout, on a controller of its own with a short one.
+		const own = new PipelineTests({ binary: api().redpandaConnect, log: () => undefined, timeoutMs: 300, controllerId: 'redpandaConnect.tests.timeout' });
+		try {
+			fs.writeFileSync(`${p}.sleep`, '20');
+			await own.discover();
+			assert.ok(await waitFor(() => own.listedFiles().some((u) => u.toString() === testFile.uri.toString()), 10_000));
+			const started = Date.now();
+			await own.run([own.controller.items.get(testFile.uri.toString())!]);
+			assert.ok(Date.now() - started < 10_000, 'the run was stopped');
+			assert.strictEqual(own.resultOf(testFile.uri, 2)?.state, 'errored');
+			assert.strictEqual(own.resultOf(testFile.uri, 2)?.message, 'No result after 0.3 s; stopped.');
+		} finally {
+			fs.rmSync(`${p}.sleep`, { force: true });
+			own.dispose();
+		}
+	});
+
+	test('UNSAVED: Run saves the test file and its pipeline first', async () => {
+		const { pipeline, testFile } = await orders('unsaved');
+		fake(pipeline.uri.fsPath, verbose(pipeline.uri.fsPath, 'succeeded'));
+		const edit = new vscode.WorkspaceEdit();
+		edit.insert(testFile.uri, new vscode.Position(0, 0), '# edited\n');
+		edit.insert(pipeline.uri, new vscode.Position(0, 0), '# edited\n');
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		assert.ok(testFile.isDirty && pipeline.isDirty);
+		await tests().run([item(testFile.uri)!]);
+		assert.ok(!testFile.isDirty && !pipeline.isDirty, 'both saved');
+		assert.ok(fs.readFileSync(testFile.uri.fsPath, 'utf8').startsWith('# edited\n'));
+		assert.ok(fs.readFileSync(pipeline.uri.fsPath, 'utf8').startsWith('# edited\n'));
+		assert.deepStrictEqual(states(testFile.uri, LINES.map((l) => l + 1)), ['passed', 'passed', 'passed'], `the cases at their new lines: ${shown(testFile.uri, [...LINES, 3, 6, 9])} ${JSON.stringify(tests().resultOf(testFile.uri))} ${JSON.stringify(caseItems(testFile.uri).map((c) => c.id))}`);
+	});
+
+	test('CANCEL: Cancel during a run kills the process; its cases are skipped', async () => {
+		const { pipeline, testFile } = await orders('cancel');
+		fs.writeFileSync(`${pipeline.uri.fsPath}.sleep`, '30');
+		fs.writeFileSync(events, '');
+		const source = new vscode.CancellationTokenSource();
+		const started = Date.now();
+		const done = tests().run([item(testFile.uri)!], source.token);
+		assert.ok(await waitFor(() => fs.readFileSync(events, 'utf8').includes('start '), 10_000), 'the binary started');
+		source.cancel();
+		await done;
+		assert.ok(Date.now() - started < 15_000, 'the run ended without waiting for the binary');
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['skipped', 'skipped', 'skipped'], shown(testFile.uri, LINES));
+		assert.ok(!fs.readFileSync(events, 'utf8').includes('end '), 'the process was killed before it ended');
+	});
+
+	test('RUN_ERROR: no binary errors each case with what to do', async () => {
+		const { testFile } = await orders('nobinary');
+		await config().update('binaryPath', path.join(dir, 'no-such-binary'), vscode.ConfigurationTarget.Global);
+		try {
+			assert.ok(await waitFor(() => api().redpandaConnect.state.kind !== 'ok', 30_000));
+			await tests().run([item(testFile.uri)!]);
+			assert.deepStrictEqual(states(testFile.uri, LINES), ['errored', 'errored', 'errored'], shown(testFile.uri, LINES));
+			assert.match(tests().resultOf(testFile.uri, 2)?.message ?? '', /^No usable Redpanda Connect binary/);
+		} finally {
+			await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
+			assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok', 30_000));
+		}
+	});
+
+	for (const ver of VERSIONS) {
+		test(`PASS / FAIL with Redpanda Connect ${ver}: each case passed, then a wrong expected value fails that case only`, async function () {
+			const bin = binaryOf(ver);
+			try {
+				fs.accessSync(bin, fs.constants.X_OK);
+			} catch {
+				const message = `no cached executable Redpanda Connect ${ver} at ${bin}: run scripts/spike/fetch-binaries.sh`;
+				if (IN_CI) {
+					assert.fail(message);
+				}
+				console.warn(`skipped: ${message}`);
+				this.skip();
+			}
+			this.timeout(120_000);
+			await config().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
+			try {
+				assert.ok(await waitFor(() => {
+					const state = api().redpandaConnect.state;
+					return state.kind === 'ok' && state.path === bin && state.version === ver;
+				}, 30_000), `the extension resolved ${bin}`);
+				const fixtures = path.join(REPO_ROOT, 'test', 'corpus', 'fixtures');
+				const failing = fs.readFileSync(path.join(fixtures, 'unit_tests_benthos_test.yaml'), 'utf8');
+				const passing = failing.replace('"total": 12', '"total": 11').replace("content_equals: 'not this'", 'content_equals: \'{"order_id":4,"total":0}\'');
+				const pipeline = await open(`real-${ver}`, 'unit_tests.yaml', fs.readFileSync(path.join(fixtures, 'unit_tests.yaml'), 'utf8'));
+				const testFile = await open(`real-${ver}`, 'unit_tests_benthos_test.yaml', passing);
+				assert.ok(await waitFor(() => caseItems(testFile.uri).length === 4 && caseItems(pipeline.uri).length === 1, 10_000));
+				const lines = caseItems(testFile.uri).map((c) => c.range!.start.line + 1);
+				await tests().run([item(testFile.uri)!]);
+				assert.deepStrictEqual(states(testFile.uri, lines), ['passed', 'passed', 'passed', 'passed'], JSON.stringify(lines.map((l) => tests().resultOf(testFile.uri, l))));
+				assert.strictEqual(tests().resultOf(pipeline.uri, caseItems(pipeline.uri)[0].range!.start.line + 1)?.state, 'skipped', 'its own tests: are not run beside a test file');
+
+				const edit = new vscode.WorkspaceEdit();
+				edit.replace(testFile.uri, new vscode.Range(0, 0, testFile.lineCount, 0), failing);
+				assert.ok(await vscode.workspace.applyEdit(edit));
+				await tests().run([item(testFile.uri)!]);
+				assert.deepStrictEqual(states(testFile.uri, lines), ['passed', 'failed', 'passed', 'failed'], shown(testFile.uri, lines));
+				assert.match(tests().resultOf(testFile.uri, lines[1])?.message ?? '', /^batch 0 message 0: json_equals: JSON content mismatch\n[\s\S]*"total": 11 => 12/);
+			} finally {
+				await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
+				assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok' && (api().redpandaConnect.state as { path: string }).path === fakeBin, 30_000));
+			}
+		});
+	}
+});

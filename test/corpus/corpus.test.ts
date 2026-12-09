@@ -73,12 +73,24 @@
 // mode); the samples, the records' coverage (an output, a `deleted()`, a mapping error, a parse error
 // in every broken variant) and the layout are checked without one.
 
+//
+// Unit test output (epic 9, story 1, AD-27): the harness fixtures in UNIT_TEST_FIXTURES (a pipeline with a
+// `<name>_benthos_test.yaml` beside it and its own `tests:`, and one with only its own `tests:`; each with a
+// passing and a failing case) are run with `test --verbose` (the extension's `buildTestArgs`, cwd the
+// corpus) and the output (stdout, then stderr, verbatim: ANSI codes kept, not sorted) is
+// test/corpus/fixtures/<name>.test/<ver>.txt after the same three header lines as a lint record. Compare
+// mode runs them again and compares the text exactly; without a binary, each record is read by the
+// extension's parser (`src/core/testOutput.ts`) with the cases of `src/core/testCases.ts` and must give
+// the outcomes UNIT_TEST_FIXTURES lists.
+
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import * as os from 'os';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildLintArgs } from '../../src/core/args';
+import { buildLintArgs, buildTestArgs } from '../../src/core/args';
+import { testCasesOf, testFileOf } from '../../src/core/testCases';
+import { parseTestOutput, pipelineOutcome } from '../../src/core/testOutput';
 import { componentCatalogue, type ComponentCatalog } from '../../src/core/catalogue';
 import { buildPipelineModel, nodeAt } from '../../src/core/graph';
 import { bloblangProcessors, processorsOnly } from '../../src/core/bloblangProcessors';
@@ -238,6 +250,44 @@ const UNSET_ENV_VAR = 'RPCN_CORPUS_UNSET_4_12';
 delete process.env[UNSET_ENV_VAR];
 /** Harness fixtures checked for Bloblang parity beside the corpus (4.12): an unset `${…}` in a mapping. */
 const BLOBLANG_FIXTURES = ['fixtures/bloblang_env.yaml'];
+/**
+ * Epic 9: the unit test fixtures and the outcome of each case the binary runs (the test file's, else the
+ * config's own), in file order. `unit_tests.yaml`'s own `tests:` is not run while its test file is beside it.
+ */
+const UNIT_TEST_FIXTURES: Readonly<Record<string, readonly ('passed' | 'failed')[]>> = {
+	'fixtures/unit_tests.yaml': ['passed', 'failed', 'passed', 'failed'],
+	'fixtures/unit_tests_inline.yaml': ['passed', 'failed'],
+};
+const unitTestRecordOf = (config: string, ver: string) => path.join(CORPUS, config.replace(/\.yaml$/, '.test'), `${ver}.txt`);
+
+/** The cases a unit test run of `config` (relative to the corpus) runs: its test file's, else its own. */
+function unitTestCasesOf(config: string) {
+	const file = [testFileOf(path.join(CORPUS, config)) ?? '', path.join(CORPUS, config)].find((f) => f !== '' && fs.existsSync(f))!;
+	const result = testCasesOf(fs.readFileSync(file, 'utf8'));
+	if (result.kind !== 'cases') {
+		throw new Error(`${rel(file)}: no cases (${result.kind})`);
+	}
+	return result.cases;
+}
+
+/** `test --verbose <config>` with `ver`, as a record: the lint record's header, then the output verbatim. */
+async function unitTestRecord(config: string, ver: string): Promise<string> {
+	const built = buildTestArgs({ invocation: [binaryOf(ver)], targets: [path.join(CORPUS, config)], resourceFiles: [] });
+	if (built.kind !== 'ok') {
+		throw new Error(`buildTestArgs failed for ${config}: ${JSON.stringify(built)}`);
+	}
+	const [, ...args] = built.argv;
+	const outcome = await runProcess([built.argv[0]], args, LINT_TIMEOUT_MS, { cwd: CORPUS });
+	if (outcome.kind !== 'exited' || outcome.exitCode === null) {
+		throw new Error(`redpanda-connect ${ver}: test of ${config} did not exit normally: ${JSON.stringify(outcome)}`);
+	}
+	return [`# redpanda-connect ${ver} (NO_COLOR=1)`, `# argv: ${['redpanda-connect', ...args].map(normalize).join(' ')}`,
+		`# exit: ${outcome.exitCode}`, normalize(outcome.stdout + outcome.stderr)].join('\n');
+}
+
+/** A record's output with the corpus dir put back, as the binary printed it. */
+const unitTestOutputOf = (record: string) => record.split('\n').slice(3).join('\n').split(`${PLACEHOLDER}/`).join(CORPUS + path.sep);
+
 /** Every config the Bloblang parity checks: the corpus's, then the fixtures. */
 const PARITY_CONFIGS = [...withBloblang, ...BLOBLANG_FIXTURES];
 
@@ -1048,6 +1098,30 @@ for (const ver of VERSIONS) {
 	});
 }
 
+describe('unit test output (epic 9): records → the extension\'s case outcomes', () => {
+	for (const ver of VERSIONS) {
+		for (const [config, expected] of Object.entries(UNIT_TEST_FIXTURES)) {
+			it(`${config} @ ${ver}`, () => {
+				const file = unitTestRecordOf(config, ver);
+				if (!fs.existsSync(file)) {
+					return; // reported by 'every config has a lint and a graph record …'
+				}
+				const cases = unitTestCasesOf(config);
+				const outcome = pipelineOutcome(parseTestOutput(unitTestOutputOf(fs.readFileSync(file, 'utf8'))), path.join(CORPUS, config), cases, 'no result');
+				expect(outcome.kind, JSON.stringify(outcome)).toBe('cases');
+				const outcomes = outcome.kind === 'cases' ? outcome.outcomes : [];
+				expect(outcomes.map((o) => o.kind), `${config} @ ${ver}: ${JSON.stringify(outcomes)}`).toEqual(expected);
+				for (const o of outcomes) {
+					if (o.kind === 'failed') {
+						expect(o.message).toMatch(/^batch 0 message 0: /);
+						expect(o.message).not.toMatch(/\x1b/);
+					}
+				}
+			});
+		}
+	}
+});
+
 describe('corpus layout', () => {
 	it('pins the same versions as scripts/spike/fetch-binaries.sh', () => {
 		const match = /^VERSIONS=\(([^)]*)\)/m.exec(fs.readFileSync(FETCH_SCRIPT, 'utf8'));
@@ -1131,6 +1205,7 @@ describe('corpus layout', () => {
 			const missing = configs.flatMap((c) => VERSIONS.flatMap((v) => [recordOf(c, v), graphOf(c, v),
 				...(withBloblang.includes(c) ? [bloblangRecordOf(c, v)] : [])]))
 				.concat(BLOBLANG_FIXTURES.flatMap((c) => VERSIONS.map((v) => bloblangRecordOf(c, v))))
+				.concat(Object.keys(UNIT_TEST_FIXTURES).flatMap((c) => VERSIONS.map((v) => unitTestRecordOf(c, v))))
 				.filter((r) => !fs.existsSync(r)).map(rel);
 			expect(missing, `missing records: ${missing.join(', ')}; run \`npm run test:corpus:record\``).toEqual([]);
 		});
@@ -1186,6 +1261,25 @@ for (const ver of VERSIONS) {
 				}
 			});
 		}
+
+		describe('unit test output (epic 9)', () => {
+			for (const config of Object.keys(UNIT_TEST_FIXTURES)) {
+				it(config, async () => {
+					const actual = await unitTestRecord(config, ver);
+					const recordFile = unitTestRecordOf(config, ver);
+					if (RECORD) {
+						fs.mkdirSync(path.dirname(recordFile), { recursive: true });
+						fs.writeFileSync(recordFile, actual);
+						return;
+					}
+					if (!fs.existsSync(recordFile)) {
+						throw new Error(`${config} has no unit test record for redpanda-connect ${ver} (${rel(recordFile)}); run \`npm run test:corpus:record\``);
+					}
+					expect(actual, `${config} with redpanda-connect ${ver} differs from ${rel(recordFile)}; if intended, run \`npm run test:corpus:record\``)
+						.toBe(fs.readFileSync(recordFile, 'utf8'));
+				});
+			}
+		});
 
 		describe('Bloblang parity (4.12)', () => {
 			// The pinned binary with no resource or env file settings, as the extension builds it.

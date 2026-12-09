@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	ArgsEnvironment, ArgsResult, buildLintCommand, buildRunCommand, commandSettings, defaultArgsEnvironment, definingFolder, describeArgsFailure,
+	ArgsEnvironment, ArgsResult, buildLintCommand, buildRunCommand, buildTestCommand, commandSettings, defaultArgsEnvironment, definingFolder, describeArgsFailure,
 	ownResourceEntry, ownResourceFileOf, pipelineArgsEnvironment, resolveResourceFiles,
 } from '../../../adapters/redpandaConnect/args';
 import { buildBloblCommandLine } from '../../../adapters/redpandaConnect/commandLine';
@@ -69,6 +69,18 @@ suite('adapters/redpandaConnect args', () => {
 			environment({ resourceFilesSetting: ['r.yaml'], envFileSetting: '.env' })));
 		assert.deepStrictEqual(result.args, ['lint', '--deprecated', '--skip-env-var-check',
 			'--resources', path.join(WS, 'r.yaml'), '--env-file', path.join(WS, '.env'), B, A]);
+	});
+
+	test('epic 9: the test command line: the setting\'s resources, then the pipeline\'s own, the env file, NO_COLOR; no --verbose through rpk', () => {
+		const own = path.join(WS, 'a.resources.yaml');
+		const env = environment({ resourceFilesSetting: ['r.yaml'], envFileSetting: '.env', ownResourceFile: own });
+		const result = ok(buildTestCommand(standalone, { targets: [A] }, env));
+		assert.strictEqual(result.command, BIN);
+		assert.deepStrictEqual(result.args, ['test', '--verbose', '--resources', path.join(WS, 'r.yaml'), '--resources', own,
+			'--env-file', path.join(WS, '.env'), A]);
+		assert.strictEqual(result.env.NO_COLOR, '1');
+		assert.deepStrictEqual(ok(buildTestCommand(rpk, { targets: [A] }, environment())).args, ['connect', 'test', A]);
+		assert.deepStrictEqual(buildTestCommand({ kind: 'missing' } as BinaryState, { targets: [A] }, environment()), { kind: 'binaryUnavailable', state: 'missing' });
 	});
 
 	test('RUN_PLAIN', () => {

@@ -21,7 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { buildLintArgs, buildRunArgs, escapeGlob } from '../../core/args';
+import { buildLintArgs, buildRunArgs, buildTestArgs, escapeGlob } from '../../core/args';
 import { BinaryState, firstWorkspaceFolderPath, resolveSettingPath } from './binary';
 import { HomeOf, userHomeLookup } from './userHome';
 import {
@@ -84,6 +84,15 @@ export function buildRunCommand(state: BinaryState, request: ArgsRequest, env: A
 	const httpPort = request.httpPort;
 	const argv = httpPort === undefined ? buildRunArgs : (input: Parameters<typeof buildRunArgs>[0]) => buildRunArgs({ ...input, httpPort });
 	return buildCommandLine(argv, state, request.targets, commandSettings(() => env));
+}
+
+/**
+ * Epic 9: the `test` command line of one pipeline (`targets`: exactly one), with lint's and Run's
+ * `--resources` (the setting's, then the pipeline's own `<name>.resources.yaml`, story 71) and `--env-file`s,
+ * read for the pipeline's folder (ticket 4). Never throws.
+ */
+export function buildTestCommand(state: BinaryState, request: ArgsRequest, env: ArgsEnvironment = pipelineArgsEnvironment(targetUri(request))): ArgsResult {
+	return buildCommandLine(buildTestArgs, state, request.targets, commandSettings(() => env));
 }
 
 /** The first target as a URI, for reading its folder's settings; none for a relative one (reported as such). */
