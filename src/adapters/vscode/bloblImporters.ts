@@ -89,7 +89,7 @@ export async function findImporters(blobl: vscode.Uri, source: ImporterSource): 
 		} catch {
 			continue;
 		}
-		if (text.includes('from') && detect(text, false)) {
+		if (text.includes('from') && detect(text, false, uri.path)) {
 			add(uri, bloblangProcessors(parseYaml(text)));
 		}
 	}

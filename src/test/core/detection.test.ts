@@ -125,4 +125,12 @@ suite('core/detection isRedpandaConnectConfig', () => {
 		assert.strictEqual(detect('foo: 1\n', false), false);
 		assert.strictEqual(detect('input: {}\n', false), true);
 	});
+
+	test('TEST_FILE: a test file name is never a config, whatever the text or a pattern match', () => {
+		assert.strictEqual(detect('input: {}\n', true, '/w/orders_benthos_test.yaml'), false);
+		assert.strictEqual(detect('tests: []\n', true, '/w/orders_benthos_test.yml'), false);
+		assert.strictEqual(detect('input: {}\n', false, '/w/orders.yaml'), true);
+		assert.strictEqual(detect('tests: []\n', true, '/w/my_test.yaml'), true, 'PLAIN_YAML: only the name decides');
+		assert.strictEqual(detect('tests: []\n', false, '/w/my_test.yaml'), false);
+	});
 });

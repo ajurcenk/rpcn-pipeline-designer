@@ -218,6 +218,58 @@ suite('adapters/vscode DetectionRegistry', () => {
 			assert.deepStrictEqual(events, []);
 		});
 
+		test('TEST_FILE / PATTERN: a test file is its own kind and never detected, even matched by a pattern', () => {
+			patterns = ['**/*.yaml'];
+			const test = { uri: uri('orders_benthos_test.yaml'), languageId: 'yaml', text: 'tests:\n  - name: a\n' };
+			const yml = { uri: uri('orders_benthos_test.yml'), languageId: 'yaml', text: 'input:\n  stdin: {}\n' };
+			const plain = { uri: uri('my_test.yaml'), languageId: 'yaml', text: 'tests:\n  - name: a\n' };
+			make([test, yml, plain]);
+			for (const doc of [test, yml]) {
+				assert.strictEqual(registry.isTestFile(doc.uri), true);
+				assert.strictEqual(registry.isTestFile(doc.uri.toString()), true);
+				assert.strictEqual(registry.isDetected(doc.uri), false);
+				assert.strictEqual(registry.has(doc.uri), true);
+			}
+			assert.strictEqual(registry.isTestFile(plain.uri), false, 'PLAIN_YAML');
+			assert.ok(!registry.detectedUris().some((u) => u.includes('_benthos_test')));
+			assert.strictEqual(registry.isDetected(plain.uri), true, 'the pattern still makes other files configs');
+		});
+
+		test('SHOW_GRAPH: a test file is never marked detected', () => {
+			const doc = { uri: uri('orders_benthos_test.yaml'), languageId: 'yaml', text: 'tests: []\n' };
+			make([doc]);
+			registry.markDetected(doc.uri);
+			registry.markDetected(uri('closed_benthos_test.yml').toString());
+			assert.strictEqual(registry.isDetected(doc.uri), false);
+			assert.strictEqual(registry.isDetected(uri('closed_benthos_test.yml')), false);
+			assert.deepStrictEqual(registry.detectedUris(), []);
+			assert.deepStrictEqual(events, []);
+		});
+
+		test('RENAME: the kind follows the name (close the old URI, open the new one)', () => {
+			const config = { uri: uri('x.yaml'), languageId: 'yaml', text: 'input:\n  stdin: {}\n' };
+			make([config]);
+			assert.strictEqual(registry.isDetected(config.uri), true);
+			const renamed = { ...config, uri: uri('x_benthos_test.yaml') };
+			source.close.fire(asDocument(config));
+			source.open.fire(asDocument(renamed));
+			assert.strictEqual(registry.isTestFile(renamed.uri), true);
+			assert.strictEqual(registry.isDetected(renamed.uri), false);
+			source.close.fire(asDocument(renamed));
+			assert.strictEqual(registry.isTestFile(renamed.uri), false, 'dropped on close');
+			source.open.fire(asDocument(config));
+			assert.strictEqual(registry.isTestFile(config.uri), false);
+			assert.strictEqual(registry.isDetected(config.uri), true);
+		});
+
+		test('a test file that leaves YAML mode is no longer a test file', () => {
+			const doc = { uri: uri('l_benthos_test.yaml'), languageId: 'yaml', text: 'tests: []\n' };
+			make([doc]);
+			doc.languageId = 'plaintext';
+			source.fireChange(doc);
+			assert.strictEqual(registry.isTestFile(doc.uri), false);
+		});
+
 		test('RESOURCE_ONLY: a resource-only file is detected', () => {
 			const doc = { uri: uri('r.yaml'), languageId: 'yaml', text: 'cache_resources:\n  - label: c\n    memory: {}\n' };
 			make([doc]);

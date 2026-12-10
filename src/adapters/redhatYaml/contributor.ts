@@ -1,5 +1,8 @@
 // Red Hat YAML schema contributor (AD-11): serves the binary's schema (AD-10) as content under
 // our own `rpcn-schema` URI scheme, to the documents the DetectionRegistry (AD-18) accepts only.
+// A test file (`<name>_benthos_test.yaml`, the registry's `isTestFile`; epic 9 story 4) gets a
+// second schema under the same hash, `rpcn-schema://tests/<hash>.json`: the config schema's own
+// `tests` part (`testFileSchema`). A config's inline `tests:` keeps the config schema.
 // The JSON comes from the in-memory SchemaStore snapshot; the cache file is never read here.
 //
 // Red Hat YAML (>= 1.24.0) calls `requestSchema` and `requestSchemaContent` on every
@@ -8,7 +11,7 @@
 // stringified once per snapshot. We never write `yaml.schemas` or any other setting.
 
 import * as vscode from 'vscode';
-import { schemaHash } from '../../core/schema';
+import { schemaHash, testFileSchema } from '../../core/schema';
 import { errorText } from '../../shared/errorText';
 import type { LogLine } from '../redpandaConnect/binary';
 import type { SchemaSnapshot } from '../redpandaConnect/schema';
@@ -36,6 +39,7 @@ export interface SchemaSource {
 /** What the contributor needs from the DetectionRegistry. */
 export interface DetectionLookup {
 	isDetected(uri: string): boolean;
+	isTestFile(uri: string): boolean;
 }
 
 /** Served for our scheme while there is no schema snapshot. */
@@ -46,31 +50,62 @@ export function schemaUriFor(snapshot: SchemaSnapshot): string {
 	return `${SCHEMA_SCHEME}://schema/${schemaHash(snapshot.path, snapshot.version)}.json`;
 }
 
+/** The URI authority of the test-file schema (`rpcn-schema://tests/<hash>.json`). */
+const TESTS_AUTHORITY = 'tests';
+
+/** `rpcn-schema://tests/<hash>.json` for a snapshot: the test-file schema, same hash as `schemaUriFor`. */
+export function testSchemaUriFor(snapshot: SchemaSnapshot): string {
+	return `${SCHEMA_SCHEME}://${TESTS_AUTHORITY}/${schemaHash(snapshot.path, snapshot.version)}.json`;
+}
+
+function isTestSchemaUri(uri: string): boolean {
+	try {
+		return vscode.Uri.parse(uri).authority === TESTS_AUTHORITY;
+	} catch {
+		return false;
+	}
+}
+
 /** The two Red Hat callbacks, over the current schema snapshot and the detection registry. */
 export class SchemaContributor {
 	private cachedFor: SchemaSnapshot | undefined;
 	private cachedText = '';
+	private cachedTestsFor: SchemaSnapshot | undefined;
+	private cachedTestsText = '';
 
 	constructor(private readonly schemas: SchemaSource, private readonly detection: DetectionLookup) {}
 
-	/** Synchronous (Red Hat sends a Promise as `{}`): our schema URI for a detected document, else nothing. */
+	/**
+	 * Synchronous (Red Hat sends a Promise as `{}`): the test-file schema URI for a test file, our
+	 * schema URI for a detected document, else nothing.
+	 */
 	readonly requestSchema = (resource: string): string | undefined => {
 		const snapshot = this.schemas.current;
-		if (!snapshot || !this.detection.isDetected(resource)) {
+		if (!snapshot) {
 			return undefined;
 		}
-		return schemaUriFor(snapshot);
+		if (this.detection.isTestFile(resource)) {
+			return testSchemaUriFor(snapshot);
+		}
+		return this.detection.isDetected(resource) ? schemaUriFor(snapshot) : undefined;
 	};
 
 	/**
-	 * The current snapshot's JSON, stringified once per snapshot. A URI naming an older hash
-	 * still gets the current schema. With no schema at all, an empty schema (`{}`): Red Hat
+	 * The current snapshot's JSON (for a `tests` URI, its test-file schema), stringified once per
+	 * snapshot. A URI naming an older hash still gets the current schema. With no schema at all, an empty schema (`{}`): Red Hat
 	 * 1.24.0 throws on `undefined` content and reports a previously served URI as unloadable.
 	 */
-	readonly requestSchemaContent = (_uri: string): string => {
+	readonly requestSchemaContent = (uri: string): string => {
 		const snapshot = this.schemas.current;
 		if (!snapshot) {
 			return EMPTY_SCHEMA;
+		}
+		if (isTestSchemaUri(uri)) {
+			if (snapshot !== this.cachedTestsFor) {
+				this.cachedTestsText = JSON.stringify(testFileSchema(snapshot.json));
+				this.cachedTestsFor = snapshot;
+			}
+			return this.cachedTestsText;
 		}
 		if (snapshot !== this.cachedFor) {
 			this.cachedText = JSON.stringify(snapshot.json);

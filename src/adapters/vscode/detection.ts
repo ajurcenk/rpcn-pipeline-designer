@@ -6,9 +6,14 @@
 // fires only when `isDetected(uri)` flips. Resource files are never detected for `--resources`:
 // lint and run use the `redpandaConnect.resourceFiles` setting and the pipeline's own
 // `<name>.resources.yaml` beside it (AD-9, story 71), by name, not by detection.
+// A test file (`<name>_benthos_test.yaml`/`.yml`, epic 9 story 4) is its own kind, by name only:
+// `isTestFile` for an open YAML one, and never detected, whatever `filePatterns` or a mark says,
+// so no config feature keyed on `isDetected` touches it. A rename is a close and an open, so the
+// kind follows the new name.
 
 import * as vscode from 'vscode';
 import { detect } from '../../core/detection';
+import { isTestFile as isTestFileName } from '../../core/testCases';
 
 /** The slice of `vscode.workspace` the registry listens to (tests pass a fake). */
 export interface DetectionSource {
@@ -67,6 +72,8 @@ export function matchesFilePattern(
 export class DetectionRegistry implements vscode.Disposable {
 	/** `uri.toString()` → detected, for every open YAML document. */
 	private readonly entries = new Map<string, boolean>();
+	/** `uri.toString()` of every open YAML document whose name is a test file's. */
+	private readonly testFiles = new Set<string>();
 	/** URIs marked detected for the session (`markDetected`). */
 	private readonly marked = new Set<string>();
 	/** `uri.toString()` → matched by `filePatterns`; only the setting changes it, so cached. */
@@ -90,6 +97,7 @@ export class DetectionRegistry implements vscode.Disposable {
 			source.onDidChangeTextDocument((event) => this.update(event.document)),
 			source.onDidCloseTextDocument((doc) => {
 				this.patternMatches.delete(doc.uri.toString());
+				this.testFiles.delete(doc.uri.toString());
 				this.set(doc.uri.toString(), undefined);
 			}),
 			source.onDidChangeConfiguration((event) => {
@@ -122,14 +130,25 @@ export class DetectionRegistry implements vscode.Disposable {
 		return [...uris];
 	}
 
+	/** Whether this URI is an open YAML test file (`<name>_benthos_test.yaml`/`.yml`); never also detected. */
+	isTestFile(uri: string | vscode.Uri): boolean {
+		return this.testFiles.has(keyOf(uri));
+	}
+
 	/** Whether the registry holds an entry (detected or not) for this open URI. */
 	has(uri: string | vscode.Uri): boolean {
 		return this.entries.has(keyOf(uri));
 	}
 
-	/** Marks a URI detected for the rest of the window session (Show graph, epic 3). Idempotent. */
+	/**
+	 * Marks a URI detected for the rest of the window session (Show graph, epic 3). Idempotent.
+	 * A test file's URI is never marked (its name wins over the mark).
+	 */
 	markDetected(uri: string | vscode.Uri): void {
 		const key = keyOf(uri);
+		if (isTestFileName(pathOf(uri))) {
+			return;
+		}
 		const before = this.isDetected(key);
 		this.marked.add(key);
 		if (!before) {
@@ -144,13 +163,19 @@ export class DetectionRegistry implements vscode.Disposable {
 		this.entries.clear();
 		this.marked.clear();
 		this.patternMatches.clear();
+		this.testFiles.clear();
 	}
 
 	private update(doc: vscode.TextDocument): void {
 		// A language-mode change away from YAML: VS Code reports it as close + open.
-		this.set(doc.uri.toString(), doc.languageId === YAML_LANGUAGE_ID
-			? detect(doc.getText(), this.matchedByPattern(doc))
-			: undefined);
+		const key = doc.uri.toString();
+		const yaml = doc.languageId === YAML_LANGUAGE_ID;
+		if (yaml && isTestFileName(doc.uri.path)) {
+			this.testFiles.add(key);
+		} else {
+			this.testFiles.delete(key);
+		}
+		this.set(key, yaml ? detect(doc.getText(), this.matchedByPattern(doc), doc.uri.path) : undefined);
 	}
 
 	private matchedByPattern(doc: vscode.TextDocument): boolean {
@@ -183,4 +208,16 @@ export class DetectionRegistry implements vscode.Disposable {
 
 function keyOf(uri: string | vscode.Uri): string {
 	return typeof uri === 'string' ? uri : uri.toString();
+}
+
+/** The URI's path, for the test-file name check (a string is parsed as a URI). */
+function pathOf(uri: string | vscode.Uri): string {
+	if (typeof uri !== 'string') {
+		return uri.path;
+	}
+	try {
+		return vscode.Uri.parse(uri).path;
+	} catch {
+		return uri;
+	}
 }

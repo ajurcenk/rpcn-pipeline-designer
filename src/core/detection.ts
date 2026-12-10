@@ -11,6 +11,11 @@
 // False positives: a column-0 `input:` line inside a multi-line quoted scalar, or inside a
 // document-level block scalar (`--- |`), detects a document that is not a config. A block
 // scalar under a key cannot hold a column-0 line, so it is safe.
+//
+// A test file (`<name>_benthos_test.yaml`/`.yml`, `isTestFile` in `testCases.ts`) is never a config,
+// whatever its text or the patterns say: it is its own kind, by name only (epic 9, story 4).
+
+import { isTestFile } from './testCases';
 
 /** Top-level keys that make a document a Redpanda Connect config (or resource file). */
 export const DETECTION_KEYS: readonly string[] = [
@@ -68,9 +73,13 @@ export function isRedpandaConnectConfig(text: string): boolean {
 }
 
 /**
- * The full detection rule (AD-18): a file matched by `redpandaConnect.filePatterns` is always
+ * The full detection rule (AD-18): a test file (by the base name of `filePath`, a path or a URI
+ * path) is never detected; otherwise a file matched by `redpandaConnect.filePatterns` is always
  * detected, templates included; otherwise the text decides (`isRedpandaConnectConfig`).
  */
-export function detect(text: string, matchedByPattern: boolean): boolean {
+export function detect(text: string, matchedByPattern: boolean, filePath?: string): boolean {
+	if (filePath !== undefined && isTestFile(filePath)) {
+		return false;
+	}
 	return matchedByPattern || isRedpandaConnectConfig(text);
 }

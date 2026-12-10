@@ -4,7 +4,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import {
 	DRAFT_07, fieldMarkdown, INTERPOLATION_PATTERN, isJsonObject, JsonObject, JsonValue, parseCachedSchema, parseDocs,
-	parseRawSchema, SCHEMA_FILE_PATTERN, schemaFileName, schemaHash, toYamlList, transformSchema, TRANSFORM_VERSION,
+	parseRawSchema, SCHEMA_FILE_PATTERN, schemaFileName, schemaHash, testFileSchema, toYamlList, transformSchema, TRANSFORM_VERSION,
 } from '../../core/schema';
 import { SCHEMA_FIXTURES } from '../helpers/fakeBinary';
 
@@ -399,3 +399,50 @@ suite('core/schema hover lists options (ticket 2.15)', () => {
 	});
 });
 
+
+suite('core/schema test files (epic 9, story 4)', () => {
+	const CASE_KEYS = ['environment', 'input_batch', 'input_batches', 'mocks', 'name', 'output_batches', 'target_mapping', 'target_processors'];
+	const CONDITIONS = ['bloblang', 'content_equals', 'content_matches', 'file_equals', 'file_json_contains', 'file_json_equals',
+		'json_contains', 'json_equals', 'metadata_equals'];
+
+	for (const v of VERSIONS) {
+		test(`HOVER ${v}: the tests part carries the binary's descriptions down to the conditions`, () => {
+			const tests = props(transformSchema(loadRaw(v), loadDocs(v))).tests as JsonObject;
+			assert.ok(typeof tests.markdownDescription === 'string' && tests.markdownDescription.includes('unit tests'));
+			const cases = props(tests.items as JsonObject);
+			assert.deepStrictEqual(Object.keys(cases).sort(), CASE_KEYS);
+			for (const key of CASE_KEYS) {
+				assert.ok(typeof (cases[key] as JsonObject).markdownDescription === 'string', `${v} ${key}`);
+			}
+			assert.ok(((cases.target_processors as JsonObject).markdownDescription as string).includes('JSON Pointer'));
+			const message = ((cases.output_batches as JsonObject).items as JsonObject).items as JsonObject;
+			assert.deepStrictEqual(Object.keys(props(message)).sort(), CONDITIONS);
+			for (const key of CONDITIONS) {
+				assert.ok(typeof (props(message)[key] as JsonObject).markdownDescription === 'string', `${v} ${key}`);
+			}
+			const input = props((cases.input_batch as JsonObject).items as JsonObject);
+			assert.ok(typeof (input.content as JsonObject).markdownDescription === 'string');
+		});
+
+		test(`UNKNOWN_KEY ${v}: testFileSchema is the tests part, closed at the root, the case and the condition; no $ref`, () => {
+			const transformed = transformSchema(loadRaw(v), loadDocs(v));
+			const before = JSON.stringify(transformed);
+			const schema = testFileSchema(transformed);
+			assert.strictEqual(JSON.stringify(transformed), before, 'not modified');
+			assert.deepStrictEqual(Object.keys(schema), ['$schema', 'properties', 'additionalProperties']);
+			assert.strictEqual(schema.$schema, DRAFT_07);
+			assert.strictEqual(schema.additionalProperties, false);
+			assert.deepStrictEqual(props(schema).tests, props(transformed).tests);
+			const tests = props(schema).tests as JsonObject;
+			assert.strictEqual((tests.items as JsonObject).additionalProperties, false);
+			const message = ((props(tests.items as JsonObject).output_batches as JsonObject).items as JsonObject).items as JsonObject;
+			assert.strictEqual(message.additionalProperties, false);
+			assert.ok(!JSON.stringify(schema).includes('"$ref"'));
+		});
+	}
+
+	test('a schema without a tests part gives an empty schema', () => {
+		assert.deepStrictEqual(testFileSchema({ $schema: DRAFT_07 }), { $schema: DRAFT_07 });
+		assert.deepStrictEqual(testFileSchema({ $schema: DRAFT_07, properties: { input: {} } }), { $schema: DRAFT_07 });
+	});
+});

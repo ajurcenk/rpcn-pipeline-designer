@@ -129,6 +129,22 @@ export function transformSchema(raw: JsonObject, docs?: JsonObject): JsonObject 
 	return { $schema: DRAFT_07, ...body };
 }
 
+/**
+ * The schema of a standalone test file (`<name>_benthos_test.yaml`, epic 9 story 4), built from the
+ * transformed config schema: `{$schema, properties: {tests}, additionalProperties: false}`, so a
+ * top-level key other than `tests` is flagged. The `tests` part is the config's own (its docs merged
+ * from json-full's `config` → `tests` by `mergeDocs`, its items already closed with
+ * `additionalProperties: false`; it has no `$ref`, probed on 4.100.0 and 4.112.0). Without a
+ * `tests` part, an empty schema. Pure: `transformed` is not modified.
+ */
+export function testFileSchema(transformed: JsonObject): JsonObject {
+	const tests = isJsonObject(transformed.properties) ? transformed.properties.tests : undefined;
+	if (!isJsonObject(tests)) {
+		return { $schema: DRAFT_07 };
+	}
+	return { $schema: DRAFT_07, properties: { tests: structuredClone(tests) }, additionalProperties: false };
+}
+
 // ---- interpolation -------------------------------------------------------------------
 
 /** Schema-node children: the keywords whose values are sub-schemas. */

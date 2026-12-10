@@ -400,6 +400,22 @@ suite('Pipeline graph: auto-open, Hide and rename (3.10, integration)', function
 		await api().graphPanels.show(newB);
 	});
 
+	test('RENAME_TO_TEST_FILE (9.4): a config with a graph renamed to x_benthos_test.yaml closes its graph', async () => {
+		const doc = await open('to-test.yaml', VALID);
+		await showGraph(doc);
+		const renamed = vscode.Uri.file(path.join(dir, 'to-test_benthos_test.yaml'));
+		const edit = new vscode.WorkspaceEdit();
+		edit.renameFile(doc.uri, renamed);
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		assert.ok(await waitFor(() => api().graphPanels.panelFor(renamed) === undefined && api().graphPanels.panelFor(doc.uri) === undefined, 10_000),
+			'no graph for either name');
+		await settle();
+		assert.strictEqual(api().graphPanels.panelFor(renamed), undefined);
+		assert.strictEqual(api().graphPanels.panelFor(doc.uri), undefined);
+		assert.strictEqual(api().detection.isDetected(renamed), false);
+		assert.ok(api().outputLines().some((l) => l.includes('to-test_benthos_test.yaml is a unit test file')), api().outputLines().slice(-5).join('\n'));
+	});
+
 	test('RENAME_NEVER (4.13): a rename announced and never reported blocks tab close and auto-open until it expires; then both work', async () => {
 		const limit = 3_000;
 		// The registry hears the test's own announcement; VS Code reports nothing for it.

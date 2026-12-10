@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import {
-	createRedHatYamlLoader, ExtensionHandle, RedHatYamlApi, RedHatYamlLoader, registerSchemaContributor, SCHEMA_SCHEME, SchemaContributor, schemaUriFor,
+	createRedHatYamlLoader, ExtensionHandle, RedHatYamlApi, RedHatYamlLoader, registerSchemaContributor, SCHEMA_SCHEME, SchemaContributor, schemaUriFor, testSchemaUriFor,
 } from '../../../adapters/redhatYaml/contributor';
 import type { SchemaSnapshot } from '../../../adapters/redpandaConnect/schema';
 import { schemaFileName, schemaHash } from '../../../core/schema';
@@ -12,10 +12,11 @@ function snapshot(path: string, version: string, json: SchemaSnapshot['json'] = 
 
 const DETECTED = 'file:///work/pipeline.yaml';
 const OTHER = 'file:///work/k8s.yaml';
+const TEST_FILE = 'file:///work/pipeline_benthos_test.yaml';
 
 function contributorWith(current: SchemaSnapshot | undefined) {
 	const schemas = { current };
-	const detection = { isDetected: (uri: string) => uri === DETECTED };
+	const detection = { isDetected: (uri: string) => uri === DETECTED, isTestFile: (uri: string) => uri === TEST_FILE };
 	return { schemas, contributor: new SchemaContributor(schemas, detection) };
 }
 
@@ -65,6 +66,39 @@ suite('adapters/redhatYaml SchemaContributor', () => {
 		assert.notStrictEqual(newUri, oldUri);
 		assert.strictEqual(JSON.parse(contributor.requestSchemaContent(newUri)!).title, 'new');
 		assert.strictEqual(JSON.parse(contributor.requestSchemaContent(oldUri)!).title, 'new');
+	});
+
+	test('TEST_FILE: a test file gets rpcn-schema://tests/<hash>.json, the same hash as the config schema', () => {
+		const snap = snapshot('/bin/rc', '4.112.0');
+		const { contributor } = contributorWith(snap);
+		const uri = contributor.requestSchema(TEST_FILE);
+		assert.strictEqual(uri, `rpcn-schema://tests/${schemaHash('/bin/rc', '4.112.0')}.json`);
+		assert.strictEqual(uri, testSchemaUriFor(snap));
+		assert.strictEqual(vscode.Uri.parse(uri).scheme, SCHEMA_SCHEME);
+		assert.strictEqual(contributor.requestSchema(DETECTED), schemaUriFor(snap), 'INLINE: a config keeps the config schema');
+	});
+
+	test('TEST_FILE content: only the snapshot\'s tests part, closed; the config URI still serves the config schema', () => {
+		const tests = { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false } };
+		const json = { $schema: 'draft', properties: { input: { type: 'object' }, tests } };
+		const snap = snapshot('/bin/rc', '4.112.0', json);
+		const { schemas, contributor } = contributorWith(snap);
+		const testsText = contributor.requestSchemaContent(testSchemaUriFor(snap));
+		assert.deepStrictEqual(JSON.parse(testsText), {
+			$schema: 'http://json-schema.org/draft-07/schema#', properties: { tests }, additionalProperties: false,
+		});
+		assert.strictEqual(contributor.requestSchemaContent(testSchemaUriFor(snap)), testsText, 'cached per snapshot');
+		assert.deepStrictEqual(JSON.parse(contributor.requestSchemaContent(schemaUriFor(snap))), json);
+		// A new snapshot: new test-file content, also for a stale tests URI.
+		const stale = testSchemaUriFor(snap);
+		schemas.current = snapshot('/bin/rc', '4.112.0', { $schema: 'draft', properties: { tests: { type: 'array', title: 'new' } } });
+		assert.strictEqual(JSON.parse(contributor.requestSchemaContent(stale)).properties.tests.title, 'new');
+	});
+
+	test('NO_BINARY: no snapshot, no schema for a test file either', () => {
+		const { contributor } = contributorWith(undefined);
+		assert.strictEqual(contributor.requestSchema(TEST_FILE), undefined);
+		assert.strictEqual(contributor.requestSchemaContent('rpcn-schema://tests/0000000000000000.json'), '{}');
 	});
 
 	test('a refreshed snapshot for the same binary serves the new content', () => {

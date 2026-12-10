@@ -30,6 +30,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { isTestFile } from '../../core/testCases';
 import { errorText } from '../../shared/errorText';
 import type { BinaryActions } from '../redpandaConnect/notify';
 import type { DetectionRegistry } from '../vscode/detection';
@@ -533,7 +534,11 @@ export class GraphPanels implements vscode.Disposable {
 		if (target && other && other !== graph) {
 			other.panel.dispose();
 		}
-		if (graph) {
+		if (graph && isTestFile(to.path)) {
+			// A unit test file is never a pipeline (epic 9, story 4): its graph closes instead of moving.
+			this.options.log(`Graph: ${path.posix.basename(to.path)} is a unit test file, not a pipeline; its graph was closed.`);
+			graph.panel.dispose();
+		} else if (graph) {
 			this.panels.delete(from);
 			graph.uri = to;
 			graph.panel.title = graphTitle(to);
@@ -597,6 +602,12 @@ export class GraphPanels implements vscode.Disposable {
 			}
 			if (winners.get(to) !== key) {
 				this.disposeKeepingColumn(graph);
+				continue;
+			}
+			if (isTestFile(vscode.Uri.parse(to).path)) {
+				// A unit test file is never a pipeline (epic 9, story 4): its graph closes instead of moving.
+				this.options.log(`Graph: ${path.posix.basename(vscode.Uri.parse(to).path)} is a unit test file, not a pipeline; its graph was closed.`);
+				graph.panel.dispose();
 				continue;
 			}
 			graph.uri = vscode.Uri.parse(to);
@@ -719,13 +730,18 @@ export class GraphPanels implements vscode.Disposable {
 	/**
 	 * Show graph (SHOW): the file of `uri`, default the active tab's text file, loses its Hide, is
 	 * marked detected and gets its panel opened (or revealed). Resolves once a new panel's lock
-	 * sequence is done. Never throws.
+	 * sequence is done. A unit test file is refused (logged). Never throws.
 	 */
 	async show(uri?: vscode.Uri): Promise<GraphPanelHandle | undefined> {
 		try {
 			const target = uri instanceof vscode.Uri ? uri : this.activeUri();
 			if (!target) {
 				this.options.log('Show graph: no active editor.');
+				return undefined;
+			}
+			if (isTestFile(target.path)) {
+				// A test file is never a pipeline (epic 9, story 4): no mark, no graph.
+				this.options.log(`Show graph: ${path.posix.basename(target.path)} is a unit test file, not a pipeline.`);
 				return undefined;
 			}
 			if (this.hidden.delete(target.toString())) {
