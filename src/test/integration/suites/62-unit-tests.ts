@@ -5,7 +5,9 @@ import * as vscode from 'vscode';
 import { type ExtensionApi } from '../../../extension';
 import { PipelineTests, UNIT_TEST_SOURCE } from '../../../adapters/tests/pipelineTests';
 import { connectScript, fixtureBodies, makeTempDir, readCounter, readCwdCapture, REPO_ROOT, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
-import { EXTENSION_ID, waitFor } from '../helpers';
+import { inlineTestsMessage, NEEDS_PIPELINE_MESSAGE, NEW_TEST_FILE_COMMAND, NEW_TEST_FILE_TITLE, writeFailedMessage } from '../../../adapters/vscode/testFileLens';
+import { newTestFileText, PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS } from '../../../core/testFileWriter';
+import { EXTENSION_ID, waitFor, waitForAsync } from '../helpers';
 
 // Epic 9, story 1: the pipelines' `rpk connect test` cases in the Testing view, and Run. The stable run opens
 // no folder, so the files here are listed while they are open (the multi-root run covers the folder search).
@@ -402,6 +404,149 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 			await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
 			assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok', 30_000));
 		}
+	});
+
+	// Story 9.5: New test file, as a lens on line 1 of a pipeline with no tests and as a command.
+	suite('New test file (story 9.5)', () => {
+		const lensesOf = async (uri: vscode.Uri) => ((await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', uri)) ?? [])
+			.filter((l) => l.command?.command === NEW_TEST_FILE_COMMAND);
+		const hasLens = async (uri: vscode.Uri) => (await lensesOf(uri)).length > 0;
+		const messages: string[] = [];
+		let ui: ExtensionApi['testFileLens']['ui'];
+		/** Opens a pipeline (detected) in a fresh folder. */
+		async function pipelineIn(folder: string, name: string, text = ORDERS): Promise<vscode.TextDocument> {
+			const doc = await open(folder, name, text);
+			assert.ok(await waitFor(() => api().detection.isDetected(doc.uri), 10_000), `${name} is detected`);
+			return doc;
+		}
+		const newTestFile = (uri?: vscode.Uri) => vscode.commands.executeCommand(NEW_TEST_FILE_COMMAND, ...(uri ? [uri] : []));
+		const activePath = () => vscode.window.activeTextEditor?.document.uri.fsPath;
+
+		suiteSetup(() => {
+			ui = api().testFileLens.ui;
+			api().testFileLens.ui = { info: (m) => messages.push(`info: ${m}`), error: (m) => messages.push(`error: ${m}`) };
+		});
+		suiteTeardown(() => {
+			api().testFileLens.ui = ui;
+		});
+		setup(() => {
+			messages.length = 0;
+		});
+
+		test('LENS / CREATE / GONE: the lens writes and opens the placeholder file, listed with 1 case; the lens goes, and comes back when the file is deleted', async () => {
+			const pipeline = await pipelineIn('newfile', 'x.yaml');
+			assert.ok(await waitForAsync(() => hasLens(pipeline.uri), 10_000), 'the lens on a pipeline with no tests');
+			const [lens] = await lensesOf(pipeline.uri);
+			let refreshes = 0;
+			const counting = api().testFileLens.onDidChangeCodeLenses(() => refreshes++);
+			assert.strictEqual(lens.command!.title, NEW_TEST_FILE_TITLE);
+			assert.strictEqual(lens.range.start.line, 0);
+			try {
+			await vscode.commands.executeCommand(lens.command!.command, ...(lens.command!.arguments ?? []));
+			const testFile = path.join(dir, 'newfile', 'x_benthos_test.yaml');
+			assert.ok(await waitFor(() => refreshes > 0, 10_000), 'the lenses refresh after the create');
+			assert.strictEqual(fs.readFileSync(testFile, 'utf8'), newTestFileText(PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS));
+			assert.strictEqual(activePath(), testFile, 'the test file is opened');
+			const editor = vscode.window.activeTextEditor!;
+			assert.strictEqual(editor.document.getText(editor.selection), 'describe what this checks', 'the placeholder name is selected');
+			const uri = vscode.Uri.file(testFile);
+			assert.ok(await waitFor(() => caseItems(uri).length === 1, 10_000), 'the Testing view lists the file with its 1 case');
+			assert.strictEqual(caseItems(uri)[0].label, 'describe what this checks');
+			assert.ok(await waitForAsync(async () => !(await hasLens(pipeline.uri)), 10_000), 'the lens is gone');
+			assert.deepStrictEqual(messages, []);
+
+			// The pipeline stays open; the test file's editor closes, then the file goes on disk (the watcher's delete).
+			await vscode.window.showTextDocument(pipeline, { preview: false });
+			await vscode.commands.executeCommand('workbench.action.closeOtherEditors');
+			const before = refreshes;
+			fs.rmSync(testFile);
+			assert.ok(await waitFor(() => refreshes > before, 10_000), 'the lenses refresh after the delete');
+			assert.ok(await hasLens(pipeline.uri), 'the lens comes back');
+			} finally {
+				counting.dispose();
+			}
+		});
+
+		test('YML: a .yml pipeline gets a .yml test file', async () => {
+			const pipeline = await pipelineIn('newyml', 'x.yml');
+			await newTestFile(pipeline.uri);
+			const testFile = path.join(dir, 'newyml', 'x_benthos_test.yml');
+			assert.ok(fs.existsSync(testFile));
+			assert.ok(!fs.existsSync(path.join(dir, 'newyml', 'x_benthos_test.yaml')));
+			assert.strictEqual(activePath(), testFile);
+		});
+
+		test('EXISTS: no lens; the command opens the existing file and writes nothing', async () => {
+			fs.mkdirSync(path.join(dir, 'newexists'), { recursive: true });
+			const testFile = path.join(dir, 'newexists', 'orders_benthos_test.yaml');
+			fs.writeFileSync(testFile, ORDERS_TESTS);
+			const pipeline = await pipelineIn('newexists', 'orders.yaml');
+			assert.strictEqual(await hasLens(pipeline.uri), false);
+			await newTestFile();
+			assert.strictEqual(activePath(), testFile);
+			assert.strictEqual(fs.readFileSync(testFile, 'utf8'), ORDERS_TESTS);
+			assert.deepStrictEqual(messages, []);
+
+			// Its own tests: and a test file beside it: the test file wins (no lens; the command opens it).
+			const both = await pipelineIn('newexists', 'both.yaml', `${ORDERS}tests:\n  - name: own case\n    input_batch: []\n`);
+			const bothTests = path.join(dir, 'newexists', 'both_benthos_test.yaml');
+			fs.writeFileSync(bothTests, ORDERS_TESTS);
+			assert.strictEqual(await hasLens(both.uri), false);
+			await newTestFile(both.uri);
+			assert.strictEqual(activePath(), bothTests);
+			assert.strictEqual(fs.readFileSync(bothTests, 'utf8'), ORDERS_TESTS);
+			assert.deepStrictEqual(messages, []);
+		});
+
+		test('INLINE: a pipeline with its own tests: gets no lens; the command says why and writes nothing', async () => {
+			const pipeline = await pipelineIn('newinline', 'own.yaml', `${ORDERS}tests:\n  - name: own case\n    input_batch: []\n`);
+			assert.strictEqual(await hasLens(pipeline.uri), false);
+			await newTestFile();
+			assert.deepStrictEqual(messages, [`info: ${inlineTestsMessage('own.yaml')}`]);
+			assert.ok(!fs.existsSync(path.join(dir, 'newinline', 'own_benthos_test.yaml')));
+			assert.strictEqual(activePath(), pipeline.uri.fsPath);
+		});
+
+		test('NOT_PIPELINE: a test file, a .blobl, a YAML that is not a pipeline and an untitled file get no lens; the command needs a saved pipeline', async () => {
+			const testFile = await open('newnot', 'a_benthos_test.yaml', ORDERS_TESTS);
+			const blobl = await open('newnot', 'm.blobl', 'root = this\n');
+			const other = await open('newnot', 'other.yaml', 'just: data\n');
+			const untitled = await vscode.workspace.openTextDocument({ language: 'yaml', content: ORDERS });
+			await vscode.window.showTextDocument(untitled);
+			for (const doc of [testFile, blobl, other, untitled]) {
+				assert.strictEqual(await hasLens(doc.uri), false, doc.uri.toString());
+			}
+			await newTestFile();
+			for (const doc of [testFile, blobl, other]) {
+				await newTestFile(doc.uri);
+			}
+			assert.deepStrictEqual(messages, Array(4).fill(`info: ${NEEDS_PIPELINE_MESSAGE}`));
+			assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'newnot')).sort(), ['a_benthos_test.yaml', 'm.blobl', 'other.yaml']);
+		});
+
+		test('write fails: an error naming the file, nothing opened', async function () {
+			if (process.platform === 'win32' || process.getuid?.() === 0) {
+				this.skip();
+			}
+			const pipeline = await pipelineIn('newfail', 'x.yaml');
+			const folder = path.join(dir, 'newfail');
+			fs.chmodSync(folder, 0o555);
+			try {
+				await newTestFile(pipeline.uri);
+			} finally {
+				fs.chmodSync(folder, 0o755);
+			}
+			assert.strictEqual(messages.length, 1, JSON.stringify(messages));
+			assert.ok(messages[0].startsWith(`error: ${writeFailedMessage('x_benthos_test.yaml', '')}`), messages[0]);
+			assert.ok(!fs.existsSync(path.join(folder, 'x_benthos_test.yaml')));
+			assert.strictEqual(activePath(), pipeline.uri.fsPath);
+		});
+
+		test('PALETTE: offered only with a detected saved file active', () => {
+			const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as { contributes: { menus: { commandPalette: { command: string; when: string }[] } } };
+			assert.deepStrictEqual(pkg.contributes.menus.commandPalette.filter((m) => m.command === NEW_TEST_FILE_COMMAND).map((m) => m.when),
+				['redpandaConnect.activeEditorDetected && resourceScheme == file']);
+		});
 	});
 
 	for (const ver of VERSIONS) {

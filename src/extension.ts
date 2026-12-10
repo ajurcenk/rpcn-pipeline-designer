@@ -26,6 +26,7 @@ import { GraphPanels } from './adapters/graphPanel/panels';
 import { BloblangPanels } from './adapters/bloblangPanel/panels';
 import { BloblangLensProvider } from './adapters/vscode/bloblangLens';
 import { BloblBackLensProvider } from './adapters/vscode/bloblBackLens';
+import { NEW_TEST_FILE_COMMAND, TestFileLensProvider } from './adapters/vscode/testFileLens';
 import { BloblLinkProvider, OPEN_BLOBL_COMMAND, openBlobl } from './adapters/vscode/bloblLinks';
 import { SecretVariables } from './adapters/vscode/secrets';
 import { EnvHoverProvider } from './adapters/vscode/envHover';
@@ -102,6 +103,8 @@ export interface ExtensionApi {
 	readonly bloblangPanels: BloblangPanels;
 	/** The "▷ Test mapping" CodeLens (4.2); tests hear its refreshes (4.16). */
 	readonly bloblangLens: Pick<BloblangLensProvider, 'onDidChangeCodeLenses'>;
+	/** Story 9.5: the New test file CodeLens; tests hear its refreshes and replace its messages. */
+	readonly testFileLens: Pick<TestFileLensProvider, 'onDidChangeCodeLenses' | 'ui'>;
 	/** The design links (story 15): a pipeline's last `links` data, the runs started and going, and each update. */
 	readonly designLinks: Pick<DesignLinks, 'dataFor' | 'runCount' | 'inFlight' | 'onDidUpdate'> & Pick<DesignLinksMarks, 'markFor'> & Pick<DesignLinksStatus, 'statusFor' | 'pickItems'>;
 	/** The Red Hat YAML schema contributor's callbacks (AD-11). */
@@ -414,6 +417,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 	const bloblangLens = new BloblangLensProvider(detection, bloblangPanels.samples);
 	// Story 69: a `.blobl`'s back lens, from the processors that load it (its own provider: the scan never holds up Test mapping).
 	const bloblBackLens = new BloblBackLensProvider((blobl) => bloblangPanels.importersOf(blobl), detection);
+	// Story 9.5: New test file on a pipeline with no tests.
+	const testFileLens = new TestFileLensProvider(detection);
 	// Story 69: a `from "<path>"` path of an existing file is a link and a definition.
 	const bloblLinks = new BloblLinkProvider(detection);
 	context.subscriptions.push(
@@ -424,6 +429,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		vscode.languages.registerCodeLensProvider([{ language: 'yaml' }, { language: BLOBLANG_LANGUAGE_ID }], bloblangLens),
 		bloblBackLens,
 		vscode.languages.registerCodeLensProvider({ language: BLOBLANG_LANGUAGE_ID }, bloblBackLens),
+		testFileLens,
+		vscode.languages.registerCodeLensProvider({ language: 'yaml' }, testFileLens),
+		vscode.commands.registerCommand(NEW_TEST_FILE_COMMAND, (uri?: unknown) => testFileLens.newTestFile(uri)),
 		vscode.languages.registerDocumentLinkProvider({ language: 'yaml' }, bloblLinks),
 		vscode.languages.registerDefinitionProvider({ language: 'yaml' }, bloblLinks),
 		vscode.commands.registerCommand(OPEN_BLOBL_COMMAND, (blobl?: unknown, pipeline?: unknown) => openBlobl(blobl, pipeline, log)),
@@ -594,6 +602,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		graphPanels,
 		bloblangPanels,
 		bloblangLens,
+		testFileLens,
 		designLinks: Object.assign(designLinks, {
 			markFor: (uri: vscode.Uri) => designLinkMarks.markFor(uri),
 			statusFor: () => designLinkStatus.statusFor(),
