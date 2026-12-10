@@ -3,7 +3,7 @@ title: 'Failure details, Problems and the run states'
 type: 'feature'
 ticket: '3'
 created: '2026-12-10'
-status: 'built'
+status: done
 baseline_revision: 'a67ab9fa6ada428fb98ea0ad021c7710adfca744'
 route: 'full'
 route_source: 'auto'
