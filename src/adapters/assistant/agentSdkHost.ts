@@ -49,6 +49,7 @@ import { isExecutable } from './runtime';
 import { basicMask, callRpcnTool, rpcnCheckScript, RPCN_TOOLS, type RpcnToolContext } from './rpcnTools';
 import { snapshotOf, SNAPSHOT_TOOLS } from './snapshot';
 import { approvalDetail, approvalSummary, canUseToolDecision, isInside, preToolUseDecision, SKIPPED_EDIT_TEXT, type BoundaryContext } from './rules';
+import { testFileOf } from '../../core/testCases';
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk', { with: { 'resolution-mode': 'import' } });
 
@@ -117,6 +118,20 @@ export function testPipelineText(pipeline: string): string {
 	return `Test the pipeline \`${pipeline}\`.`;
 }
 
+/** Epic 9, story 2: a pipeline's test file as the binary pairs it (`flows/a.yaml` → `flows/a_benthos_test.yaml`), `/`-separated as given. */
+export function testFileOfPipelineText(pipeline: string): string {
+	return path.posix.join(path.posix.dirname(pipeline), path.basename(testFileOf(pipeline) ?? pipeline));
+}
+
+/**
+ * Epic 9, story 2: the lead of a `/unittests` run's prompt: rpcn-test's full check (it has no unit-tests-only mode),
+ * its unit tests written only when the test file is not there yet, and run.
+ */
+export function unitTestsPipelineText(pipeline: string): string {
+	return `Write and run the \`rpk connect test\` unit tests of the pipeline \`${pipeline}\`: test the pipeline as usual, with every check, `
+		+ `writing its unit tests \`${testFileOfPipelineText(pipeline)}\` only when that file does not exist yet; an existing test file is run as it is, never added to.`;
+}
+
 /** Story 9: the test run's rule on temporary files (the agent's own `TMPDIR`; writes under `/tmp` are denied). */
 export function tmpDirRule(tmpDir: string): string {
 	return `Put temporary files (the dry run's, the fix checks' and the change copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
@@ -159,6 +174,8 @@ export function explainPipelineText(pipeline: string): string {
  * Story 13: `mode` first: `describe` leads with "Describe the pipeline `<file>`: …" (rpcn-design named);
  * `explain` names no skill, and leads with "Explain the pipeline `<file>`: …". A describe follow-up (`sessionId`) has no lead.
  * Story 14: `change` leads with "Change the pipeline `<file>` …" (rpcn-author named), on every request.
+ * Epic 9, story 2: `unitTests` (`/unittests`) leads with "Write and run the `rpk connect test` unit tests of the pipeline `<file>` …"
+ * in place of the Test line, with the same temporary files rule.
  */
 export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	const pipeline = request.pipeline ?? '';
@@ -166,7 +183,7 @@ export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	const lead = request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
 		: request.mode === 'explain' ? explainPipelineText(pipeline)
 			: request.mode === 'change' ? changePipelineText(pipeline)
-			: request.pipeline !== undefined ? testPipelineText(request.pipeline) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
+			: request.pipeline !== undefined ? (request.unitTests === true ? unitTestsPipelineText(request.pipeline) : testPipelineText(request.pipeline)) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
 	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
 	if (request.mode === 'explain' || request.skill === undefined) {
 		return `${PREFER_TOOLS_RULE}\n\n${text}`;

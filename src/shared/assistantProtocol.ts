@@ -4,7 +4,8 @@
 // intents. Both directions are parsed from unknown input, field by field. Story 13: the attached pipeline
 // (Ask RPCN Assistant), its start chips, `detach` and `startChipClicked`; a turn's `mode` (describe, explain).
 // Story 14: `/change` (and the Change it… start chip) on the attached pipeline; an approval's `edit` (the diff
-// card: Apply or Skip, Open diff); a file row's added Deviations count; a chip's own request.
+// card: Apply or Skip, Open diff); a file row's added Deviations count; a chip's own request. Epic 9, story 2:
+// `/unittests` (Write unit tests), the report card's unit-test line, a turn's test file note, the state's `unitTestsNote`.
 
 /**
  * Whether a request can start, and if not, why. Story 8.3: `keyRefused` and `modelNotAllowed` are sticky
@@ -121,6 +122,11 @@ export interface AssistantReportPreviewView {
 	readonly verdict: 'pass' | 'fail' | null;
 	readonly status: string | null;
 	readonly proposedChanges: number;
+	/**
+	 * Epic 9, story 2: the report's unit-test line (`unitTestsText`: "Unit tests: 3 passed, 0 failed · p_benthos_test.yaml",
+	 * "Unit tests: not run"); absent: its Summary has no `Unit tests:` line.
+	 */
+	readonly unitTests?: string;
 }
 
 /** Story 6: the stage strip's ticks, from the note on disk (or this conversation's): Design (`ready`), Author (its `.yaml`), Test (story 9: its test report's verdict `pass`). */
@@ -145,9 +151,12 @@ export interface AssistantAttachmentView {
 export type AssistantMode = 'describe' | 'explain';
 const MODES: readonly string[] = ['describe', 'explain'];
 
-/** Story 13: the start chips of an attached pipeline (story 14: "Change it…", which puts `/change ` in the composer). */
-export type AssistantStartChipId = 'describe' | 'explain' | 'change' | 'test';
-export const START_CHIP_IDS: readonly AssistantStartChipId[] = ['describe', 'explain', 'change', 'test'];
+/**
+ * Story 13: the start chips of an attached pipeline (story 14: "Change it…", which puts `/change ` in the composer;
+ * epic 9 story 2: "Write unit tests", `/unittests` on it).
+ */
+export type AssistantStartChipId = 'describe' | 'explain' | 'change' | 'test' | 'unittests';
+export const START_CHIP_IDS: readonly AssistantStartChipId[] = ['describe', 'explain', 'change', 'test', 'unittests'];
 
 /** Story 13: a start chip, under the attachment while no turn ran on it yet. */
 export interface AssistantStartChipView {
@@ -159,10 +168,11 @@ export interface AssistantStartChipView {
 
 /**
  * Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; story 9: `test` runs `rpcn-test`;
- * story 14: `change` runs rpcn-author's change mode on the attached pipeline).
+ * story 14: `change` runs rpcn-author's change mode on the attached pipeline; epic 9 story 2: `unittests` runs `rpcn-test`
+ * as `/test` does, asking it for the pipeline's `rpk connect test` unit tests).
  */
-export type AssistantCommand = 'design' | 'build' | 'test' | 'change';
-export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test', 'change'];
+export type AssistantCommand = 'design' | 'build' | 'test' | 'unittests' | 'change';
+export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test', 'unittests', 'change'];
 
 /** Story 8.12: a step row's mark (`info`: a line that is no tool call, such as "Started (model)" or "Allowed"). */
 export type AssistantStepMark = 'running' | 'ok' | 'failed' | 'info';
@@ -363,6 +373,11 @@ export interface AssistantTurnView {
 	readonly mode?: AssistantMode;
 	/** Story 14: how many diff cards of a change turn the user skipped (absent: none). */
 	readonly skippedEdits?: number;
+	/**
+	 * Epic 9, story 2: a `/unittests` turn on a pipeline whose test file was there as it started: `existingTestsText`
+	 * (rpcn-test only runs it); absent: none was there, or another turn.
+	 */
+	readonly testFileNote?: string;
 }
 
 export interface AssistantStateMessage {
@@ -406,6 +421,11 @@ export interface AssistantStateMessage {
 	 * hint when it is gone or outside the folder); `null`: it runs. Absent: as `null`.
 	 */
 	readonly changeHint?: string | null;
+	/**
+	 * Epic 9, story 2: what `/unittests` says while it runs on a pipeline whose test file exists (`existingTestsText`:
+	 * rpcn-test only runs it, it adds no cases); `null` or absent: none there (or `/test`'s hint holds it off).
+	 */
+	readonly unitTestsNote?: string | null;
 	/** The current run's open question, shown in the current turn. */
 	readonly questions: AssistantQuestionsView | null;
 	/** The error line (masked) of the last run. */
@@ -466,7 +486,7 @@ export type AssistantWebviewMessage =
 	| { readonly type: 'approvalDecided'; readonly id: string; readonly decision: AssistantApprovalDecision }
 	/** Story 13: the attachment chip's ×. */
 	| { readonly type: 'detach' }
-	/** Story 13: a start chip clicked (Describe this pipeline, Explain it, Test it). */
+	/** Story 13: a start chip clicked (Describe this pipeline, Explain it, Test it; epic 9 story 2: Write unit tests). */
 	| { readonly type: 'startChipClicked'; readonly chip: AssistantStartChipId }
 	/** Story 14: a diff card's Open diff (`id`: the approval's). */
 	| { readonly type: 'openEditDiff'; readonly id: string };
@@ -476,7 +496,9 @@ export const ASSISTANT_TITLE = 'RPCN AI Assistant';
 export const ASK_ASSISTANT_COMMAND = 'redpandaConnect.assistant.askAbout';
 export const ASK_ASSISTANT_LABEL = 'Ask RPCN Assistant';
 /** Story 13: the start chips' labels. */
-export const START_CHIP_LABELS: Readonly<Record<AssistantStartChipId, string>> = { describe: 'Describe this pipeline', explain: 'Explain it', change: 'Change it…', test: 'Test it' };
+export const START_CHIP_LABELS: Readonly<Record<AssistantStartChipId, string>> = {
+	describe: 'Describe this pipeline', explain: 'Explain it', change: 'Change it…', test: 'Test it', unittests: 'Write unit tests',
+};
 /** Story 13: the strip's Author label of an attached pipeline that exists. */
 export const EXISTING_SUFFIX = ' (existing)';
 /** Story 13: a describe turn's row of the pipeline it left byte-identical. */
@@ -658,6 +680,26 @@ export const OPEN_REPORT_LABEL = 'Open report';
 /** Story 73: the report card's Add test samples to Test mapping (rpcn-test's `samples@1` inputs into each mapping's Test mapping samples). */
 export const ADD_TEST_SAMPLES_ACTION = 'addTestSamples';
 export const ADD_TEST_SAMPLES_LABEL = 'Add test samples to Test mapping';
+/**
+ * Epic 9, story 2: Write unit tests (a clean build turn's button, a `/change` turn's chip, a start chip, and a Test
+ * turn's report card while its unit tests did not run and there is no test file): `/unittests` on that pipeline.
+ * Show in Testing view (a Test or `/unittests` turn whose pipeline's test file exists): the Testing view, running that file.
+ */
+export const WRITE_UNIT_TESTS_ACTION = 'writeUnitTests';
+export const WRITE_UNIT_TESTS_LABEL = 'Write unit tests';
+export const SHOW_IN_TESTING_ACTION = 'showInTesting';
+export const SHOW_IN_TESTING_LABEL = 'Show in Testing view';
+/** Epic 9, story 2: Write unit tests' and `/unittests`' words on a pipeline whose test file exists (the run is still allowed). */
+export function existingTestsText(file: string): string {
+	return `${file} exists: rpcn-test only runs it and adds no cases`;
+}
+/**
+ * Epic 9, story 2: a report's unit-test line: "Unit tests: 3 passed, 0 failed", then " · <file>" when the test file is
+ * there (`file`), or "Unit tests: not run".
+ */
+export function unitTestsText(result: { readonly passed: number; readonly failed: number } | 'not run', file?: string): string {
+	return result === 'not run' ? 'Unit tests: not run' : `Unit tests: ${result.passed} passed, ${result.failed} failed${file ? ` · ${file}` : ''}`;
+}
 /** Story 9: the report card's texts. */
 export const VERDICT_PASS_TEXT = 'pass';
 export const VERDICT_FAIL_TEXT = 'fail';
@@ -690,6 +732,7 @@ export const COMMAND_HINTS: Readonly<Record<AssistantCommand, string | null>> = 
 	design: null,
 	build: null,
 	test: null,
+	unittests: null,
 	change: null,
 };
 /** Story 6: `/build`'s hint while the latest note has a `[blocking]` decision or is not `ready`. */
@@ -703,14 +746,14 @@ export const NO_PIPELINE_TEST_HINT = 'Build the pipeline first (/build)';
 /** Story 9: `/test`'s hint when the pipeline is outside the folder the assistant works in (multi-root; 8.7's text, for the pipeline). */
 export const PIPELINE_OUTSIDE_HINT = 'The pipeline is outside the folder the assistant works in.';
 /**
- * Story 6: the commands' hints with `/build`'s (story 9: and `/test`'s) as the state gives it. A command off
- * by its own hint stays off whatever the state says.
+ * Story 6: the commands' hints with `/build`'s (story 9: and `/test`'s; epic 9 story 2: `/unittests` takes `/test`'s) as the
+ * state gives it. A command off by its own hint stays off whatever the state says.
  */
 export function commandHints(buildHint: string | null | undefined, testHint?: string | null, changeHint?: string | null): Readonly<Record<AssistantCommand, string | null>> {
 	return {
 		...COMMAND_HINTS,
 		...(buildHint === undefined || buildHint === null ? {} : { build: buildHint }),
-		...(testHint === undefined || testHint === null ? {} : { test: testHint }),
+		...(testHint === undefined || testHint === null ? {} : { test: testHint, unittests: testHint }),
 		...(changeHint === undefined || changeHint === null ? {} : { change: changeHint }),
 	};
 }
@@ -757,17 +800,20 @@ export const COMMAND_DESCRIPTIONS: Readonly<Record<AssistantCommand, string>> = 
 	design: 'Design a pipeline: a checked design note',
 	build: 'Build the pipeline from a ready note',
 	test: 'Test the built pipeline',
+	unittests: 'Write and run the pipeline\'s unit tests (rpk connect test)',
 	change: 'Change the attached pipeline, one approved edit at a time',
 };
-/** Story 8.12: the skill each command runs (story 14: `/change`, rpcn-author's change mode). */
-export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, 'rpcn-design' | 'rpcn-author' | 'rpcn-test'>> = { design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test', change: 'rpcn-author' };
+/** Story 8.12: the skill each command runs (story 14: `/change`, rpcn-author's change mode; epic 9 story 2: `/unittests`, rpcn-test). */
+export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, 'rpcn-design' | 'rpcn-author' | 'rpcn-test'>> = {
+	design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test', unittests: 'rpcn-test', change: 'rpcn-author',
+};
 
 /**
- * Story 8.12: a message's slash command, if it starts with one (`/design`, `/build`, `/test`, story 14 `/change`, alone or
+ * Story 8.12: a message's slash command, if it starts with one (`/design`, `/build`, `/test`, story 14 `/change`, epic 9 `/unittests`, alone or
  * followed by whitespace), and the text after it; else `command` `null` and the text trimmed.
  */
 export function parseCommand(text: string): { readonly command: AssistantCommand | null; readonly rest: string } {
-	const m = /^\s*\/(design|build|test|change)(?=\s|$)/.exec(text);
+	const m = /^\s*\/(design|build|test|unittests|change)(?=\s|$)/.exec(text);
 	return m ? { command: m[1] as AssistantCommand, rest: text.slice(m[0].length).trim() } : { command: null, rest: text.trim() };
 }
 
@@ -976,7 +1022,8 @@ function parseReportPreview(v: unknown): AssistantReportPreviewView | null | und
 		return null;
 	}
 	return isObject(v) && isString(v.file) && (v.verdict === null || v.verdict === 'pass' || v.verdict === 'fail') && isNullableString(v.status) && isCount(v.proposedChanges)
-		? { file: v.file, verdict: v.verdict, status: v.status, proposedChanges: v.proposedChanges } : undefined;
+		&& (v.unitTests === undefined || isString(v.unitTests))
+		? { file: v.file, verdict: v.verdict, status: v.status, proposedChanges: v.proposedChanges, ...(isString(v.unitTests) ? { unitTests: v.unitTests } : {}) } : undefined;
 }
 
 function parseStage(v: unknown): AssistantStageView | undefined {
@@ -1000,7 +1047,8 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 	if (!isObject(v) || !isString(v.id) || !isCommand(v.command) || !isString(v.text) || !isString(v.skill) || !isString(v.model) || !isString(v.reply)
 		|| !isString(v.review) || !REVIEWS.includes(v.review) || !isString(v.outcome) || !OUTCOMES.includes(v.outcome) || !isNullableString(v.notice)
 		|| !isCount(v.elapsedMs) || !isCount(v.waitingMs) || !isCount(v.lintRounds) || !isNullableString(v.lintFailing)
-		|| (v.mode !== undefined && !(isString(v.mode) && MODES.includes(v.mode))) || (v.skippedEdits !== undefined && !isCount(v.skippedEdits))) {
+		|| (v.mode !== undefined && !(isString(v.mode) && MODES.includes(v.mode))) || (v.skippedEdits !== undefined && !isCount(v.skippedEdits))
+		|| (v.testFileNote !== undefined && !isString(v.testFileNote))) {
 		return undefined;
 	}
 	const steps = parseList(v.steps, parseStep);
@@ -1019,6 +1067,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 		actions, chips, outcome: v.outcome as AssistantOutcome, notice: v.notice, elapsedMs: v.elapsedMs, waitingMs: v.waitingMs, approvals,
 		lintRounds: v.lintRounds, lintFailing: v.lintFailing, reportPreview, ...(isString(v.mode) ? { mode: v.mode as AssistantMode } : {}),
 		...(isCount(v.skippedEdits) && v.skippedEdits > 0 ? { skippedEdits: v.skippedEdits } : {}),
+		...(isString(v.testFileNote) ? { testFileNote: v.testFileNote } : {}),
 	};
 }
 
@@ -1026,7 +1075,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | undefined {
 	if (!isObject(v) || v.type !== 'state' || !isString(v.access) || !ACCESS.includes(v.access) || !isString(v.status) || !STATUS.includes(v.status)
 		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint) || !isNullableString(v.testHint)
-		|| (v.changeHint !== undefined && !isNullableString(v.changeHint))
+		|| (v.changeHint !== undefined && !isNullableString(v.changeHint)) || (v.unitTestsNote !== undefined && !isNullableString(v.unitTestsNote))
 		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== 'latest' && v.skills !== null)
 		|| !(v.skillsProblem === null || (isString(v.skillsProblem) && Object.hasOwn(BAD_SKILLS_PATH_TEXTS, v.skillsProblem)))
 		|| !isString(v.model) || !isNullableString(v.modelNotAllowed) || !isNullableString(v.host) || !isNullableString(v.accessMessage)
@@ -1054,6 +1103,7 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, testHint: v.testHint, questions, error: v.error,
 		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin, attachment, startChips,
 		...(v.changeHint !== undefined ? { changeHint: v.changeHint as string | null } : {}),
+		...(v.unitTestsNote !== undefined ? { unitTestsNote: v.unitTestsNote as string | null } : {}),
 	};
 }
 

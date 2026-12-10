@@ -95,7 +95,7 @@ export interface ExtensionApi {
 	/** Run and Stop (2.7). */
 	readonly run: RunController;
 	/** Epic 9: the Testing view's pipeline tests; tests list, run and read results through it. */
-	readonly pipelineTests: Pick<PipelineTests, 'controller' | 'discover' | 'listedFiles' | 'resultOf' | 'run' | 'onDidFinishRun' | 'onDidChangeList'>;
+	readonly pipelineTests: Pick<PipelineTests, 'controller' | 'discover' | 'listedFiles' | 'resultOf' | 'run' | 'runFile' | 'onDidFinishRun' | 'onDidChangeList'>;
 	/** The pipeline graph panels, one per file (3.1); tests use `panelFor` as their seam. */
 	readonly graphPanels: GraphPanels;
 	/** The Bloblang test panels, one per mapping (4.2); tests use `panelFor` as their seam. */
@@ -540,6 +540,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		graphHidden: (uri) => graphPanels.isHidden(uri),
 		// Story 73: the test report card's Add test samples to Test mapping.
 		addTestSamples: (pipeline) => bloblangPanels.addTestSamples(pipeline),
+		// Epic 9, story 2: Show in Testing view runs a turn's test file through the Testing view's controller.
+		unitTests: { runFile: (testFile) => pipelineTests.runFile(testFile) },
 	});
 	assistantRunning = () => assistantView.running;
 	assistantSkillsInUse = () => {

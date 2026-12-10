@@ -14,6 +14,7 @@
 // file, a pipeline that does not load, a test file that does not parse, a timeout) errors each case
 // with its reason; a cancel stops the process and skips the cases not yet done. A config's own `tests:`
 // is not run by the binary while a test file is beside it (probed 2026-12-08): its cases are skipped.
+// Story 2: `runFile`, the assistant's Show in Testing view (one test file, as Run on its item).
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -151,6 +152,20 @@ export class PipelineTests implements vscode.Disposable {
 	/** Runs `include` (items of this controller; all when absent) as the Run profile does. */
 	run(include?: readonly vscode.TestItem[], token: vscode.CancellationToken = new vscode.CancellationTokenSource().token): Promise<void> {
 		return this.runTests(new vscode.TestRunRequest(include), token);
+	}
+
+	/**
+	 * Epic 9, story 2 (the assistant's Show in Testing view): runs the test file at `uri` as Run on its item does (it is
+	 * read first, so a file just written is listed); `false`: it is no listed test file (gone, or no test file).
+	 */
+	async runFile(uri: vscode.Uri): Promise<boolean> {
+		await this.update(uri);
+		const item = this.controller.items.get(uri.toString());
+		if (!item) {
+			return false;
+		}
+		await this.run([item]);
+		return true;
 	}
 
 	dispose(): void {
@@ -323,9 +338,16 @@ export class PipelineTests implements vscode.Disposable {
 
 	// --- run --------------------------------------------------------------------------------
 
-	private async runTests(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
+	private async runTests(request: vscode.TestRunRequest, requestToken: vscode.CancellationToken): Promise<void> {
 		await this.discover();
 		const run = this.controller.createTestRun(request);
+		// Story 2: the run's own token too (Stop in the Testing view on a run started through `run`/`runFile`).
+		const cancel = new vscode.CancellationTokenSource();
+		const links = [requestToken, run.token].map((t) => t.onCancellationRequested(() => cancel.cancel()));
+		if (requestToken.isCancellationRequested || run.token.isCancellationRequested) {
+			cancel.cancel();
+		}
+		const token = cancel.token;
 		const excluded = new Set((request.exclude ?? []).map((i) => itemKey(i)));
 		const requested = request.include ? [...request.include] : rootItems(this.controller);
 		const groups: Group[] = [];
@@ -358,6 +380,8 @@ export class PipelineTests implements vscode.Disposable {
 				warned = await this.runGroup(group, run, marks, token, warned);
 			}
 		} finally {
+			links.forEach((d) => d.dispose());
+			cancel.dispose();
 			run.end();
 			this.finished.fire();
 		}

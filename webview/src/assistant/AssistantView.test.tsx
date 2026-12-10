@@ -687,6 +687,45 @@ describe('story 13: an attached pipeline', () => {
 	});
 });
 
+describe('epic 9 story 2: write unit tests', () => {
+	const NOTE = 'a_benthos_test.yaml exists: rpcn-test only runs it and adds no cases';
+	const ATTACHED: AssistantStateMessage = {
+		...IDLE, folder: 'flows', stage: { design: false, author: true, test: false }, attachment: { file: 'flows/a.yaml', name: 'a.yaml', hint: null }, testHint: null, unitTestsNote: NOTE,
+		startChips: [
+			{ id: 'change', label: START_CHIP_LABELS.change, enabled: true, hint: null },
+			{ id: 'test', label: START_CHIP_LABELS.test, enabled: true, hint: null },
+			{ id: 'unittests', label: START_CHIP_LABELS.unittests, enabled: true, hint: NOTE },
+		],
+	};
+
+	it('START_CHIP, EXISTING: Write unit tests beside Test it and Change it… posts its id; its hint is its tooltip while on; the composer\'s /unittests says it too', async () => {
+		await send(ATTACHED);
+		const chips = [...host.querySelectorAll('.rpcn-assistant-start-chips button')] as HTMLButtonElement[];
+		expect(chips.map((c) => [c.textContent, c.disabled])).toEqual([['Change it…', false], ['Test it', false], ['Write unit tests', false]]);
+		expect(chips[2].title).toBe(NOTE);
+		await click(chips[2]);
+		expect(posted.at(-1)).toEqual({ type: 'startChipClicked', chip: 'unittests' });
+		await type(host.querySelector('textarea')!, '/unittests');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(NOTE);
+	});
+
+	it('the parsers: the unittests command and start chip, the report\'s unit-test line, a turn\'s test file note, the state\'s unitTestsNote', () => {
+		expect(parseAssistantHostMessage(ATTACHED)).toEqual(ATTACHED);
+		expect(parseAssistantHostMessage({ ...ATTACHED, unitTestsNote: 3 })).toBeUndefined();
+		const { unitTestsNote: _n, ...noNote } = ATTACHED;
+		expect(parseAssistantHostMessage(noNote)).toEqual(noNote);
+		const turn: AssistantTurnView = {
+			...TURN, command: 'unittests', text: '/unittests', skill: 'rpcn-test', testFileNote: NOTE,
+			reportPreview: { file: 'flows/a.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0, unitTests: 'Unit tests: 3 passed, 0 failed · flows/a_benthos_test.yaml' },
+		};
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [turn] })).toEqual({ ...ATTACHED, turns: [turn] });
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [{ ...turn, testFileNote: 1 }] })).toBeUndefined();
+		expect(parseAssistantHostMessage({ ...ATTACHED, turns: [{ ...turn, reportPreview: { ...turn.reportPreview, unitTests: 3 } }] })).toBeUndefined();
+		expect(parseAssistantWebviewMessage({ type: 'startChipClicked', chip: 'unittests' })).toEqual({ type: 'startChipClicked', chip: 'unittests' });
+		expect(parseAssistantWebviewMessage({ type: 'runRequested', command: 'unittests', request: '/unittests', turn: 't1' })).toEqual({ type: 'runRequested', command: 'unittests', request: '/unittests', turn: 't1' });
+	});
+});
+
 describe('story 14: change an existing pipeline', () => {
 	const EDIT_CARD: AssistantApprovalView = {
 		id: 'approval-2', summary: 'write flows/p.yaml', detail: 'flows/p.yaml', sessionKey: null, stepId: 's2', write: true,

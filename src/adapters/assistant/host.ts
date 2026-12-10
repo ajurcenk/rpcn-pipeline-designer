@@ -151,6 +151,11 @@ export interface AssistantRequest {
 	 */
 	readonly pipeline?: string;
 	/**
+	 * Epic 9, story 2: a `/unittests` run (rpcn-test on `pipeline`, as `/test`, its prompt asking for the pipeline's
+	 * `rpk connect test` unit tests); absent: not one.
+	 */
+	readonly unitTests?: boolean;
+	/**
 	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the
 	 * conversation's first request, a new session.
 	 */

@@ -307,6 +307,20 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		assert.ok(!fs.readFileSync(events, 'utf8').includes('end '), 'the process was killed before it ended');
 	});
 
+	test('epic 9 story 2 CANCEL (runFile): Stop in the Testing view (the run\'s own token) kills the process of a run started through runFile; its cases are skipped', async () => {
+		const { pipeline, testFile } = await orders('cancel-run-file');
+		fs.writeFileSync(`${pipeline.uri.fsPath}.sleep`, '30');
+		fs.writeFileSync(events, '');
+		const started = Date.now();
+		const done = tests().runFile(testFile.uri);
+		assert.ok(await waitFor(() => fs.readFileSync(events, 'utf8').includes('start '), 10_000), 'the binary started');
+		await vscode.commands.executeCommand('testing.cancelRun');
+		assert.strictEqual(await done, true);
+		assert.ok(Date.now() - started < 15_000, 'the run ended without waiting for the binary');
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['skipped', 'skipped', 'skipped'], shown(testFile.uri, LINES));
+		assert.ok(!fs.readFileSync(events, 'utf8').includes('end '), 'the process was killed before it ended');
+	});
+
 	test('RUN_ERROR: no binary errors each case with what to do', async () => {
 		const { testFile } = await orders('nobinary');
 		await config().update('binaryPath', path.join(dir, 'no-such-binary'), vscode.ConfigurationTarget.Global);

@@ -26,6 +26,7 @@ import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
 	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
 	ASK_ASSISTANT_COMMAND, ASK_ASSISTANT_LABEL, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT,
+	existingTestsText, SHOW_IN_TESTING_ACTION, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
 	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
 import { agentSdkHost, promptFor } from '../../../adapters/assistant/agentSdkHost';
@@ -39,7 +40,7 @@ import {
 	CHANGE_DEVIATION, CHANGE_HUNKS, CHANGE_PIPELINE, changeScript,
 	AUTHOR_PIPELINE, authorScript, describeScript, explainScript, HAND_WRITTEN_PIPELINE, DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FAIL_CHANGES, FakeAssistantHosts, happyScript, lintRound, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, testReport, testScript, type FakeAssistantStep,
 } from '../../helpers/fakeAssistantHost';
-import { connectScript, makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
+import { connectScript, fixtureBodies, makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
 import { EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey } from '../../../adapters/assistant/rules';
 import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
@@ -187,6 +188,54 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 	const resetWorkspace = () => {
 		fs.rmSync(ws, { recursive: true, force: true });
 		fs.mkdirSync(ws, { recursive: true });
+	};
+	/** Epic 9, story 2: a test file with 3 cases (at lines 2, 4 and 6), as rpcn-test writes one. */
+	const UNIT_CASES = 'tests:\n  - name: small order\n    input_batch: []\n  - name: large order\n    input_batch: []\n  - name: dropped order\n    input_batch: []\n';
+	const UNIT_LINES = [2, 4, 6];
+	/**
+	 * Epic 9, story 2: runs `fn` with the extension's own binary (the Testing view's) a fake `rpk` first on PATH (the
+	 * resolver takes `rpk` on PATH before anything; `binaryPath` is only a fallback) whose `rpk connect test` passes
+	 * (`Test '<pipeline>' succeeded`), the Test Results panel and peek view kept shut; `fn` gets the fake's
+	 * `redpanda-connect` (for the assistant's own binary). After it, PATH, the binary, those settings and the
+	 * assistant view (Show in Testing view moved the sidebar) are back.
+	 */
+	const withTestingBinary = async (fn: (bin: string) => Promise<void>) => {
+		const bin = writeFakeBinary(root, 'redpanda-connect-unit-tests', connectScript({ version: '4.112.0', ...fixtureBodies('4.112.0') }));
+		const dir = path.join(root, 'unit-tests-path');
+		fs.mkdirSync(dir, { recursive: true });
+		const rpk = path.join(dir, 'rpk');
+		fs.writeFileSync(rpk, `#!/bin/sh\nif [ "$1" = connect ]; then shift; fi\nexec '${bin}' "$@"\n`, { mode: 0o755 });
+		const testing = vscode.workspace.getConfiguration('testing');
+		const originalPath = process.env.PATH;
+		await testing.update('automaticallyOpenTestResults', 'neverOpen', vscode.ConfigurationTarget.Global);
+		await testing.update('automaticallyOpenPeekView', 'never', vscode.ConfigurationTarget.Global);
+		process.env.PATH = `${dir}${path.delimiter}${originalPath ?? ''}`;
+		try {
+			// A refresh already in flight (an earlier suite's binary change) may still answer from the old PATH.
+			let state = api().redpandaConnect.state;
+			assert.ok(await waitForAsync(async () => {
+				state = await api().redpandaConnect.refresh();
+				return state.kind === 'ok' && state.path === rpk;
+			}, 30_000), `the fake rpk is the extension's binary: ${JSON.stringify(state)}`);
+			await fn(bin);
+		} finally {
+			process.env.PATH = originalPath;
+			await api().redpandaConnect.refresh();
+			await testing.update('automaticallyOpenTestResults', undefined, vscode.ConfigurationTarget.Global);
+			await testing.update('automaticallyOpenPeekView', undefined, vscode.ConfigurationTarget.Global);
+			await vscode.commands.executeCommand(`${ASSISTANT_VIEW_ID}.focus`);
+			await waitFor(() => view().visible, 10_000);
+		}
+	};
+	/** Epic 9, story 2: Show in Testing view on `turnId` ran `testFile`: the Testing view took the sidebar, each case passed. */
+	const assertShownInTesting = async (turnId: string, testFile: string) => {
+		const uri = vscode.Uri.file(testFile);
+		const from = api().outputLines().length;
+		await view().receive({ type: 'turnAction', turn: turnId, action: 'showInTesting' });
+		assert.ok(await waitFor(() => UNIT_LINES.every((l) => api().pipelineTests.resultOf(uri, l)?.state === 'passed'), 30_000),
+			`each case passed: ${JSON.stringify(UNIT_LINES.map((l) => api().pipelineTests.resultOf(uri, l)))}`);
+		assert.ok(await waitFor(() => !view().visible, 5_000), 'the Testing view took the sidebar');
+		assert.ok(api().outputLines().slice(from).some((l) => l === `Assistant: Show in Testing view: running ${path.relative(ws, testFile).split(path.sep).join('/')}.`), api().outputLines().slice(from).join('\n'));
 	};
 
 	suiteSetup(async () => {
@@ -1611,7 +1660,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			// NO_DEVIATION: the note card says so; its status stays as it is.
 			assert.deepStrictEqual(t.notePreview, { file: NOTE, status: 'ready', decisions: [], canComparePrevious: false, deviations: [] });
 			// Story 9: a clean build offers Test the pipeline.
-			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openNote', 'Open note', true], ['testPipeline', 'Test the pipeline', true]]);
+			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openNote', 'Open note', true], ['testPipeline', 'Test the pipeline', true], ['writeUnitTests', 'Write unit tests', true]]);
 			assert.deepStrictEqual(t.chips, []);
 			// The graph beside the pipeline, the pipeline in the editor.
 			assert.ok(await waitFor(() => panel(pipe()) !== undefined, 15_000), 'the graph opened');
@@ -1751,11 +1800,11 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			await new Promise((r) => setTimeout(r, 500));
 			assert.strictEqual(panel(pipe()), undefined, 'not opened');
 			const t = turn();
-			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openNote', 'Open note'], ['openGraph', 'Open graph'], ['testPipeline', 'Test the pipeline']]);
+			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openNote', 'Open note'], ['openGraph', 'Open graph'], ['testPipeline', 'Test the pipeline'], ['writeUnitTests', 'Write unit tests']]);
 			await view().receive({ type: 'turnAction', turn: t.id, action: 'openGraph' });
 			assert.ok(await waitFor(() => panel(pipe()) !== undefined, 15_000), 'Open graph opened it');
 			assert.ok(!api().graphPanels.isHidden(uri), 'Show graph cleared the Hide');
-			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openNote', 'testPipeline']);
+			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openNote', 'testPipeline', 'writeUnitTests']);
 		});
 	});
 
@@ -1819,7 +1868,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(t.reportPreview, { file: REPORT, verdict: 'pass', status: 'ready', proposedChanges: 0 });
 			assert.strictEqual(t.notePreview, null, 'a test turn has no note card');
 			assert.deepStrictEqual(t.files.map((f) => [f.path, f.created]), [['x_benthos_test.yaml', true], [REPORT, true]]);
-			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openReport', 'Open report']]);
+			// Epic 9, story 2: its test cases file is there: Show in Testing view.
+			assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label]), [['openReport', 'Open report'], ['showInTesting', 'Show in Testing view']]);
 			assert.deepStrictEqual(cards, [], 'no approval card');
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: true }, 'Test ✓ on a pass');
 			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), AUTHOR_PIPELINE, 'the pipeline is never changed');
@@ -1920,7 +1970,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				await hostsFor(testScript('pass'));
 				assert.strictEqual(await view().run('/test'), 'done', JSON.stringify(state()));
 				const t = turn();
-				assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openReport', 'Open report', true], [ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, true]]);
+				assert.deepStrictEqual(t.actions.map((a) => [a.id, a.label, a.enabled]), [['openReport', 'Open report', true], ['showInTesting', 'Show in Testing view', true], [ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, true]]);
 				assert.strictEqual(ADD_TEST_SAMPLES_LABEL, 'Add test samples to Test mapping');
 				assert.ok(!fs.existsSync(panelSamples), 'never added by itself');
 				const from = api().outputLines().length;
@@ -1942,7 +1992,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 					}
 					await hostsFor(testScript('pass'));
 					assert.strictEqual(await view().run('/test'), 'done');
-					assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openReport'], content ?? 'no file');
+					assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openReport', 'showInTesting'], content ?? 'no file');
 				}
 			} finally {
 				fs.rmSync(samples, { force: true });
@@ -1962,6 +2012,190 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			const posted = JSON.stringify(view().posted);
 			assert.ok(!posted.includes(KEY), 'no key posted');
 			assert.ok(!posted.includes(home + path.sep), 'no home path posted');
+		});
+	});
+
+	suite('write unit tests (epic 9 story 2)', () => {
+		const pipe = () => path.join(ws, 'x.yaml');
+		const testFile = () => path.join(ws, 'x_benthos_test.yaml');
+		const REPORT = 'x.test-report.md';
+		const NOTE = existingTestsText('x_benthos_test.yaml');
+		/** A ready note for `x` and its built `x.yaml` on disk (`yaml` false: the note only), and the stage looked up again. */
+		const built = async (yaml = true) => {
+			fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+			if (yaml) {
+				fs.writeFileSync(pipe(), AUTHOR_PIPELINE);
+			}
+			await view().refreshStage();
+		};
+		const hostsFor = async (script: FakeAssistantStep[]) => {
+			const hosts = new FakeAssistantHosts(script);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			return hosts;
+		};
+		const ids = (t: AssistantTurnView) => t.actions.map((a) => a.id);
+
+		teardown(async () => {
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			await waitFor(() => api().graphPanels.size === 0, 10_000);
+		});
+
+		test('COMMAND (no pipeline): /unittests, alone or with text, says /test\'s hint and runs nothing', async () => {
+			const hosts = await hostsFor(testScript('pass'));
+			await view().refreshStage();
+			assert.strictEqual(state().testHint, NO_PIPELINE_TEST_HINT);
+			assert.strictEqual(state().unitTestsNote, null);
+			assert.strictEqual(await view().run('/unittests'), 'disabled');
+			assert.strictEqual(await view().run('/unittests with three orders'), 'disabled');
+			assert.strictEqual(hosts.made.length, 0);
+			assert.deepStrictEqual(state().turns, []);
+		});
+
+		test('COMMAND, NEW_FILE, CARD_NONE, SHOW: /unittests runs rpcn-test on x.yaml asking for its unit tests; the file written; the card\'s line; Show in Testing view runs it; gone: not shown', async () => {
+			await built();
+			assert.strictEqual(state().unitTestsNote, null, 'no test file yet');
+			const hosts = await hostsFor(testScript('pass', { testCases: UNIT_CASES, unitTests: '3 passed, 0 failed' }));
+			assert.strictEqual(await view().run('/unittests'), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.pipeline, request.prompt, request.unitTests], ['rpcn-test', 'x.yaml', '', true]);
+			assert.strictEqual(promptFor(request).includes('Write and run the `rpk connect test` unit tests of the pipeline `x.yaml`'), true, promptFor(request));
+			const t = turn();
+			assert.deepStrictEqual([t.command, t.skill, t.text, t.outcome, t.testFileNote], ['unittests', 'rpcn-test', '/unittests', 'done', undefined]);
+			assert.deepStrictEqual(t.reportPreview, { file: REPORT, verdict: 'pass', status: 'ready', proposedChanges: 0, unitTests: 'Unit tests: 3 passed, 0 failed · x_benthos_test.yaml' });
+			assert.deepStrictEqual(t.files.map((f) => [f.path, f.created]), [['x_benthos_test.yaml', true], [REPORT, true]]);
+			assert.strictEqual(fs.readFileSync(testFile(), 'utf8'), UNIT_CASES);
+			assert.deepStrictEqual(ids(t), ['openReport', SHOW_IN_TESTING_ACTION], 'no Write unit tests on its own turn');
+			assert.deepStrictEqual(cards, [], 'no approval card');
+			assert.ok(api().outputLines().some((l) => l.includes('a unittests run started (rpcn-test')), 'the log line names the skill');
+			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), AUTHOR_PIPELINE, 'the pipeline is never changed');
+			// SHOW: the Testing view runs the file (never by itself before).
+			assert.strictEqual(api().pipelineTests.resultOf(vscode.Uri.file(testFile()), 2), undefined, 'not run by itself');
+			await withTestingBinary(async () => assertShownInTesting(t.id, testFile()));
+			// The file gone: no Show in Testing view.
+			fs.rmSync(testFile());
+			assert.deepStrictEqual(ids(turn()), ['openReport']);
+			// With text after it: the prompt is that text, the pipeline still named.
+			await view().newConversation();
+			const second = await hostsFor(testScript('pass'));
+			assert.strictEqual(await view().run('/unittests  with three orders'), 'done');
+			assert.deepStrictEqual([second.last!.requests[0].prompt, second.last!.requests[0].pipeline, second.last!.requests[0].unitTests], ['with three orders', 'x.yaml', true]);
+		});
+
+		test('EXISTING: with x_benthos_test.yaml there, /unittests says rpcn-test only runs it and still runs; the turn says so; the file unchanged; /test says nothing of it', async () => {
+			await built();
+			fs.writeFileSync(testFile(), UNIT_CASES);
+			await view().refreshStage();
+			assert.strictEqual(NOTE, 'x_benthos_test.yaml exists: rpcn-test only runs it and adds no cases');
+			assert.deepStrictEqual([state().testHint, state().unitTestsNote], [null, NOTE]);
+			await hostsFor(testScript('pass', { testCases: null, unitTests: '3 passed, 0 failed' }));
+			const from = api().outputLines().length;
+			assert.strictEqual(await view().run('/unittests'), 'done', JSON.stringify(state()));
+			const t = turn();
+			assert.strictEqual(t.testFileNote, NOTE);
+			assert.strictEqual(t.reportPreview?.unitTests, 'Unit tests: 3 passed, 0 failed · x_benthos_test.yaml');
+			assert.deepStrictEqual(t.files.map((f) => f.path), [REPORT], 'the test file is no row');
+			assert.strictEqual(fs.readFileSync(testFile(), 'utf8'), UNIT_CASES, 'unchanged');
+			assert.ok(api().outputLines().slice(from).includes(`Assistant: ${NOTE}.`), api().outputLines().slice(from).join('\n'));
+			assert.deepStrictEqual(ids(t), ['openReport', SHOW_IN_TESTING_ACTION]);
+			await hostsFor(testScript('pass', { testCases: null }));
+			assert.strictEqual(await view().run('/test'), 'done');
+			assert.strictEqual(turn().testFileNote, undefined, 'a /test turn says nothing of it');
+		});
+
+		test('BUILD_BUTTON: a clean build offers Write unit tests beside Test the pipeline; with a test file it says rpcn-test only runs it; it runs /unittests on that pipeline; lint failing: not shown', async () => {
+			await built(false);
+			const hosts = await hostsFor(authorScript({ workspace: ws }));
+			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+			const build = turn();
+			assert.deepStrictEqual(build.actions.filter((a) => a.id === 'testPipeline' || a.id === WRITE_UNIT_TESTS_ACTION),
+				[{ id: 'testPipeline', label: 'Test the pipeline', enabled: true, hint: null }, { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null }]);
+			fs.writeFileSync(testFile(), UNIT_CASES);
+			assert.deepStrictEqual(turn().actions.find((a) => a.id === WRITE_UNIT_TESTS_ACTION), { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: NOTE });
+			// The pipeline gone: both off, with /test's hint.
+			fs.renameSync(pipe(), `${pipe()}.away`);
+			assert.deepStrictEqual(turn().actions.filter((a) => a.id === 'testPipeline' || a.id === WRITE_UNIT_TESTS_ACTION).map((a) => [a.id, a.enabled, a.hint]),
+				[['testPipeline', false, NO_PIPELINE_TEST_HINT], [WRITE_UNIT_TESTS_ACTION, false, NO_PIPELINE_TEST_HINT]]);
+			fs.renameSync(`${pipe()}.away`, pipe());
+			fs.rmSync(testFile());
+			hosts.script = testScript('pass', { unitTests: '0 passed, 0 failed' });
+			await view().receive({ type: 'turnAction', turn: build.id, action: WRITE_UNIT_TESTS_ACTION });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 10_000), JSON.stringify(state().turns.map((x) => x.command)));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.pipeline, request.unitTests], ['rpcn-test', 'x.yaml', true]);
+			assert.strictEqual(request.sessionId, view().conversationSession, 'it resumes the conversation\'s session');
+			assert.deepStrictEqual([turn().command, turn().text], ['unittests', '/unittests']);
+			// Lint failing: no Write unit tests.
+			await view().newConversation();
+			resetWorkspace();
+			await built(false);
+			hosts.script = authorScript({ workspace: ws, rounds: [1, 1] });
+			assert.strictEqual(await view().run('/build'), 'done');
+			assert.deepStrictEqual(ids(turn()), ['openNote']);
+		});
+
+		test('START_CHIP: an attached pipeline offers Write unit tests beside Test it and Change it…; it runs /unittests on it; with a test file it says rpcn-test only runs it', async () => {
+			const own = path.join(ws, 'flows', 'a.yaml');
+			fs.mkdirSync(path.dirname(own), { recursive: true });
+			fs.writeFileSync(own, HAND_WRITTEN_PIPELINE);
+			const hosts = await hostsFor(testScript('pass', { pipeline: 'a', dir: 'flows', testCases: null }));
+			assert.strictEqual(await view().askAbout(vscode.Uri.file(own)), 'attached');
+			assert.deepStrictEqual(state().startChips.slice(-3).map((c) => [c.label, c.enabled, c.hint]), [['Change it…', true, null], ['Test it', true, null], ['Write unit tests', true, null]]);
+			fs.writeFileSync(path.join(ws, 'flows', 'a_benthos_test.yaml'), UNIT_CASES);
+			const note = existingTestsText('a_benthos_test.yaml');
+			assert.deepStrictEqual(state().startChips.at(-1), { id: 'unittests', label: 'Write unit tests', enabled: true, hint: note });
+			await view().refreshStage();
+			assert.strictEqual(state().unitTestsNote, note);
+			assert.strictEqual(await view().startChip('unittests'), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.pipeline, request.unitTests], ['rpcn-test', 'flows/a.yaml', true]);
+			assert.deepStrictEqual([turn().command, turn().text, turn().testFileNote], ['unittests', '/unittests', note]);
+			assert.deepStrictEqual(state().startChips, [], 'the start chips go once a run started');
+		});
+
+		test('CHANGE_CHIP: an ended /change turn offers Write unit tests beside /test; it runs /unittests on the changed pipeline', async () => {
+			const own = path.join(ws, 'flows', 'p.yaml');
+			fs.mkdirSync(path.dirname(own), { recursive: true });
+			fs.writeFileSync(own, CHANGE_PIPELINE);
+			const hosts = await hostsFor(changeScript({ dir: 'flows', workspace: ws }));
+			await view().askAbout(vscode.Uri.file(own));
+			approveWith = () => 'once';
+			assert.strictEqual(await view().run('/change drop test orders'), 'done', JSON.stringify(state()));
+			const change = turn();
+			assert.deepStrictEqual(change.chips.map((c) => [c.label, c.command, c.enabled, c.hint]), [['/test', 'test', true, null], [WRITE_UNIT_TESTS_LABEL, 'unittests', true, null]]);
+			hosts.script = testScript('pass', { pipeline: 'p', dir: 'flows' });
+			await view().receive({ type: 'runRequested', command: 'unittests', request: '/unittests', turn: change.id });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 10_000), JSON.stringify(state().turns.map((x) => x.command)));
+			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].pipeline, hosts.last!.requests[0].unitTests], ['rpcn-test', 'flows/p.yaml', true]);
+			assert.strictEqual(turn().command, 'unittests');
+		});
+
+		test('CARD_OFFER, NOT_RUN, CARD_NONE: a /test report with "Unit tests: not run" and no test file offers Write unit tests; once the file is there it goes; a report with counts: the line, no offer', async () => {
+			await built();
+			const hosts = await hostsFor(testScript('pass', { testCases: null, unitTests: 'not run' }));
+			assert.strictEqual(await view().run('/test'), 'done', JSON.stringify(state()));
+			const tested = turn();
+			assert.strictEqual(tested.reportPreview?.unitTests, unitTestsText('not run'));
+			assert.strictEqual(tested.reportPreview?.unitTests, 'Unit tests: not run');
+			assert.deepStrictEqual(tested.actions, [{ id: 'openReport', label: 'Open report', enabled: true, hint: null }, { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null }]);
+			hosts.script = testScript('pass', { testCases: UNIT_CASES, unitTests: '3 passed, 0 failed' });
+			await view().receive({ type: 'turnAction', turn: tested.id, action: WRITE_UNIT_TESTS_ACTION });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 10_000), JSON.stringify(state().turns.map((x) => x.command)));
+			assert.deepStrictEqual([hosts.last!.requests[0].pipeline, hosts.last!.requests[0].unitTests, turn().command], ['x.yaml', true, 'unittests']);
+			assert.deepStrictEqual(ids(state().turns[0]), ['openReport', SHOW_IN_TESTING_ACTION], 'the file is there now: no offer, Show in Testing view');
+			// NOT_RUN on a /unittests turn: the line, no offer.
+			await view().newConversation();
+			resetWorkspace();
+			await built();
+			hosts.script = testScript('pass', { testCases: null, unitTests: 'not run' });
+			assert.strictEqual(await view().run('/unittests'), 'done');
+			assert.strictEqual(turn().reportPreview?.unitTests, 'Unit tests: not run');
+			assert.deepStrictEqual(ids(turn()), ['openReport']);
+			// CARD_NONE: counts on a /test turn.
+			hosts.script = testScript('fail', { unitTests: '2 passed, 1 failed' });
+			assert.strictEqual(await view().run('/test'), 'done');
+			assert.strictEqual(turn().reportPreview?.unitTests, 'Unit tests: 2 passed, 1 failed · x_benthos_test.yaml');
+			assert.deepStrictEqual(ids(turn()), ['openReport', SHOW_IN_TESTING_ACTION]);
 		});
 	});
 
@@ -1985,7 +2219,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		/** Acceptance 1: a hand-written pipeline attached: Author ✓ (existing), Design and Test open, the start chips (story 14: with Change it…). */
 		const assertHandWritten = () => {
 			assert.deepStrictEqual(state().stage, { design: false, author: true, test: false });
-			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled]), [['describe', true], ['explain', true], ['change', true], ['test', true]]);
+			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled]), [['describe', true], ['explain', true], ['change', true], ['test', true], ['unittests', true]]);
 		};
 
 		teardown(async () => {
@@ -2017,8 +2251,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(s.attachment, { file: 'flows/a.yaml', name: 'a.yaml', hint: null });
 			assert.deepStrictEqual(s.stage, { design: false, author: true, test: false });
 			assert.strictEqual(s.folder, 'flows');
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test']);
-			assert.deepStrictEqual(s.startChips.map((c) => [c.label, c.enabled]), [['Describe this pipeline', true], ['Explain it', true], ['Change it…', true], ['Test it', true]]);
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test', 'unittests']);
+			assert.deepStrictEqual(s.startChips.map((c) => [c.label, c.enabled]), [['Describe this pipeline', true], ['Explain it', true], ['Change it…', true], ['Test it', true], ['Write unit tests', true]]);
 			assert.strictEqual(s.buildHint, NO_NOTE_BUILD_HINT, 'no note to build from');
 			assert.strictEqual(s.testHint, null, '/test tests the attached pipeline');
 			assert.deepStrictEqual(warnings, []);
@@ -2116,7 +2350,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			fs.writeFileSync(noteFile(), readyNote('a', 'ready', []));
 			await view().askAbout(vscode.Uri.file(pipe()));
 			assert.deepStrictEqual(state().stage, { design: true, author: true, test: false });
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test']);
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test', 'unittests']);
 			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT, 'story 14 BUILD_EXISTING: its pipeline exists: /change, not /build');
 			const hosts = await hostsFor([
 				{ emit: { type: 'question', id: 'q1', questions: EXISTING_NOTE_QUESTION } },
@@ -2182,7 +2416,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			await answerPicks();
 			assert.strictEqual(await done, 'done');
 			assert.ok(await waitFor(() => state().attachment?.name === 'b.yaml', 5_000), JSON.stringify(state().attachment));
-			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test'], 'the new attachment\'s start chips');
+			assert.deepStrictEqual(chipIds(), ['describe', 'explain', 'change', 'test', 'unittests'], 'the new attachment\'s start chips');
 		});
 
 		test('the attachment is masked like any other text; outside the folder: Describe and Explain off with the hint', async () => {
@@ -2193,7 +2427,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			const hosts = await hostsFor(explainScript());
 			assert.strictEqual(await view().askAbout(vscode.Uri.file(file)), 'attached');
 			assert.strictEqual(state().attachment?.file, file.startsWith(os.homedir() + path.sep) ? `~${file.slice(os.homedir().length)}` : file);
-			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled, c.hint]), [['describe', false, ATTACHMENT_OUTSIDE_HINT], ['explain', false, ATTACHMENT_OUTSIDE_HINT], ['change', false, ATTACHMENT_OUTSIDE_HINT], ['test', false, PIPELINE_OUTSIDE_HINT]]);
+			assert.deepStrictEqual(state().startChips.map((c) => [c.id, c.enabled, c.hint]), [['describe', false, ATTACHMENT_OUTSIDE_HINT], ['explain', false, ATTACHMENT_OUTSIDE_HINT], ['change', false, ATTACHMENT_OUTSIDE_HINT], ['test', false, PIPELINE_OUTSIDE_HINT], ['unittests', false, PIPELINE_OUTSIDE_HINT]]);
 			assert.strictEqual(state().attachment?.hint, ATTACHMENT_OUTSIDE_HINT, 'the composer shows it and keeps a plain message');
 			assert.strictEqual(await view().startChip('describe'), 'disabled');
 			assert.strictEqual(await view().run('what is it?'), 'disabled');
@@ -2289,8 +2523,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(t.steps.find((x) => x.label.startsWith('Lint round'))?.label, 'Lint round 1: flows/p.yaml');
 			assert.strictEqual(t.review, 'pending', 'Keep / Undo');
 			assert.deepStrictEqual(t.actions.map((a) => a.id), ['openGraph']);
-			// NO_DEVIATION: no note, no row: /test only.
-			assert.deepStrictEqual(t.chips, [{ label: '/test', command: 'test', enabled: true, hint: null }]);
+			// NO_DEVIATION: no note, no row: /test only (epic 9 story 2: and Write unit tests beside it).
+			assert.deepStrictEqual(t.chips, [{ label: '/test', command: 'test', enabled: true, hint: null }, { label: 'Write unit tests', command: 'unittests', enabled: true, hint: null }]);
 			assert.ok(api().outputLines().some((l) => l.startsWith('Assistant: a change run started (rpcn-author, ')), 'logged');
 			// Open graph opens the pipeline's graph.
 			await view().receive({ type: 'turnAction', turn: t.id, action: 'openGraph' });
@@ -2311,6 +2545,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(t.chips, [
 				{ label: UPDATE_NOTE_LABEL, command: 'design', enabled: true, hint: null, request: updateNoteRequest('flows/p.design.md') },
 				{ label: '/test', command: 'test', enabled: true, hint: null },
+				{ label: 'Write unit tests', command: 'unittests', enabled: true, hint: null },
 			]);
 			// UNDO: both files as they were.
 			assert.strictEqual(await view().undo(t.id), 'undone');
@@ -3818,7 +4053,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				];
 				assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
 				const build = turn();
-				assert.deepStrictEqual(build.actions.map((a) => [a.id, a.enabled]), [['openNote', true], ['testPipeline', true]], JSON.stringify(build));
+				assert.deepStrictEqual(build.actions.map((a) => [a.id, a.enabled]), [['openNote', true], ['testPipeline', true], ['writeUnitTests', true]], JSON.stringify(build));
 				assert.ok(!fs.existsSync(path.join(tmp, 'leftover')), 'the temporary folder was emptied as the run started');
 				await view().receive({ type: 'turnAction', turn: build.id, action: 'testPipeline' });
 				assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 60_000), JSON.stringify(state()));
@@ -3843,6 +4078,53 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				await assistant().setAccessForTest({ binary });
 				await authorPanels();
 			}
+		});
+
+		test('epic 9 story 2 NEW_FILE, SHOW (fake model): on a built pipeline with no test file, Write unit tests runs rpcn-test asking for its unit tests: the test file written with no card and run; the line says how its cases ran; Show in Testing view runs it there', async () => {
+			await withTestingBinary(async (bin) => {
+				await assistant().setAccessForTest({ binary: { kind: 'ok', path: bin, version: '4.112.0', invocation: [bin] } });
+				const x = path.join(ws, 'x.yaml');
+				const testFile = path.join(ws, 'x_benthos_test.yaml');
+				const yaml = 'input:\n  stdin: {}\npipeline:\n  processors:\n    - mapping: \'root = this\'\noutput:\n  stdout: {}\n';
+				try {
+					fs.writeFileSync(path.join(ws, 'x.design.md'), readyNote('x', 'ready', []));
+					fakeApi.turns = [
+						// The build (run 1): a clean lint, so the turn offers Write unit tests.
+						{ tool: 'Write', input: { file_path: x, content: yaml } },
+						{ tool: 'mcp__rpcn__rpcn_lint', input: { files: ['x.yaml'] } },
+						{ text: 'Built x.yaml.' },
+						// Write unit tests (run 2, resuming the session).
+						{ tool: 'Write', input: { file_path: testFile, content: UNIT_CASES } },
+						{ tool: 'mcp__rpcn__rpcn_test', input: { target: 'x.yaml' } },
+						{ tool: 'Write', input: { file_path: path.join(ws, 'x.test-report.md'), content: testReport('pass', [], 'ready', 'x', '3 passed, 0 failed') } },
+						{ text: 'The unit tests pass: 3 passed, 0 failed.' },
+					];
+					await view().refreshStage();
+					assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
+					const build = turn();
+					assert.ok(build.actions.some((a) => a.id === WRITE_UNIT_TESTS_ACTION && a.enabled && a.hint === null), JSON.stringify(build.actions));
+					await view().receive({ type: 'turnAction', turn: build.id, action: WRITE_UNIT_TESTS_ACTION });
+					assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 60_000), JSON.stringify(state()));
+					const t = turn();
+					assert.deepStrictEqual([t.command, t.skill, t.outcome], ['unittests', 'rpcn-test', 'done'], JSON.stringify(t));
+					assert.deepStrictEqual(cards, [], 'no approval card: a new test file needs none');
+					assert.deepStrictEqual([3, 4, 5].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false, false], JSON.stringify([...fakeApi.results]));
+					const ran = fakeApi.results.get(toolUseId(4));
+					assert.ok(ran && /\\?"command\\?":\s*\\?"test\\?"/.test(ran.text) && /\\?"ok\\?":\s*true/.test(ran.text), `rpcn_test ran on the binary: ${JSON.stringify(ran)}`);
+					const body = fakeApi.mainCalls.at(-1)!.body;
+					assert.ok(body.includes('Use the rpcn-test skill (rpcn-skills:rpcn-test)') && body.includes('Write and run the `rpk connect test` unit tests of the pipeline `x.yaml`'), 'the prompt names the skill and asks for the unit tests');
+					assert.ok(!body.includes('Test the pipeline `x.yaml`.'), 'not /test\'s lead');
+					assert.strictEqual(fs.readFileSync(testFile, 'utf8'), UNIT_CASES, 'the test file written');
+					assert.deepStrictEqual(t.reportPreview, { file: 'x.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0, unitTests: 'Unit tests: 3 passed, 0 failed · x_benthos_test.yaml' });
+					assert.deepStrictEqual(t.actions.map((a) => a.id), ['openReport', SHOW_IN_TESTING_ACTION]);
+					assert.strictEqual(fs.readFileSync(x, 'utf8'), yaml, 'the pipeline unchanged');
+					await assertShownInTesting(t.id, testFile);
+					assertNoLeak();
+				} finally {
+					await assistant().setAccessForTest({ binary });
+					await authorPanels();
+				}
+			});
 		});
 
 		test('story 9 FAIL, NO_PIPELINE_EDIT, SAMPLES_PANEL, OUTSIDE_TMP (fake model): Writes and Edits of x.yaml and a .blobl denied; the panel\'s samples denied; /tmp denied; the report fails with 2 changes', async () => {
@@ -4004,7 +4286,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				], JSON.stringify(t.files));
 				assert.strictEqual(t.skippedEdits, 1);
 				assert.deepStrictEqual(t.steps.filter((x) => x.label.startsWith('Lint round')).map((x) => [x.label, x.mark]), [['Lint round 1: flows/p.yaml', 'ok']], JSON.stringify(t.steps));
-				assert.deepStrictEqual(t.chips.map((c) => c.label), [UPDATE_NOTE_LABEL, '/test']);
+				assert.deepStrictEqual(t.chips.map((c) => c.label), [UPDATE_NOTE_LABEL, '/test', 'Write unit tests']);
 				// UNDO: every file as it was, the new mapping gone.
 				assert.strictEqual(await view().undo(t.id), 'undone');
 				assert.ok(fs.readFileSync(yaml).equals(before), 'the pipeline byte-identical');

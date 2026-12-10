@@ -2,8 +2,9 @@
 // its one button) and the "Skills: local copy" line; then the turns, oldest first, the latest with what
 // its run needs now (`live`) and the run's error line (story 8.3: and after it, `turnPanel`: the
 // unreachable state's panel). An error with no turn to hold it stands alone. Story 13: an attached pipeline's
-// start chips (Describe this pipeline, Explain it, Test it) after the turns, while no run went on it. Story 14:
-// Change it… puts `/change ` in the composer (the request is typed there).
+// start chips (Describe this pipeline, Explain it, Test it; epic 9 story 2: Write unit tests, its hint as a tooltip
+// even while on) after the turns, while no run went on it. Story 14: Change it… puts `/change ` in the composer (the
+// request is typed there).
 
 import type { ReactNode } from 'react';
 import { ATTACHED_EMPTY_TEXT, type AssistantCommand, type AssistantStateMessage, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';

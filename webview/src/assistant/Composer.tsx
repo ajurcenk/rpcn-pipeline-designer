@@ -10,7 +10,9 @@
 // (no pipeline: "Build the pipeline first (/build)"), and `/test` alone sends (the stage's pipeline). Story 13:
 // the attached pipeline's chip above the box (its name; × posts `detach`, off while a run goes); a message
 // with no command then explains the pipeline (the host decides). Story 14: `/change` in the list; its hint is the
-// state's (no attached pipeline: "Attach a pipeline first …"), and it sends only with a request after it.
+// state's (no attached pipeline: "Attach a pipeline first …"), and it sends only with a request after it. Epic 9,
+// story 2: `/unittests` in the list, off with `/test`'s hint and sent alone as `/test` is; with the pipeline's test
+// file there, its line and the hint row say rpcn-test only runs it (the state's `unitTestsNote`; it still sends).
 
 import { useState, type KeyboardEvent } from 'react';
 import {
@@ -35,10 +37,10 @@ export function sendable(text: string, hints: Readonly<Record<AssistantCommand, 
 	const parsed = parseCommand(text);
 	const command = parsed.command ?? 'design';
 	const hint = hints[command];
-	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test'), hint };
+	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test' || command === 'unittests'), hint };
 }
 
-export function Composer({ text, setText, busy, model, buildHint, testHint, changeHint, attachment = null, post }: {
+export function Composer({ text, setText, busy, model, buildHint, testHint, changeHint, unitTestsNote = null, attachment = null, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
 	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly buildHint?: string | null;
@@ -46,6 +48,8 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 	readonly testHint?: string | null;
 	/** Story 14: why `/change` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly changeHint?: string | null;
+	/** Epic 9, story 2: what `/unittests` says while on (the pipeline's test file is there); `null`: nothing. */
+	readonly unitTestsNote?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
 	readonly model?: string;
 	/** Story 13: the attached pipeline (`null`: none). */
@@ -61,6 +65,8 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 	// Story 13: a plain message explains the attachment: not while it has a hint (gone, outside the folder).
 	const plain = parseCommand(text).command === null;
 	const send = attachment?.hint && plain ? { command: 'design' as const, ok: false, hint: attachment.hint } : sendable(text, hints);
+	// Epic 9, story 2: `/unittests` on a pipeline with its test file: it sends, and says rpcn-test only runs it.
+	const note = send.command === 'unittests' && send.hint === null ? unitTestsNote : null;
 
 	const change = (value: string) => {
 		setText(value);
@@ -134,7 +140,7 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 							}}
 						>
 							<span className="rpcn-assistant-command-name">/{c}</span>
-							<span className="rpcn-assistant-command-description">{hints[c] ?? COMMAND_DESCRIPTIONS[c]}</span>
+							<span className="rpcn-assistant-command-description">{hints[c] ?? (c === 'unittests' && unitTestsNote ? unitTestsNote : COMMAND_DESCRIPTIONS[c])}</span>
 						</li>
 					))}
 				</ul>
@@ -165,6 +171,7 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 						</button>
 					) : null}
 					{send.hint ? <span className="rpcn-assistant-hint" role="status">{send.hint}</span> : null}
+					{note ? <span className="rpcn-assistant-hint" role="status">{note}</span> : null}
 				</span>
 				{busy ? (
 					<button type="button" className="rpcn-assistant-stop" onClick={() => post({ type: 'stopRequested' })}>{STOP_LABEL}</button>

@@ -96,6 +96,15 @@
 // the chips Update the design note (only when the turn added a Deviations row) and /test. `/build` on a note
 // whose pipeline exists does not run: `PIPELINE_EXISTS_BUILD_HINT`.
 //
+// Epic 9, story 2 (write unit tests): `/unittests` runs rpcn-test on the pipeline as `/test` does (the same pipeline,
+// hint, rules and report card; the request's `unitTests` asks for the `rpk connect test` unit tests). Write unit tests
+// is a clean build turn's button (beside Test the pipeline, as it is on or off), a start chip, a `/change` turn's chip,
+// and a Test turn's report card action while its Summary says `Unit tests: not run` and the pipeline has no test file.
+// With a test file there (`testFileOf`), each says rpcn-test only runs it and adds no cases (`existingTestsText`), and
+// so does the `/unittests` turn; the run still goes. The report card shows the Summary's unit-test line; a Test or
+// `/unittests` turn whose test file is there offers Show in Testing view (the Testing view, running that file through
+// the tests adapter's `runFile`; never by itself).
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -109,6 +118,7 @@ import {
 	ASK_ASSISTANT_COMMAND, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, START_CHIP_IDS, START_CHIP_LABELS, type AssistantAttachmentView, type AssistantMode, type AssistantStartChipId, type AssistantStartChipView,
 	askedText, BUILD_BLOCKED_HINT, capDetail, capQa, droppedStepsText, MAX_DECISIONS, SHELL_LABEL, COMMAND_HINTS, MAX_QA, formatDuration, COMMAND_SKILLS, isPick, MAX_REPLY_CHARS, MAX_REQUEST_CHARS, MAX_STEPS, MAX_TURNS, OPEN_NOTE_ACTION, OPEN_NOTE_LABEL, orderOptions, parseAssistantWebviewMessage, parseCommand,
 	undoLaterEditsText, lintRoundLabel, MAX_DEVIATIONS, MAX_LINT_REVISIONS, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, OPEN_GRAPH_ACTION, OPEN_GRAPH_LABEL, OPEN_PIPELINE_ACTION, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_ACTION, SHOW_PROBLEMS_LABEL,
+	existingTestsText, SHOW_IN_TESTING_ACTION, SHOW_IN_TESTING_LABEL, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
 	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
 	type AssistantActionView, type AssistantReportPreviewView,
 	type AssistantAccess as AccessState, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantChipView, type AssistantCommand, type AssistantFileView, type AssistantOutcome, type AssistantReview, type AssistantStepView, type AssistantStepApproval,
@@ -119,6 +129,7 @@ import { errorText } from '../../shared/errorText';
 import { addedDeviations, designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions, type DeviationRow, type OpenDecision } from '../../core/designNote';
 import { isRedpandaConnectConfig } from '../../core/detection';
 import { testReportOf, type TestReportSummary } from '../../core/testReport';
+import { testFileOf } from '../../core/testCases';
 import { legacySamplesFileName, parseTestSamples } from '../../core/samples';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
 import { findStageNote, noteName, noteOfFile, NO_STAGE, stageOfNote, stageOfPipeline } from './assistantStage';
@@ -341,6 +352,27 @@ export function isPipelineFileName(name: string): boolean {
 	return /^[^.].*\.ya?ml$/.test(name) && !/_benthos_test\.ya?ml$/.test(name) && !/\.resources\.ya?ml$/.test(name);
 }
 
+/** Epic 9, story 2: whether a turn runs rpcn-test on a pipeline (`/test`, `/unittests`). */
+function isTestCommand(command: AssistantCommand): boolean {
+	return command === 'test' || command === 'unittests';
+}
+
+/** Epic 9, story 2: the pipeline's test file, when it is on disk (`<dir>/<name>_benthos_test.<its extension>`). */
+export function existingTestFile(pipeline: string | undefined): string | undefined {
+	const file = pipeline ? testFileOf(pipeline) : undefined;
+	try {
+		return file && fs.statSync(file).isFile() ? file : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Epic 9, story 2: Write unit tests' and `/unittests`' words for a pipeline whose test file is there; `null`: none there. */
+export function existingTestsHint(pipeline: string | undefined): string | null {
+	const file = existingTestFile(pipeline);
+	return file ? existingTestsText(path.basename(file)) : null;
+}
+
 /** Story 9: a pipeline's test report (`<dir>/<name>.test-report.md` for `<dir>/<name>.yaml`/`.yml`). */
 export function reportOfPipeline(pipeline: string): string {
 	return path.join(path.dirname(path.resolve(pipeline)), `${path.basename(pipeline).replace(/\.ya?ml$/, '')}.test-report.md`);
@@ -455,6 +487,8 @@ interface Turn {
 	lintClean: boolean;
 	/** Story 9: the pipeline a test turn tests (absolute). */
 	testPipeline: string | undefined;
+	/** Epic 9, story 2: a `/unittests` turn's pipeline had its test file as the turn started (rpcn-test only runs it). */
+	testFileExisted: boolean;
 	/** Story 13: a describe or explain turn on the attached pipeline (`undefined`: neither). */
 	readonly mode: AssistantMode | undefined;
 	/** Story 13: a describe turn's pipeline (absolute) and its bytes as the turn started (`null`: unreadable). */
@@ -496,6 +530,8 @@ export interface AssistantViewOptions {
 	readonly skills?: Pick<AssistantSkills, 'latestCopy' | 'onDidChange' | 'recordUse'>;
 	/** Story 73: adds the `samples@1` inputs beside a pipeline to its mappings' Test mapping samples; absent: no such action. */
 	readonly addTestSamples?: (pipeline: vscode.Uri) => Promise<unknown>;
+	/** Epic 9, story 2: runs a test file in the Testing view (the tests adapter's `runFile`); absent: no Show in Testing view. */
+	readonly unitTests?: { readonly runFile: (testFile: vscode.Uri) => Promise<unknown> };
 }
 
 /** Test seam: the access, plus the binary state and the workspace folder a request sees (`null`: back to the real one). */
@@ -653,8 +689,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	private diskNote: string | undefined;
 	private stageLookedUp = false;
 	/** Story 6: the stage as last computed (`computeStage`). */
-	private stageCache: { readonly stage: AssistantStageView; readonly buildHint: string | null; readonly testHint: string | null; readonly folder: string | undefined } = {
-		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint: NO_PIPELINE_TEST_HINT, folder: undefined,
+	private stageCache: {
+		readonly stage: AssistantStageView; readonly buildHint: string | null; readonly testHint: string | null; readonly unitTestsNote: string | null; readonly folder: string | undefined;
+	} = {
+		stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint: NO_PIPELINE_TEST_HINT, unitTestsNote: null, folder: undefined,
 	};
 	private stageSeq = 0;
 	/** The latest stage lookup (`refreshStage`); an overtaken one waits for it. */
@@ -852,12 +890,16 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return [];
 		}
 		const hint = this.attachHint();
-		const hints: Readonly<Record<AssistantStartChipId, string | null>> = { describe: hint, explain: hint, change: hint, test: this.testHintOf(this.attachment) };
-		return START_CHIP_IDS.map((id) => ({ id, label: START_CHIP_LABELS[id], enabled: hints[id] === null, hint: hints[id] === null ? null : this.mask(hints[id]!) }));
+		const testHint = this.testHintOf(this.attachment);
+		const hints: Readonly<Record<AssistantStartChipId, string | null>> = { describe: hint, explain: hint, change: hint, test: testHint, unittests: testHint };
+		// Epic 9, story 2: Write unit tests on a pipeline with its test file stays on, and says rpcn-test only runs it.
+		const words = (id: AssistantStartChipId) => hints[id] ?? (id === 'unittests' ? existingTestsHint(this.attachment) : null);
+		return START_CHIP_IDS.map((id) => ({ id, label: START_CHIP_LABELS[id], enabled: hints[id] === null, hint: ((w) => (w === null ? null : this.mask(w)))(words(id)) }));
 	}
 
 	/**
-	 * Story 13: a start chip: Describe (a describe run), Explain (an explain run), Test (`/test` on the attachment).
+	 * Story 13: a start chip: Describe (a describe run), Explain (an explain run), Test (`/test` on the attachment;
+	 * epic 9 story 2: Write unit tests, `/unittests` on it).
 	 * Story 14: Change it… needs the request typed (the webview puts `/change ` in the composer): nothing runs.
 	 */
 	async startChip(chip: AssistantStartChipId): Promise<AssistantRunOutcome> {
@@ -867,7 +909,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (chip === 'change') {
 			return 'empty';
 		}
-		return chip === 'test' ? this.run('/test', 'test') : this.run(START_CHIP_LABELS[chip], 'design', undefined, { mode: chip, prompt: '' });
+		return chip === 'test' ? this.run('/test', 'test') : chip === 'unittests' ? this.run('/unittests', 'unittests')
+			: this.run(START_CHIP_LABELS[chip], 'design', undefined, { mode: chip, prompt: '' });
 	}
 
 	get visible(): boolean {
@@ -1034,12 +1077,24 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 	private turnView(t: Turn): AssistantTurnView {
 		const view = this.maskedTurn(t);
 		// Story 9: Test the pipeline's state as of now, from the pipeline the run would test (`turnPipeline`).
-		const actions = view.actions.some((a) => a.id === TEST_PIPELINE_ACTION) ? view.actions.map((a) => {
-			if (a.id !== TEST_PIPELINE_ACTION) {
-				return a;
+		// Epic 9, story 2: Write unit tests' too (with a test file there, it says rpcn-test only runs it; a report card's
+		// offer goes once the file is there), and Show in Testing view only while the test file is there.
+		const live = (id: string) => id === TEST_PIPELINE_ACTION || id === WRITE_UNIT_TESTS_ACTION || id === SHOW_IN_TESTING_ACTION;
+		const actions = view.actions.some((a) => live(a.id)) ? view.actions.flatMap((a) => {
+			if (!live(a.id)) {
+				return [a];
 			}
-			const hint = this.testHintOf(this.turnPipeline(t.id));
-			return { ...a, enabled: hint === null, hint: hint === null ? null : this.mask(hint) };
+			if (a.id === SHOW_IN_TESTING_ACTION) {
+				return existingTestFile(t.testPipeline) ? [a] : [];
+			}
+			const pipeline = this.turnPipeline(t.id);
+			const existing = a.id === WRITE_UNIT_TESTS_ACTION ? existingTestsHint(pipeline) : null;
+			if (existing !== null && t.command !== 'build') {
+				return [];
+			}
+			const hint = this.testHintOf(pipeline);
+			const words = hint ?? existing;
+			return [{ ...a, enabled: hint === null, hint: words === null ? null : this.mask(words) }];
 		}) : view.actions;
 		return { ...view, actions, ...this.times(t), approvals: this.approvalsOf(t) };
 	}
@@ -1090,6 +1145,9 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			}
 			const testHint = this.testHintOf(t.pipelineFile);
 			chips.push({ label: '/test', command: 'test', enabled: testHint === null, hint: testHint === null ? null : this.mask(testHint) });
+			// Epic 9, story 2: Write unit tests beside /test (with a test file there: on, and saying rpcn-test only runs it).
+			const words = testHint ?? existingTestsHint(t.pipelineFile);
+			chips.push({ label: WRITE_UNIT_TESTS_LABEL, command: 'unittests', enabled: testHint === null, hint: words === null ? null : this.mask(words) });
 		}
 		const notePreview: AssistantNotePreviewView | null = note ? {
 			file: this.mask(note.file),
@@ -1118,24 +1176,38 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			}
 			// Story 9: a clean build: Test the pipeline (a test turn on this turn's pipeline).
 			// Its enabled state and hint are set as the turn is posted (`turnView`).
+			// Epic 9, story 2: and Write unit tests beside it (both set as the turn is posted).
 			if (t.command === 'build' && t.outcome === 'done' && t.lintFailing === null && t.lintClean) {
-				actions.push({ id: TEST_PIPELINE_ACTION, label: TEST_PIPELINE_LABEL, enabled: true, hint: null });
+				actions.push({ id: TEST_PIPELINE_ACTION, label: TEST_PIPELINE_LABEL, enabled: true, hint: null }, { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null });
 			}
 		}
-		// Story 9: a test turn's report card, and Open report.
-		const report = t.command === 'test' && t.review !== 'undone' && t.reportFile && t.report ? t.report : null;
+		// Story 9: a test turn's report card, and Open report (epic 9 story 2: a `/unittests` turn's too).
+		const report = isTestCommand(t.command) && t.review !== 'undone' && t.reportFile && t.report ? t.report : null;
+		// Epic 9, story 2: the pipeline's test file, when it is there (the unit-test line names it; Show in Testing view).
+		const testFile = isTestCommand(t.command) && t.review !== 'undone' ? existingTestFile(t.testPipeline) : undefined;
 		const reportPreview: AssistantReportPreviewView | null = report && t.reportFile ? {
 			file: this.mask(path.relative(t.workspace, t.reportFile).split(path.sep).join('/')),
 			verdict: report.verdict,
 			status: report.status === null ? null : capQa(this.mask(report.status)),
 			proposedChanges: report.proposedChanges,
+			...(report.unitTests !== undefined ? {
+				unitTests: this.mask(unitTestsText(report.unitTests, testFile ? path.relative(t.workspace, testFile).split(path.sep).join('/') : undefined)),
+			} : {}),
 		} : null;
 		if (ended && reportPreview) {
 			actions.push({ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null });
-			// Story 73: rpcn-test's samples into each mapping's Test mapping samples, when its file is valid `samples@1`.
-			if (this.options.addTestSamples && hasTestSamples(t.testPipeline)) {
-				actions.push({ id: ADD_TEST_SAMPLES_ACTION, label: ADD_TEST_SAMPLES_LABEL, enabled: true, hint: null });
+			// Epic 9, story 2: a Test turn whose unit tests did not run, on a pipeline with no test file: Write unit tests.
+			if (t.command === 'test' && report?.unitTests === 'not run' && !testFile) {
+				actions.push({ id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null });
 			}
+		}
+		// Epic 9, story 2: the test file in the Testing view (never run by itself).
+		if (ended && testFile && this.options.unitTests) {
+			actions.push({ id: SHOW_IN_TESTING_ACTION, label: SHOW_IN_TESTING_LABEL, enabled: true, hint: null });
+		}
+		// Story 73: rpcn-test's samples into each mapping's Test mapping samples, when its file is valid `samples@1`.
+		if (ended && reportPreview && this.options.addTestSamples && hasTestSamples(t.testPipeline)) {
+			actions.push({ id: ADD_TEST_SAMPLES_ACTION, label: ADD_TEST_SAMPLES_LABEL, enabled: true, hint: null });
 		}
 		const view = {
 			id: t.id,
@@ -1178,6 +1250,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			reportPreview,
 			...(t.mode ? { mode: t.mode } : {}),
 			...(t.skippedEdits > 0 ? { skippedEdits: t.skippedEdits } : {}),
+			// Epic 9, story 2: a `/unittests` turn on a pipeline whose test file was there: rpcn-test only ran it.
+			...(t.command === 'unittests' && t.testFileExisted && t.testPipeline ? { testFileNote: this.mask(existingTestsText(path.basename(testFileOf(t.testPipeline) ?? ''))) } : {}),
 		};
 		t.view = view;
 		return view;
@@ -1270,20 +1344,26 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		// Story 13: an attached pipeline's own files set the stage (its note, if any, for `/build`).
 		const attached = this.attachment;
 		if (attached) {
+			const testHint = this.testHintOf(attached);
 			this.stageCache = {
-				stage: stageOfPipeline(attached, readText), buildHint: this.noteBuildHint(noteOfFile(attached)), testHint: this.testHintOf(attached), folder: path.dirname(attached),
+				stage: stageOfPipeline(attached, readText), buildHint: this.noteBuildHint(noteOfFile(attached)), testHint,
+				unitTestsNote: testHint === null ? existingTestsHint(attached) : null, folder: path.dirname(attached),
 			};
 			return;
 		}
 		const note = this.stageNote();
 		const text = note ? readText(note) : null;
-		const testHint = this.testHintOf(this.stagePipeline());
+		const pipeline = this.stagePipeline();
+		const testHint = this.testHintOf(pipeline);
+		// Epic 9, story 2: `/unittests` on a pipeline whose test file is there says rpcn-test only runs it.
+		const unitTestsNote = testHint === null ? existingTestsHint(pipeline) : null;
 		this.stageCache = note && text !== null ? {
 			stage: stageOfNote(note, (file) => (file === note ? text : readText(file))),
 			buildHint: this.noteBuildHint(note),
 			testHint,
+			unitTestsNote,
 			folder: path.dirname(note),
-		} : { stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint, folder: undefined };
+		} : { stage: NO_STAGE, buildHint: NO_NOTE_BUILD_HINT, testHint, unitTestsNote, folder: undefined };
 	}
 
 	/** Story 6: the note that sets the stage: this conversation's latest (not undone, still on disk), else the workspace's. */
@@ -1377,7 +1457,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const access = this.access();
 		const folder = this.workspaceFolder();
 		// Story 6: the stage from the latest note (this conversation's, else the workspace's), its folder the strip's (as last looked up).
-		const { stage, buildHint, testHint } = this.stageCache;
+		const { stage, buildHint, testHint, unitTestsNote } = this.stageCache;
 		const strip = this.stageCache.folder ?? folder;
 		const settings = this.options.access.settings();
 		const failure = this.options.access.failure;
@@ -1406,6 +1486,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			buildHint: buildHint === null ? null : this.mask(buildHint),
 			testHint: testHint === null ? null : this.mask(testHint),
 			changeHint: ((h) => (h === null ? null : this.mask(h)))(this.changeHint()),
+			unitTestsNote: unitTestsNote === null ? null : this.mask(unitTestsNote),
 			questions,
 			error: this.error === null ? null : this.mask(this.error),
 			model: this.mask(settings.model),
@@ -1562,7 +1643,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			this.post();
 			return Promise.resolve('disabled');
 		}
-		if (!parsed.rest && cmd !== 'build' && cmd !== 'test') {
+		if (!parsed.rest && cmd !== 'build' && !isTestCommand(cmd)) {
 			return Promise.resolve('empty');
 		}
 		if (COMMAND_HINTS[cmd] !== null) {
@@ -1592,7 +1673,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			}
 		}
 		// Story 9: the state's test hint, from the stage's pipeline as it is on disk now (a turn's: its own pipeline).
-		if (cmd === 'test') {
+		// Epic 9, story 2: `/unittests` as `/test`.
+		if (isTestCommand(cmd)) {
 			let hint: string | null;
 			if (fromTurn !== undefined) {
 				hint = this.testHintOf(this.turnPipeline(fromTurn));
@@ -1647,10 +1729,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 		// Story 9: a test runs on the stage's pipeline (a turn's: its own), in the workspace folder the agent writes in.
 		// Story 13: a describe or explain run, on the attached pipeline (story 14: and a change run).
+		// Epic 9, story 2: `/unittests` takes its pipeline as `/test` does.
 		const changing = command === 'change';
-		const pipeline = command === 'test' ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined || changing ? this.attachment : undefined;
-		if ((command === 'test' || mode !== undefined || changing) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
-			this.options.log(mode !== undefined || changing ? `Assistant: ${mode ?? 'change'} has no attached pipeline in the workspace folder.` : 'Assistant: /test has no pipeline in the workspace folder to test.');
+		const testing = isTestCommand(command);
+		const pipeline = testing ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined || changing ? this.attachment : undefined;
+		if ((testing || mode !== undefined || changing) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
+			this.options.log(mode !== undefined || changing ? `Assistant: ${mode ?? 'change'} has no attached pipeline in the workspace folder.` : `Assistant: /${command} has no pipeline in the workspace folder to test.`);
 			this.post();
 			return 'disabled';
 		}
@@ -1665,6 +1749,13 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 		if (mode === undefined && !changing) {
 			turn.testPipeline = pipeline;
+		}
+		// Epic 9, story 2: a `/unittests` turn on a pipeline whose test file is there (rpcn-test only runs it).
+		if (command === 'unittests') {
+			turn.testFileExisted = existingTestFile(pipeline) !== undefined;
+			if (turn.testFileExisted && pipeline) {
+				this.options.log(`Assistant: ${this.mask(existingTestsText(path.basename(testFileOf(pipeline) ?? '')))}.`);
+			}
 		}
 		// Story 14: a change turn's pipeline and its note (the Deviations rows it adds, its Open graph and /test).
 		if (changing && pipeline) {
@@ -1734,6 +1825,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
 				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : changing ? { mode: 'change' as const } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+				...(command === 'unittests' ? { unitTests: true } : {}),
 			}, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
@@ -1782,7 +1874,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			id: `t${++this.turnSeq}`, command, text, skill: mode === 'explain' ? '' : COMMAND_SKILLS[command], model, mode, describedPipeline: undefined, describedBefore: null, pipelineUnchanged: false, workspace, steps: [], reply: '', snapshots: new Map(), written: new Set(), createdFolders: new Set(), decisions: new Map(),
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
 			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
-			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, reportFile: undefined, report: null,
+			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, testFileExisted: false, reportFile: undefined, report: null,
 			editCards: 0, skippedEdits: 0,
 		};
 		this.turns.push(turn);
@@ -2024,7 +2116,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 					this.readNote(turn);
 				}
 				// Story 9: the tested pipeline's report a test turn wrote: its card (another pipeline's report: none).
-				if (turn.command === 'test' && turn.testPipeline && path.resolve(event.path) === reportOfPipeline(turn.testPipeline) && isInside(turn.workspace, event.path)) {
+				if (isTestCommand(turn.command) && turn.testPipeline && path.resolve(event.path) === reportOfPipeline(turn.testPipeline) && isInside(turn.workspace, event.path)) {
 					turn.reportFile = event.path;
 					this.readReport(turn);
 				}
@@ -2499,7 +2591,10 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		}
 	}
 
-	/** Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph; story 9: Test the pipeline, Open report; story 73: Add test samples to Test mapping). */
+	/**
+	 * Story 8.12: a next-step button (Open note; story 8.7: Open pipeline, Show problems, Open graph; story 9: Test the pipeline, Open report;
+	 * story 73: Add test samples to Test mapping; epic 9 story 2: Write unit tests, Show in Testing view).
+	 */
 	async turnAction(turnId: string, action: string): Promise<void> {
 		const turn = this.turn(turnId);
 		if (!turn || turn.review === 'undone') {
@@ -2521,7 +2616,18 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			await this.run('/test', 'test', turn.id);
 		} else if (action === OPEN_REPORT_ACTION && turn.reportFile && fs.existsSync(turn.reportFile)) {
 			await vscode.window.showTextDocument(vscode.Uri.file(turn.reportFile), { preview: false });
-		} else if (action === ADD_TEST_SAMPLES_ACTION && turn.command === 'test' && turn.testPipeline && this.options.addTestSamples) {
+		} else if (action === WRITE_UNIT_TESTS_ACTION && (turn.command === 'build' || turn.command === 'test')) {
+			// Epic 9, story 2: a `/unittests` turn on this turn's pipeline.
+			await this.run('/unittests', 'unittests', turn.id);
+		} else if (action === SHOW_IN_TESTING_ACTION && isTestCommand(turn.command) && this.options.unitTests) {
+			// Epic 9, story 2: the Testing view, running the turn's test file (only while it is there).
+			const file = existingTestFile(turn.testPipeline);
+			if (file) {
+				this.options.log(`Assistant: Show in Testing view: running ${this.mask(path.relative(turn.workspace, file).split(path.sep).join('/'))}.`);
+				await vscode.commands.executeCommand('workbench.view.testing.focus');
+				await this.options.unitTests.runFile(vscode.Uri.file(file));
+			}
+		} else if (action === ADD_TEST_SAMPLES_ACTION && isTestCommand(turn.command) && turn.testPipeline && this.options.addTestSamples) {
 			// Story 73: never automatic; the samples' own messages say what was added.
 			await this.options.addTestSamples(vscode.Uri.file(turn.testPipeline));
 		}

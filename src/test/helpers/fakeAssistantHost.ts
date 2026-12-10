@@ -160,11 +160,12 @@ export function authorScript(options: {
 /**
  * Story 9: a test report as rpcn-test writes one (`test-report@2`; the sections shortened): `verdict` on
  * the Summary's `**Verdict:**` line (`null`: no such line), one numbered Proposed changes item per entry
- * of `changes` (each with its cause and a `diff` block), the header's `status`.
+ * of `changes` (each with its cause and a `diff` block), the header's `status`. Epic 9, story 2: `unitTests`, the
+ * Summary's `- Unit tests: <unitTests>` line (`3 passed, 0 failed`, `not run`; absent: no such line).
  */
-export function testReport(verdict: string | null, changes: readonly string[] = [], status = 'ready', pipeline = 'x'): string {
+export function testReport(verdict: string | null, changes: readonly string[] = [], status = 'ready', pipeline = 'x', unitTests?: string): string {
 	const items = changes.length === 0 ? 'None.' : changes.map((c, i) => `${i + 1}. ${c}\n   Cause: it fails.\n\n\`\`\`diff\n--- a/${pipeline}.yaml\n+++ b/${pipeline}.yaml\n@@ -1,1 +1,1 @@\n-1. not an item\n+2. not an item\n\`\`\``).join('\n\n');
-	return `---\nartifact: test-report\nformat: test-report@2\npipeline: ${pipeline}\nstatus: ${status}\nproduced_by: rpcn-test@0.1.0\nrpcn_version: 4.112.0\ninputs:\n  - file: ${pipeline}.yaml\n    sha256: 0000\nupdated: 2026-12-01\n---\n\n# ${pipeline}: test report\n\n## Summary\n\n${verdict === null ? '' : `**Verdict:** ${verdict}\n`}\n- Lint: 0 errors\n- Proposed changes: ${changes.length}\n\n## Lint\n\n0 errors.\n\n## Proposed changes\n\n${items}\n`;
+	return `---\nartifact: test-report\nformat: test-report@2\npipeline: ${pipeline}\nstatus: ${status}\nproduced_by: rpcn-test@0.1.0\nrpcn_version: 4.112.0\ninputs:\n  - file: ${pipeline}.yaml\n    sha256: 0000\nupdated: 2026-12-01\n---\n\n# ${pipeline}: test report\n\n## Summary\n\n${verdict === null ? '' : `**Verdict:** ${verdict}\n`}\n- Lint: 0 errors\n${unitTests === undefined ? '' : `- Unit tests: ${unitTests}\n`}- Proposed changes: ${changes.length}\n\n## Lint\n\n0 errors.\n\n## Proposed changes\n\n${items}\n`;
 }
 
 /** Story 9: two proposed changes, as a failing report lists them. */
@@ -173,19 +174,24 @@ export const FAIL_CHANGES: readonly string[] = ['Fix the total in x.shape.blobl 
 /**
  * Story 9: rpcn-test testing `<pipeline>.yaml`: the skill, a lint round, the test cases file and the report
  * (its verdict; a `fail` with `FAIL_CHANGES`) written beside the pipeline (`dir`, workspace-relative), the
- * reply, and the run done.
+ * reply, and the run done. Epic 9, story 2: `testCases`, the test file's content (`null`: not written, as for an
+ * existing one); `unitTests`, the report's Summary line.
  */
-export function testScript(verdict: 'pass' | 'fail' | null, options: { readonly pipeline?: string; readonly dir?: string; readonly report?: string } = {}): FakeAssistantStep[] {
+export function testScript(verdict: 'pass' | 'fail' | null, options: {
+	readonly pipeline?: string; readonly dir?: string; readonly report?: string; readonly testCases?: string | null; readonly unitTests?: string;
+} = {}): FakeAssistantStep[] {
 	const name = options.pipeline ?? 'x';
 	const at = (f: string) => (options.dir ? `${options.dir}/${f}` : f);
 	return [
 		step('t1', 'Running the rpcn-test skill'),
 		stepDone('t1'),
-		step('t2', `Writing ${at(`${name}_benthos_test.yaml`)}`),
-		{ write: { file: at(`${name}_benthos_test.yaml`), content: 'tests: []\n' } },
-		stepDone('t2', true, 'written'),
+		...(options.testCases === null ? [] : [
+			step('t2', `Writing ${at(`${name}_benthos_test.yaml`)}`),
+			{ write: { file: at(`${name}_benthos_test.yaml`), content: options.testCases ?? 'tests: []\n' } },
+			stepDone('t2', true, 'written'),
+		]),
 		step('t3', `Writing ${at(`${name}.test-report.md`)}`),
-		{ write: { file: at(`${name}.test-report.md`), content: options.report ?? testReport(verdict, verdict === 'fail' ? FAIL_CHANGES : [], 'ready', name) } },
+		{ write: { file: at(`${name}.test-report.md`), content: options.report ?? testReport(verdict, verdict === 'fail' ? FAIL_CHANGES : [], 'ready', name, options.unitTests) } },
 		stepDone('t3', true, 'written'),
 		reply(`The verdict is **${verdict ?? 'unknown'}**: see ${at(`${name}.test-report.md`)}.`),
 		{ emit: { type: 'result', stopped: false, text: 'Tested.' } },

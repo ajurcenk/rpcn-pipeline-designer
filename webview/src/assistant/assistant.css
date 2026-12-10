@@ -958,6 +958,14 @@ button.rpcn-assistant-link {
 	color: var(--vscode-descriptionForeground);
 	font-size: 0.9em;
 }
+/* Epic 9, story 2: the report's unit-test line, and a /unittests turn's line on a test file that was there. */
+.rpcn-assistant-report-unit-tests {
+	margin: 0 0 4px;
+}
+.rpcn-assistant-test-file-note {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+}
 .rpcn-assistant-report-changes {
 	margin: 0;
 }

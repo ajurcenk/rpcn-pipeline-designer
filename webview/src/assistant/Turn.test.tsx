@@ -7,6 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	existingTestsText, SHOW_IN_TESTING_ACTION, SHOW_IN_TESTING_LABEL, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
 	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, APPLY_WITH_BUILD_TEXT, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { CopyContext } from './CopyButton';
@@ -278,6 +279,65 @@ describe('Turn', () => {
 		expect(ADD_TEST_SAMPLES_LABEL).toBe('Add test samples to Test mapping');
 		await click(button(ADD_TEST_SAMPLES_LABEL)!);
 		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'addTestSamples' }]);
+	});
+
+	it('epic 9 story 2 BUILD_BUTTON: a clean build turn\'s Write unit tests beside Test the pipeline posts its action; with a test file, its hint is its tooltip, still on', async () => {
+		const note = existingTestsText('x_benthos_test.yaml');
+		await render({
+			...DONE_TURN, command: 'build', text: '/build', skill: 'rpcn-author', chips: [], lintRounds: 1,
+			actions: [{ id: TEST_PIPELINE_ACTION, label: TEST_PIPELINE_LABEL, enabled: true, hint: null }, { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: note }],
+		});
+		expect([...host.querySelectorAll('.rpcn-assistant-actions button')].map((b) => b.textContent).slice(-2)).toEqual([TEST_PIPELINE_LABEL, 'Write unit tests']);
+		expect(button(WRITE_UNIT_TESTS_LABEL)?.title).toBe(note);
+		expect(button(WRITE_UNIT_TESTS_LABEL)?.disabled).toBe(false);
+		await click(button(WRITE_UNIT_TESTS_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'writeUnitTests' }]);
+	});
+
+	it('epic 9 story 2 CHANGE_CHIP: an ended /change turn\'s Write unit tests chip sends /unittests at once for that turn; off: nothing', async () => {
+		const changed: AssistantTurnView = {
+			...DONE_TURN, command: 'change', text: '/change drop test orders', skill: 'rpcn-author', actions: [], review: 'kept',
+			chips: [{ label: '/test', command: 'test', enabled: true, hint: null }, { label: WRITE_UNIT_TESTS_LABEL, command: 'unittests', enabled: true, hint: null }],
+		};
+		await render(changed);
+		expect([...host.querySelectorAll('.rpcn-assistant-chips button')].map((b) => b.textContent)).toEqual(['/test', 'Write unit tests']);
+		await click(button(WRITE_UNIT_TESTS_LABEL)!);
+		expect(posted).toEqual([{ type: 'runRequested', command: 'unittests', request: '/unittests', turn: 't1' }]);
+		await render({ ...changed, chips: [{ label: WRITE_UNIT_TESTS_LABEL, command: 'unittests', enabled: false, hint: 'Build the pipeline first (/build)' }] });
+		expect(button(WRITE_UNIT_TESTS_LABEL)?.disabled).toBe(true);
+	});
+
+	it('epic 9 story 2 NEW_FILE, NOT_RUN, CARD_OFFER, SHOW, EXISTING: a /unittests turn: the command highlighted, the unit-test line on the card, Show in Testing view and Write unit tests post their actions; the existing file\'s line', async () => {
+		const line = unitTestsText({ passed: 3, failed: 0 }, 'p_benthos_test.yaml');
+		expect(line).toBe('Unit tests: 3 passed, 0 failed · p_benthos_test.yaml');
+		expect(unitTestsText('not run', 'p_benthos_test.yaml')).toBe('Unit tests: not run');
+		const unit: AssistantTurnView = {
+			...DONE_TURN, command: 'unittests', text: '/unittests', skill: 'rpcn-test', chips: [], note: null, notePreview: null,
+			actions: [{ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null }, { id: SHOW_IN_TESTING_ACTION, label: SHOW_IN_TESTING_LABEL, enabled: true, hint: null }],
+			reportPreview: { file: 'p.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0, unitTests: line },
+		};
+		await render(unit);
+		expect(host.querySelector('.rpcn-assistant-command')?.textContent).toBe('/unittests');
+		expect(host.querySelector('.rpcn-assistant-report-card .rpcn-assistant-report-unit-tests')?.textContent).toBe(line);
+		expect(host.querySelector('.rpcn-assistant-test-file-note')).toBeNull();
+		expect(SHOW_IN_TESTING_LABEL).toBe('Show in Testing view');
+		await click(button(SHOW_IN_TESTING_LABEL)!);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'showInTesting' }]);
+		// A Test turn whose unit tests did not run: the line, and the card's Write unit tests.
+		await render({
+			...unit, command: 'test', text: '/test',
+			actions: [{ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null }, { id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null }],
+			reportPreview: { ...unit.reportPreview!, unitTests: 'Unit tests: not run' },
+		});
+		expect(host.querySelector('.rpcn-assistant-report-unit-tests')?.textContent).toBe('Unit tests: not run');
+		await click(button(WRITE_UNIT_TESTS_LABEL)!);
+		expect(posted.at(-1)).toEqual({ type: 'turnAction', turn: 't1', action: 'writeUnitTests' });
+		// No Unit tests line in the report: none on the card. EXISTING: the turn's line.
+		const note = existingTestsText('p_benthos_test.yaml');
+		await render({ ...unit, reportPreview: { file: 'p.test-report.md', verdict: 'pass', status: 'ready', proposedChanges: 0 }, testFileNote: note });
+		expect(host.querySelector('.rpcn-assistant-report-unit-tests')).toBeNull();
+		expect(host.querySelector('.rpcn-assistant-test-file-note')?.textContent).toBe(note);
+		expect(splitCommand('/unittests now')).toEqual({ command: '/unittests', rest: ' now' });
 	});
 
 	it('PLAIN: a message with no command shows as typed, nothing highlighted', async () => {

@@ -33,6 +33,19 @@ suite('assistant test report (story 9)', () => {
 		assert.strictEqual(testReportOf('## Proposed changes\n\n1. Key the DLQ.\n   Cause: (applied by rpcn-test)\n').proposedChanges, 1, 'only the title counts');
 	});
 
+	test('epic 9 story 2 NEW_FILE, NOT_RUN: the Summary\'s unit-test result: counts, not run, or none', () => {
+		assert.deepStrictEqual(testReportOf(report('pass', [], 'ready', 'p', '3 passed, 0 failed')).unitTests, { passed: 3, failed: 0 });
+		assert.deepStrictEqual(testReportOf(report('fail', [], 'ready', 'p', '1 passed, 2 failed')).unitTests, { passed: 1, failed: 2 });
+		assert.strictEqual(testReportOf(report('pass', [], 'ready', 'p', 'not run')).unitTests, 'not run');
+		assert.ok(!('unitTests' in testReportOf(report('pass'))), 'no Unit tests line: none');
+		assert.strictEqual(testReportOf(report('pass', [], 'ready', 'p', 'maybe')).unitTests, undefined, 'another shape: none');
+		// Without its bullet, in backticks, with a full stop; a line outside Summary or in a fenced block does not count.
+		assert.deepStrictEqual(testReportOf('## Summary\n\nUnit tests: `0 passed, 1 failed`.\n').unitTests, { passed: 0, failed: 1 });
+		assert.strictEqual(testReportOf('## Summary\n\n- unit tests: Not run\n').unitTests, 'not run');
+		assert.strictEqual(testReportOf('## Summary\n\n```\n- Unit tests: not run\n```\n').unitTests, undefined);
+		assert.strictEqual(testReportOf('## Summary\n\n**Verdict:** pass\n\n## Unit tests\n\n- Unit tests: not run\n').unitTests, undefined);
+	});
+
 	test('a test report is a *.test-report.md file', () => {
 		assert.ok(isTestReport('orders.test-report.md'));
 		assert.ok(!isTestReport('.test-report.md'));

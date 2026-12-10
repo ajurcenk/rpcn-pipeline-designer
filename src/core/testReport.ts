@@ -2,12 +2,16 @@
 // (`test-report@1`/`@2`, the skill's `references/test-report-format.md`): its header `status`, the verdict
 // (the `**Verdict:** pass` or `fail` line of `## Summary`), and how many items its `## Proposed changes`
 // section numbers (each item a title line `1. …`, its `Cause:` line and a `diff` block; `None.`: none).
+// Epic 9, story 2: the Summary's unit-test result (its `Unit tests: <p> passed, <f> failed` or `Unit tests: not run` line).
 // Fenced blocks are skipped (a diff's lines never count as items or headings). The one parser of the report
 // (the turn's report card, the stage strip's Test ✓). Pure, no `vscode`.
 
 import { designNoteStatus } from './designNote';
 
 export type TestVerdict = 'pass' | 'fail';
+
+/** Epic 9, story 2: the Summary's unit-test result: how many cases passed and failed, or `not run`. */
+export type UnitTestsResult = { readonly passed: number; readonly failed: number } | 'not run';
 
 export interface TestReportSummary {
 	/** The header's `status` (`null`: none). */
@@ -16,6 +20,8 @@ export interface TestReportSummary {
 	readonly verdict: TestVerdict | null;
 	/** The numbered items under Proposed changes that rpcn-author would apply (0: `None.`, no such section, or only `(applied by rpcn-test)` items). */
 	readonly proposedChanges: number;
+	/** Epic 9, story 2: the Summary's `Unit tests:` line (absent: no such line, or one of another shape). */
+	readonly unitTests?: UnitTestsResult;
 }
 
 /** Whether a file name is a test report's (`orders.test-report.md`). */
@@ -97,5 +103,22 @@ export function testReportOf(text: string): TestReportSummary {
 		}
 	}
 	const proposedChanges = itemTitles(section(body, /^proposed changes$/i) ?? []).filter((t) => !APPLIED.test(t)).length;
-	return { status: designNoteStatus(text), verdict, proposedChanges };
+	const unitTests = unitTestsOf(summary);
+	return { status: designNoteStatus(text), verdict, proposedChanges, ...(unitTests !== undefined ? { unitTests } : {}) };
+}
+
+/** Epic 9, story 2: the first `Unit tests:` line of the Summary (a `- ` bullet or not, its value maybe in backticks). */
+function unitTestsOf(summary: readonly string[]): UnitTestsResult | undefined {
+	for (const line of summary) {
+		const m = /^\s*(?:[-*]\s+)?unit tests:\s*`?(.*?)`?\s*\.?\s*$/i.exec(line);
+		if (!m) {
+			continue;
+		}
+		if (/^not run$/i.test(m[1])) {
+			return 'not run';
+		}
+		const counts = /^(\d+) passed, (\d+) failed$/i.exec(m[1]);
+		return counts ? { passed: Number(counts[1]), failed: Number(counts[2]) } : undefined;
+	}
+	return undefined;
 }

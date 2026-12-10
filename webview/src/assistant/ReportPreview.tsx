@@ -3,7 +3,8 @@
 // status, and "N proposed changes in the report" or "No changes proposed" (items `(applied by rpcn-test)` not
 // counted: nothing left for rpcn-author); on a fail with changes, "Apply them
 // with /build" (rpcn-author applies a report's Proposed changes). No diff is ever applied from here. Every
-// text comes masked from the host. Theme colours only.
+// text comes masked from the host. Theme colours only. Epic 9, story 2: the Summary's unit-test line ("Unit tests: 3
+// passed, 0 failed · p_benthos_test.yaml", "Unit tests: not run"), when it has one.
 
 import {
 	APPLY_WITH_BUILD_TEXT, OPEN_REPORT_ACTION, proposedChangesText, VERDICT_FAIL_TEXT, VERDICT_PASS_TEXT, VERDICT_UNKNOWN_TEXT, type AssistantReportPreviewView, type AssistantWebviewMessage,
@@ -28,6 +29,7 @@ export function ReportPreview({ turn, preview, post }: {
 				<span className={`rpcn-assistant-verdict rpcn-assistant-verdict-${preview.verdict ?? 'unknown'}`} role="status">{verdictText(preview.verdict)}</span>
 				{preview.status !== null ? <span className="rpcn-assistant-report-status">{preview.status}</span> : null}
 			</p>
+			{preview.unitTests !== undefined ? <p className="rpcn-assistant-report-unit-tests">{preview.unitTests}</p> : null}
 			<p className="rpcn-assistant-report-changes">{proposedChangesText(preview.proposedChanges)}</p>
 			{preview.verdict === 'fail' && preview.proposedChanges > 0 ? <p className="rpcn-assistant-report-apply">{APPLY_WITH_BUILD_TEXT}</p> : null}
 		</section>

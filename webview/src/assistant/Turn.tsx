@@ -9,7 +9,8 @@
 // report card under the reply (`ReportPreview.tsx`); an enabled `/test` chip sends `/test` at once (that turn's
 // pipeline), and a clean build turn's Test the pipeline is one of its buttons (the host runs the test turn).
 // Story 14: a change turn's line of the diff cards skipped; a chip with its own request (Update the design note)
-// sends it at once.
+// sends it at once. Epic 9, story 2: an enabled Write unit tests chip sends `/unittests` at once (that turn's pipeline);
+// a `/unittests` turn on a pipeline whose test file was there says rpcn-test only ran it.
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -78,7 +79,7 @@ function RpcnBadge() {
 
 /** The message as typed, with its leading slash command apart (`null`: none). */
 export function splitCommand(text: string): { readonly command: string | null; readonly rest: string } {
-	const m = /^(\s*)(\/(?:design|build|test|change))(?=\s|$)/.exec(text);
+	const m = /^(\s*)(\/(?:design|build|test|unittests|change))(?=\s|$)/.exec(text);
 	return m ? { command: m[2], rest: text.slice(m[0].length) } : { command: null, rest: text };
 }
 
@@ -133,6 +134,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 				) : null}
 				{turn.notePreview ? <NotePreview turn={turn.id} preview={turn.notePreview} post={post} fill={fill} /> : null}
 				{turn.reportPreview ? <ReportPreview turn={turn.id} preview={turn.reportPreview} post={post} /> : null}
+				{turn.testFileNote ? <p className="rpcn-assistant-test-file-note" role="status">{turn.testFileNote}</p> : null}
 				{turn.outcome === 'stopped' ? <p className="rpcn-assistant-stopped" role="status">{stoppedText(turn.elapsedMs)}</p> : null}
 				{turn.outcome === 'error' ? (
 					latest && error ? <p className="rpcn-assistant-error" role="alert">{error}</p> : <p className="rpcn-assistant-stopped">{FAILED_TURN_TEXT}</p>
@@ -177,7 +179,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 								title={c.hint ?? undefined}
 								aria-description={c.hint ?? undefined}
 								onClick={() => (c.request !== undefined && c.enabled ? post({ type: 'runRequested', command: c.command, request: c.request })
-									: (c.command === 'build' || c.command === 'test') && c.enabled
+									: (c.command === 'build' || c.command === 'test' || c.command === 'unittests') && c.enabled
 										? post({ type: 'runRequested', command: c.command, request: `/${c.command}`, turn: turn.id }) : insert(c.command))}
 							>
 								{c.label}

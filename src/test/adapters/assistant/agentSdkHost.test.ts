@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { isSkippedEdit, changePipelineText, describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
+import { isSkippedEdit, changePipelineText, testFileOfPipelineText, unitTestsPipelineText, describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -75,6 +75,18 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', mode: 'change', prompt: ' drop test orders ', pipeline: 'flows/p.yaml' }, '/t'), `${lead}\n\n${text}\n\ndrop test orders`);
 		assert.strictEqual(promptFor({ skill: 'rpcn-author', mode: 'change', prompt: 'and retry the API', pipeline: 'flows/p.yaml', sessionId: 's1' }, '/t'), `${lead}\n\n${text}\n\nand retry the API`);
 		assert.ok(text.startsWith('Change the pipeline `flows/p.yaml`') && text.includes('one hunk per Edit') && text.includes('never retried'), text);
+	});
+
+	test('epic 9 story 2 COMMAND: a /unittests prompt names rpcn-test and its TMPDIR rule, and leads with the unit tests of the pipeline, then the request', () => {
+		const lead = `Use the rpcn-test skill (rpcn-skills:rpcn-test) for this request. ${PREFER_TOOLS_RULE} ${tmpDirRule('/t')}`;
+		const text = unitTestsPipelineText('flows/p.yaml');
+		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'flows/p.yaml', unitTests: true }, '/t'), `${lead}\n\n${text}`);
+		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: ' three orders ', pipeline: 'flows/p.yaml', unitTests: true }, '/t'), `${lead}\n\n${text}\n\nthree orders`);
+		assert.ok(text.startsWith('Write and run the `rpk connect test` unit tests of the pipeline `flows/p.yaml`') && text.includes('`flows/p_benthos_test.yaml` only when that file does not exist yet')
+			&& text.includes('never added to'), text);
+		assert.deepStrictEqual([testFileOfPipelineText('a.yml'), testFileOfPipelineText('x/b.yaml')], ['a_benthos_test.yml', 'x/b_benthos_test.yaml']);
+		// `/test`'s own prompt is unchanged.
+		assert.strictEqual(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'flows/p.yaml' }, '/t'), `${lead}\n\nTest the pipeline \`flows/p.yaml\`.`);
 	});
 
 	test('story 14: only an explicit Skip of a change run\'s diff card is "skipped"; a Stop, a withdrawn card, a keyed card or a gone file is a denial', () => {

@@ -6,20 +6,20 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ATTACHED_PLACEHOLDER, ATTACHMENT_GONE_HINT, DETACH_LABEL, REQUEST_PLACEHOLDER, COMMAND_HINTS, commandHints, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
+import { ATTACHED_PLACEHOLDER, ATTACHMENT_GONE_HINT, DETACH_LABEL, REQUEST_PLACEHOLDER, COMMAND_DESCRIPTIONS, COMMAND_HINTS, commandHints, existingTestsText, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
 import { commandsFor, Composer, MODEL_CHIP_LABEL, SEND_LABEL, sendable, STOP_LABEL } from './Composer';
 
 let host: HTMLDivElement;
 let root: Root;
 let posted: AssistantWebviewMessage[];
 
-function Harness({ busy, model, testHint }: { readonly busy: boolean; readonly model?: string; readonly testHint?: string | null }) {
+function Harness({ busy, model, testHint, unitTestsNote }: { readonly busy: boolean; readonly model?: string; readonly testHint?: string | null; readonly unitTestsNote?: string | null }) {
 	const [text, setText] = useState('');
-	return <Composer text={text} setText={setText} busy={busy} model={model} testHint={testHint} post={(m) => posted.push(m)} />;
+	return <Composer text={text} setText={setText} busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} post={(m) => posted.push(m)} />;
 }
-const render = async (busy = false, model?: string, testHint?: string | null) => {
+const render = async (busy = false, model?: string, testHint?: string | null, unitTestsNote?: string | null) => {
 	await act(async () => {
-		root.render(<Harness busy={busy} model={model} testHint={testHint} />);
+		root.render(<Harness busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} />);
 	});
 };
 const area = () => host.querySelector('textarea') as HTMLTextAreaElement;
@@ -62,10 +62,10 @@ describe('Composer', () => {
 		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'design', request: '/design  clicks' });
 	});
 
-	it('SLASH: / opens the four commands (story 14: /change last); ↓ then Enter inserts "/build " and closes the list', async () => {
+	it('SLASH: / opens the five commands (story 14: /change last; epic 9: /unittests after /test); ↓ then Enter inserts "/build " and closes the list', async () => {
 		await render();
 		await type('/');
-		expect(options()).toEqual(['/design', '/build', '/test', '/change']);
+		expect(options()).toEqual(['/design', '/build', '/test', '/unittests', '/change']);
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/design');
 		await key('ArrowDown');
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/build');
@@ -99,7 +99,42 @@ describe('Composer', () => {
 		await key('Enter');
 		expect(posted).toEqual([]);
 		expect(commandHints(null, PIPELINE_OUTSIDE_HINT).test).toBe(PIPELINE_OUTSIDE_HINT);
-		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null, change: null });
+		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null, unittests: null, change: null });
+	});
+
+	it('epic 9 story 2 COMMAND: /unittests is listed with its description; off with /test\'s hint; alone it sends; with a test file there it says rpcn-test only runs it, and still sends', async () => {
+		await render(false, undefined, NO_PIPELINE_TEST_HINT);
+		await type('/u');
+		expect(options()).toEqual(['/unittests']);
+		expect(host.querySelector('.rpcn-assistant-command-description')?.textContent).toBe(NO_PIPELINE_TEST_HINT);
+		await type('/unittests');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(NO_PIPELINE_TEST_HINT);
+		expect(button(SEND_LABEL)?.disabled).toBe(true);
+		expect(commandHints(null, PIPELINE_OUTSIDE_HINT).unittests).toBe(PIPELINE_OUTSIDE_HINT);
+		await render(false, undefined, null);
+		await type('/u');
+		expect(host.querySelector('.rpcn-assistant-command-description')?.textContent).toBe(COMMAND_DESCRIPTIONS.unittests);
+		expect(COMMAND_DESCRIPTIONS.unittests).toBe('Write and run the pipeline\'s unit tests (rpk connect test)');
+		await type('/unittests');
+		await key('Enter');
+		expect(area().value).toBe('/unittests ');
+		expect(host.querySelector('.rpcn-assistant-hint')).toBeNull();
+		await key('Enter');
+		expect(posted).toEqual([{ type: 'runRequested', command: 'unittests', request: '/unittests' }]);
+		// EXISTING: the state's note in the list and the hint row; Send stays on.
+		const note = existingTestsText('p_benthos_test.yaml');
+		expect(note).toBe('p_benthos_test.yaml exists: rpcn-test only runs it and adds no cases');
+		await render(false, undefined, null, note);
+		await type('/u');
+		expect(host.querySelector('.rpcn-assistant-command-description')?.textContent).toBe(note);
+		await type('/unittests with three orders');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(note);
+		expect(button(SEND_LABEL)?.disabled).toBe(false);
+		await key('Enter');
+		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'unittests', request: '/unittests with three orders' });
+		// /test never shows it.
+		await type('/test');
+		expect(host.querySelector('.rpcn-assistant-hint')).toBeNull();
 	});
 
 	it('story 9 TEST_ON: /test alone sends, and with text', async () => {
