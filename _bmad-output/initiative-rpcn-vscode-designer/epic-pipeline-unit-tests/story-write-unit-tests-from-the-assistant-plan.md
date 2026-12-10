@@ -3,7 +3,7 @@ title: 'Write unit tests from the assistant'
 type: 'feature'
 ticket: '2'
 created: '2026-12-09'
-status: 'built'
+status: done
 baseline_revision: 'e7d41af0ed57ea667b751121c14202c30a60473b'
 route: 'full'
 route_source: 'auto'
