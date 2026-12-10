@@ -3,7 +3,7 @@ title: 'Schema help in test files'
 type: 'feature'
 ticket: '4'
 created: '2026-12-10'
-status: 'built'
+status: done
 baseline_revision: 'd5af7f9ee823925c9744afb505f729810f6e4ea2'
 route: 'full'
 route_source: 'auto'
