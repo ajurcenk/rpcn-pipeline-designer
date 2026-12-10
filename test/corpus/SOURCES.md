@@ -127,4 +127,8 @@ Run + Stop). They are original to this repository (Apache-2.0) and are not copie
   the output verbatim (stdout, then stderr; ANSI codes kept, not sorted). Compare mode runs them again and compares
   the text exactly; without a binary each record is read by the extension's `src/core/testOutput.ts` with the
   cases of `src/core/testCases.ts` and must give each case's recorded outcome (the harness's `UNIT_TEST_FIXTURES`).
-  Both pinned versions print the same text.
+  Both pinned versions print the same text. Story 9.3 adds `fixtures/unit_test_failures.yaml` (written for this
+  repository; its own `tests:`: one passing case and one failing per condition kind, `json_equals`, `json_contains`,
+  `content_equals`, `metadata_equals` and `bloblang`), recorded the same way in `fixtures/unit_test_failures.test/`;
+  its record is read for the failure diff (the colours of a changed value, a key only in expected and one only in
+  actual). Both pinned versions print the same text (probed 2026-12-10).

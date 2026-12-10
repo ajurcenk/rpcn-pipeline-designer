@@ -15,6 +15,12 @@
 // with its reason; a cancel stops the process and skips the cases not yet done. A config's own `tests:`
 // is not run by the binary while a test file is beside it (probed 2026-12-08): its cases are skipped.
 // Story 2: `runFile`, the assistant's Show in Testing view (one test file, as Run on its item).
+// Story 3: a failure with the binary's expected and actual values shows them as a diff (`failureDiff`); each
+// failing or errored case, and each run error, is an Error in Problems (the `UNIT_TEST_COLLECTION`, source
+// `UNIT_TEST_SOURCE`) in the file that holds it: the case's `- name:` line, a test file that does not parse at
+// its `yaml: line N`, a missing resource on the pipeline's line 1. A pipeline's Problems are replaced at the
+// start of its next run (an edit keeps them) and removed when its test file or pipeline is deleted or moved.
+// Run errors are classified (`classifyRunError`) with what to do; a cancel names the pipeline in the output.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -24,11 +30,15 @@ import { runUnitTests, UNIT_TEST_TIMEOUT_MS, type UnitTestDependencies, type Uni
 import {
 	isTestFile, mayHoldTests, pipelineOfTestFile, TEST_FILE_GLOB, type TestCase, testCasesOf, type TestCasesResult,
 } from '../../core/testCases';
-import { parseTestOutput, pipelineOutcome } from '../../core/testOutput';
+import { parseTestOutput, pipelineOutcome, type RunError } from '../../core/testOutput';
 import { isRedpandaConnectConfig } from '../../core/detection';
 import { workingDirectoryFor } from '../vscode/workingDirectory';
 
 export const TEST_CONTROLLER_ID = 'redpandaConnect.tests';
+/** The unit tests' Problems (story 9.3). */
+export const UNIT_TEST_COLLECTION = 'redpanda-connect-unit-tests';
+/** Their source (not lint's, so lint's quick fixes and the graph's markers leave them alone). */
+export const UNIT_TEST_SOURCE = 'Redpanda Connect tests';
 /** YAML files read per folder for a top-level `tests:` (as `bloblImporters.ts`). */
 export const MAX_SCANNED = 2000;
 const YAML_GLOB = '**/*.{yaml,yml}';
@@ -52,13 +62,25 @@ export interface PipelineTestsOptions {
 	readonly timeoutMs?: number;
 	/** The controller's id; default `TEST_CONTROLLER_ID` (a second controller in the tests takes another). */
 	readonly controllerId?: string;
+	/** Creates the Problems collection (a test seam); default `vscode.languages.createDiagnosticCollection`. */
+	readonly createDiagnosticCollection?: (name: string) => vscode.DiagnosticCollection;
 }
 
 /** The last result of an item, as the Testing view shows it (read by the integration tests). */
 export interface ItemResult {
 	readonly state: 'enqueued' | 'started' | 'passed' | 'failed' | 'errored' | 'skipped';
 	readonly message?: string;
+	/** A failure's expected and actual values, shown as a diff (story 9.3). */
+	readonly expected?: string;
+	readonly actual?: string;
 	readonly duration?: number;
+}
+
+/** A Problem a run leaves: its file, its 1-based line and its message. */
+interface ProblemAt {
+	readonly uri: vscode.Uri;
+	readonly line: number;
+	readonly message: string;
 }
 
 /** A listed file: a test file, or a config with its own `tests:`. */
@@ -86,6 +108,9 @@ export class PipelineTests implements vscode.Disposable {
 	private readonly listChanged = new vscode.EventEmitter<void>();
 	private readonly subscriptions: vscode.Disposable[] = [];
 	private readonly edits = new Map<string, NodeJS.Timeout>();
+	private readonly problems: vscode.DiagnosticCollection;
+	/** Per pipeline (its group's key), the files its last run's Problems are in and the files of the group (its pipeline, test file, config). */
+	private readonly problemFiles = new Map<string, { readonly files: readonly vscode.Uri[]; readonly members: readonly vscode.Uri[] }>();
 	private discovery: Promise<void> | undefined;
 	private disposed = false;
 
@@ -96,6 +121,7 @@ export class PipelineTests implements vscode.Disposable {
 
 	constructor(private readonly options: PipelineTestsOptions) {
 		this.controller = vscode.tests.createTestController(options.controllerId ?? TEST_CONTROLLER_ID, 'Redpanda Connect');
+		this.problems = (options.createDiagnosticCollection ?? ((name) => vscode.languages.createDiagnosticCollection(name)))(UNIT_TEST_COLLECTION);
 		this.controller.resolveHandler = async (item) => {
 			if (!item) {
 				await this.discover();
@@ -106,20 +132,20 @@ export class PipelineTests implements vscode.Disposable {
 
 		const watcher = vscode.workspace.createFileSystemWatcher(YAML_GLOB);
 		this.subscriptions.push(
-			this.controller, this.finished, this.listChanged, watcher,
+			this.controller, this.problems, this.finished, this.listChanged, watcher,
 			watcher.onDidCreate((uri) => void this.update(uri)),
 			watcher.onDidChange((uri) => void this.update(uri)),
-			watcher.onDidDelete((uri) => this.remove(uri)),
+			watcher.onDidDelete((uri) => this.deleted(uri)),
 			vscode.workspace.onDidOpenTextDocument((doc) => void this.update(doc.uri)),
 			vscode.workspace.onDidChangeTextDocument((event) => this.edited(event.document)),
 			vscode.workspace.onDidCloseTextDocument((doc) => void this.closed(doc.uri)),
 			vscode.workspace.onDidRenameFiles((event) => {
 				for (const { oldUri, newUri } of event.files) {
-					this.remove(oldUri);
+					this.deleted(oldUri);
 					void this.renamed(newUri);
 				}
 			}),
-			vscode.workspace.onDidDeleteFiles((event) => event.files.forEach((uri) => this.remove(uri))),
+			vscode.workspace.onDidDeleteFiles((event) => event.files.forEach((uri) => this.deleted(uri))),
 			vscode.workspace.onDidChangeWorkspaceFolders(() => {
 				if (this.discovery) {
 					void this.discover(true);
@@ -296,6 +322,18 @@ export class PipelineTests implements vscode.Disposable {
 		}
 	}
 
+	/** A deleted (or moved) file or folder: it leaves the list, and the Problems of a pipeline it is part of go. */
+	private deleted(uri: vscode.Uri): void {
+		this.remove(uri);
+		const under = covers(uri);
+		for (const [key, { files, members }] of [...this.problemFiles]) {
+			if ([...files, ...members].some(under)) {
+				files.forEach((f) => this.problems.delete(f));
+				this.problemFiles.delete(key);
+			}
+		}
+	}
+
 	/** Drops `uri` and, for a folder, every listed file under it. */
 	private remove(uri: vscode.Uri): void {
 		const key = uri.toString();
@@ -408,7 +446,8 @@ export class PipelineTests implements vscode.Disposable {
 		if (!item) {
 			return [];
 		}
-		const cases = entry.result.kind === 'cases' ? entry.result.cases : [];
+		// An unparsable file keeps its last cases (`syncItem`): a run marks those too.
+		const cases = entry.result.kind === 'cases' ? entry.result.cases : keptCases(item);
 		const targets = cases.flatMap((c) => {
 			const child = item.children.get(caseId(c));
 			return child ? [{ item: child, uri: entry.uri, testCase: c }] : [];
@@ -416,12 +455,58 @@ export class PipelineTests implements vscode.Disposable {
 		return targets.length > 0 ? targets : [{ item, uri: entry.uri, testCase: undefined }];
 	}
 
-	/** Runs one pipeline and marks its cases; returns whether the binary warning has been shown in this run. */
+	/**
+	 * Runs one pipeline and marks its cases; returns whether the binary warning has been shown in this run. Its
+	 * last run's Problems go at the start; the ones this run leaves are set when it ends.
+	 */
 	private async runGroup(group: Group, run: vscode.TestRun, marks: Marks, token: vscode.CancellationToken, warned: boolean): Promise<boolean> {
+		this.clearProblems(group);
+		const problems: ProblemAt[] = [];
+		try {
+			return await this.runPipeline(group, run, marks, token, warned, problems);
+		} finally {
+			await this.setProblems(group, problems);
+		}
+	}
+
+	private clearProblems(group: Group): void {
+		[...(this.problemFiles.get(group.key)?.files ?? []), ...membersOf(group)].forEach((f) => this.problems.delete(f));
+		this.problemFiles.delete(group.key);
+	}
+
+	private async setProblems(group: Group, problems: readonly ProblemAt[]): Promise<void> {
+		if (this.disposed || problems.length === 0) {
+			return;
+		}
+		const byFile = new Map<string, { uri: vscode.Uri; diagnostics: vscode.Diagnostic[] }>();
+		for (const p of problems) {
+			const key = p.uri.toString();
+			if (!byFile.has(key)) {
+				byFile.set(key, { uri: p.uri, diagnostics: [] });
+			}
+			const text = await this.textOf(p.uri);
+			const diagnostic = new vscode.Diagnostic(lineRange(text, p.line), p.message.split('\n')[0], vscode.DiagnosticSeverity.Error);
+			diagnostic.source = UNIT_TEST_SOURCE;
+			byFile.get(key)!.diagnostics.push(diagnostic);
+		}
+		if (this.disposed) {
+			return;
+		}
+		for (const { uri, diagnostics } of byFile.values()) {
+			this.problems.set(uri, diagnostics);
+		}
+		this.problemFiles.set(group.key, { files: [...byFile.values()].map((f) => f.uri), members: membersOf(group) });
+	}
+
+	private async runPipeline(
+		group: Group, run: vscode.TestRun, marks: Marks, token: vscode.CancellationToken, warned: boolean, problems: ProblemAt[],
+	): Promise<boolean> {
 		const all = () => this.targetsOf(group);
 		const fail = (targets: readonly Target[], message: string) => targets.forEach((t) => marks.set(t, { state: 'errored', message }));
 		if (group.pipeline === undefined) {
-			fail(all(), `No pipeline ${group.expected} beside it.`);
+			const message = `No pipeline ${group.expected} beside it.`;
+			fail(all(), message);
+			problems.push({ uri: group.entries[0].uri, line: 1, message });
 			return warned;
 		}
 		const pipeline = group.pipeline;
@@ -486,12 +571,15 @@ export class PipelineTests implements vscode.Disposable {
 				return warned;
 			case 'cancelled':
 				runTargets.forEach((t) => marks.set(t, { state: 'skipped' }));
+				run.appendOutput(`Cancelled: ${name} was stopped.\r\n`);
 				return warned;
 			case 'exited': {
 				const cases = runTargets.flatMap((t) => (t.testCase ? [t.testCase] : []));
 				const read = pipelineOutcome(parseTestOutput(outcome.output), pipeline, cases, fallbackOf(outcome.exitCode, outcome.output));
+				const holder = runEntry?.uri ?? vscode.Uri.file(pipeline);
 				if (read.kind === 'errored') {
 					fail(runTargets, read.message);
+					problems.push({ ...problemSite(read.error, holder, vscode.Uri.file(pipeline)), message: read.message });
 					return warned;
 				}
 				if (cases.length === 0) {
@@ -500,9 +588,14 @@ export class PipelineTests implements vscode.Disposable {
 				}
 				runTargets.forEach((t, i) => {
 					const o = read.outcomes[i];
-					marks.set(t, o.kind === 'passed' ? { state: 'passed', duration }
-						: o.kind === 'skipped' ? { state: 'skipped' }
-							: { state: o.kind, message: o.message, duration });
+					const result: ItemResult = o.kind === 'passed' ? { state: 'passed', duration }
+						: o.kind === 'skipped' ? { state: 'skipped', ...(o.message ? { message: o.message } : {}) }
+							: o.kind === 'failed' && o.diff ? { state: 'failed', message: o.diff.summary, expected: o.diff.expected, actual: o.diff.actual, duration }
+								: { state: o.kind, message: o.message, duration };
+					marks.set(t, result);
+					if ((result.state === 'failed' || result.state === 'errored') && t.testCase && !marks.excludes(t)) {
+						problems.push({ uri: t.uri, line: t.testCase.line, message: result.message ?? '' });
+					}
 				});
 				return warned;
 			}
@@ -521,15 +614,23 @@ interface Target {
 class Marks {
 	constructor(private readonly run: vscode.TestRun, private readonly results: Map<string, ItemResult>, private readonly excluded: ReadonlySet<string>) {}
 
+	/** Whether the request excludes `target` (or its file). */
+	excludes(target: Target): boolean {
+		return this.excluded.has(itemKey(target.item)) || (!!target.item.parent && this.excluded.has(itemKey(target.item.parent)));
+	}
+
 	set(target: Target, result: ItemResult): void {
-		if (this.excluded.has(itemKey(target.item)) || (target.item.parent && this.excluded.has(itemKey(target.item.parent)))) {
+		if (this.excludes(target)) {
 			return;
 		}
 		this.results.set(resultKey(target.uri, target.testCase?.line), result);
 		const { item } = target;
+		const location = () => new vscode.Location(target.uri, item.range ?? new vscode.Range(0, 0, 0, 0));
 		const message = () => {
-			const m = new vscode.TestMessage(result.message ?? '');
-			m.location = new vscode.Location(target.uri, item.range ?? new vscode.Range(0, 0, 0, 0));
+			const m = result.expected !== undefined && result.actual !== undefined
+				? vscode.TestMessage.diff(result.message ?? '', result.expected, result.actual)
+				: new vscode.TestMessage(result.message ?? '');
+			m.location = location();
 			return m;
 		};
 		switch (result.state) {
@@ -550,6 +651,9 @@ class Marks {
 				return;
 			case 'skipped':
 				this.run.skipped(item);
+				if (result.message) {
+					this.run.appendOutput(`${result.message}\r\n`, location(), item);
+				}
 				return;
 		}
 	}
@@ -585,4 +689,52 @@ function fallbackOf(exitCode: number | null, output: string): string {
 	const last = output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '').pop();
 	const how = exitCode === null ? 'was stopped by a signal' : `exited with code ${exitCode}`;
 	return `Redpanda Connect ${how}${last ? `: ${last}` : ' with no output.'}`;
+}
+
+/** The cases of a file item's children (an unparsable file's last cases), from their ids (`caseId`). */
+function keptCases(item: vscode.TestItem): TestCase[] {
+	const cases: TestCase[] = [];
+	item.children.forEach((child) => {
+		const at = child.id.indexOf(':');
+		cases.push({ line: Number(child.id.slice(0, at)), name: child.id.slice(at + 1) });
+	});
+	return cases.sort((a, b) => a.line - b.line);
+}
+
+/** A group's files: its listed files and its pipeline. */
+function membersOf(group: Group): vscode.Uri[] {
+	return [...group.entries.map((e) => e.uri), ...(group.pipeline === undefined ? [] : [vscode.Uri.file(group.pipeline)])];
+}
+
+/** Where a run error's Problem goes: a test file that does not parse at its line, a pipeline error on the pipeline. */
+function problemSite(error: RunError | undefined, holder: vscode.Uri, pipeline: vscode.Uri): { uri: vscode.Uri; line: number } {
+	switch (error?.kind) {
+		case 'parse':
+			return { uri: holder, line: error.line ?? 1 };
+		case 'missingResource':
+			return { uri: pipeline, line: 1 };
+		case 'other':
+			return error.source === 'init' ? { uri: pipeline, line: error.line ?? 1 } : { uri: holder, line: 1 };
+		default:
+			return { uri: holder, line: 1 };
+	}
+}
+
+/** The 1-based `line` of `text` from its first non-blank character to its end (line 1 when out of range). */
+function lineRange(text: string | undefined, line: number): vscode.Range {
+	const lines = (text ?? '').split(/\r?\n/);
+	const index = line >= 1 && line <= lines.length ? line - 1 : 0;
+	const content = lines[index] ?? '';
+	const start = content.length - content.trimStart().length;
+	return new vscode.Range(index, start === content.length ? 0 : start, index, content.length);
+}
+
+/** Whether a URI is `uri` or under it (a folder). */
+function covers(uri: vscode.Uri): (other: vscode.Uri) => boolean {
+	const key = uri.toString();
+	const prefix = key.endsWith('/') ? key : `${key}/`;
+	return (other) => {
+		const k = other.toString();
+		return k === key || k.startsWith(prefix);
+	};
 }

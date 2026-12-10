@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { type ExtensionApi } from '../../../extension';
-import { PipelineTests } from '../../../adapters/tests/pipelineTests';
+import { PipelineTests, UNIT_TEST_SOURCE } from '../../../adapters/tests/pipelineTests';
 import { connectScript, fixtureBodies, makeTempDir, readCounter, readCwdCapture, REPO_ROOT, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, waitFor } from '../helpers';
 
@@ -58,6 +58,9 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 	/** The results of `uri`'s cases at `lines`, for a failure's message. */
 	const shown = (uri: vscode.Uri, lines: readonly number[]) => JSON.stringify(lines.map((l) => tests().resultOf(uri, l)));
 	const testRuns = () => readCounter(counter).filter((l) => l === 'test').length;
+	/** Story 9.3: the unit tests' Problems in `uri`, as `[1-based line, severity, message]`. */
+	const problems = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.source === UNIT_TEST_SOURCE)
+		.map((d) => [d.range.start.line + 1, d.severity === vscode.DiagnosticSeverity.Error ? 'error' : String(d.severity), d.message] as const);
 
 	/** Writes `name` in a fresh folder of `dir` and opens it (listed while open: no workspace folder). */
 	async function open(folder: string, name: string, text: string): Promise<vscode.TextDocument> {
@@ -191,13 +194,41 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		assert.ok(LINES.every((l) => typeof tests().resultOf(testFile.uri, l)?.duration === 'number'));
 	});
 
-	test('FAIL: one wrong expected value fails that case with its text, ANSI stripped; the others pass', async () => {
+	test('FAIL / JSON_DIFF / PROBLEMS / EDITED / CLEARED: a wrong expected value fails that case with a diff and a Problem on its line, kept on edit, cleared by a passing run', async () => {
 		const { pipeline, testFile } = await orders('fail');
 		const p = pipeline.uri.fsPath;
 		fake(p, `${verbose(p, 'failed')}\nFailures:\n\n--- ${p} ---\n\norder with several items sums them [line 8]:\nbatch 0 message 0: json_equals: JSON content mismatch\n{\n    "total": \x1b[0;33m11 => 12\x1b[0m\n}\n`, 1);
 		await tests().run([item(testFile.uri)!]);
 		assert.deepStrictEqual(states(testFile.uri, LINES), ['passed', 'passed', 'failed'], shown(testFile.uri, LINES));
-		assert.strictEqual(tests().resultOf(testFile.uri, 8)?.message, 'batch 0 message 0: json_equals: JSON content mismatch\n{\n    "total": 11 => 12\n}');
+		const failed = tests().resultOf(testFile.uri, 8)!;
+		assert.deepStrictEqual([failed.message, failed.expected, failed.actual],
+			['batch 0 message 0: json_equals: JSON content mismatch', '{\n    "total": 12\n}', '{\n    "total": 11\n}'], JSON.stringify(failed));
+		assert.deepStrictEqual(problems(testFile.uri), [[8, 'error', 'batch 0 message 0: json_equals: JSON content mismatch']]);
+		assert.deepStrictEqual(problems(pipeline.uri), []);
+		const lint = vscode.languages.getDiagnostics(testFile.uri).filter((d) => d.source !== UNIT_TEST_SOURCE);
+		assert.deepStrictEqual(lint.map((d) => d.source), [], 'no other source on the test file');
+
+		// EDITED: an edit with no run keeps them.
+		const edit = new vscode.WorkspaceEdit();
+		edit.insert(testFile.uri, new vscode.Position(testFile.lineCount, 0), '# edited\n');
+		assert.ok(await vscode.workspace.applyEdit(edit));
+		await new Promise((r) => setTimeout(r, 500));
+		assert.deepStrictEqual(problems(testFile.uri).length, 1, 'kept until the next run');
+
+		// TEXT_ONLY: a bloblang condition; TEXT_DIFF: content_equals.
+		fake(p, `${verbose(p, 'failed')}\nFailures:\n\n--- ${p} ---\n\ntypical order totals its items [line 2]:\nbatch 0 message 0: bloblang: bloblang expression was false\n\norder with no items has zero total [line 5]:\nbatch 0 message 0: content_equals: content mismatch\n  expected: nope\n  received: {"total":0}\n`, 1);
+		await tests().run([item(testFile.uri)!]);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['failed', 'failed', 'passed'], shown(testFile.uri, LINES));
+		assert.deepStrictEqual(tests().resultOf(testFile.uri, 2), { state: 'failed', message: 'batch 0 message 0: bloblang: bloblang expression was false', duration: tests().resultOf(testFile.uri, 2)?.duration });
+		const text = tests().resultOf(testFile.uri, 5)!;
+		assert.deepStrictEqual([text.message, text.expected, text.actual], ['batch 0 message 0: content_equals: content mismatch', 'nope', '{"total":0}']);
+		assert.deepStrictEqual(problems(testFile.uri).map((d) => d[0]), [2, 5], 'replaced by the new run\'s');
+
+		// CLEARED
+		fake(p, verbose(p, 'succeeded'));
+		await tests().run([item(testFile.uri)!]);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['passed', 'passed', 'passed'], shown(testFile.uri, LINES));
+		assert.deepStrictEqual(problems(testFile.uri), [], 'a passing run clears them');
 	});
 
 	test('ONE_CASE: Run on one case runs its pipeline once and updates every case of it', async () => {
@@ -238,6 +269,7 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		assert.strictEqual(testRuns(), runs, 'nothing ran');
 		assert.deepStrictEqual(states(doc.uri, LINES), ['errored', 'errored', 'errored'], shown(doc.uri, LINES));
 		assert.strictEqual(tests().resultOf(doc.uri, 2)?.message, 'No pipeline x.yaml beside it.');
+		assert.deepStrictEqual(problems(doc.uri), [[1, 'error', 'No pipeline x.yaml beside it.']]);
 	});
 
 	test('RUN_ERROR: a pipeline that does not load, a test file that does not parse, no result, a timeout: errored with the reason', async () => {
@@ -246,7 +278,21 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		fake(p, `  - typical order totals its items\nFailed to execute test target '${p}': test case 0 failed: processor resource 'missing' was not found\n`, 1);
 		await tests().run([item(testFile.uri)!]);
 		assert.deepStrictEqual(states(testFile.uri, LINES), ['errored', 'errored', 'errored'], shown(testFile.uri, LINES));
-		assert.strictEqual(tests().resultOf(testFile.uri, 5)?.message, "test case 0 failed: processor resource 'missing' was not found");
+		// MISSING_RESOURCE: the reason and what to do; a Problem on the pipeline's line 1.
+		assert.strictEqual(tests().resultOf(testFile.uri, 5)?.message,
+			"processor resource 'missing' was not found\nAdd the resource, or pass its file (redpandaConnect.resourceFiles, or `orders.resources.yaml`).");
+		assert.deepStrictEqual(problems(pipeline.uri), [[1, 'error', "processor resource 'missing' was not found"]]);
+		assert.deepStrictEqual(problems(testFile.uri), []);
+
+		// STALE_MOCK: the case at the 0-based index errored; the others skipped as not run; a Problem on its line.
+		const mock = "failed to initialise processors '/pipeline/processors': mock for label 'gone_label' could not be applied as the label was not found in the test target file";
+		fake(p, `  - typical order totals its items\n  - order with no items has zero total\nFailed to execute test target '${p}': test case 1 failed: ${mock}\n`, 1);
+		await tests().run([item(testFile.uri)!]);
+		assert.deepStrictEqual(states(testFile.uri, LINES), ['skipped', 'errored', 'skipped'], shown(testFile.uri, LINES));
+		assert.strictEqual(tests().resultOf(testFile.uri, 5)?.message, `${mock}\nMock a label the pipeline has, or remove the mock.`);
+		assert.strictEqual(tests().resultOf(testFile.uri, 2)?.message, 'Not run: case order with no items has zero total could not start.');
+		assert.deepStrictEqual(problems(testFile.uri), [[5, 'error', mock]]);
+		assert.deepStrictEqual(problems(pipeline.uri), [], 'the last run\'s Problems were replaced');
 
 		fake(p, 'panic: something\n', 2);
 		await tests().run([item(testFile.uri)!]);
@@ -258,7 +304,28 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		fake(broken.uri.fsPath, `Failed to obtain test targets: failed to parse test definition from '${brokenTests.uri.fsPath}': yaml: line 3: did not find expected node content\n`, 1);
 		await tests().run([item(brokenTests.uri)!]);
 		assert.strictEqual(tests().resultOf(brokenTests.uri)?.state, 'errored');
-		assert.match(tests().resultOf(brokenTests.uri)?.message ?? '', /^failed to parse test definition from .*did not find expected node content$/);
+		// PARSE: what went wrong, and a Problem on the line the binary names.
+		assert.strictEqual(tests().resultOf(brokenTests.uri)?.message, 'The test file does not parse: yaml: line 3: did not find expected node content');
+		assert.deepStrictEqual(problems(brokenTests.uri), [[3, 'error', 'The test file does not parse: yaml: line 3: did not find expected node content']]);
+		fake(broken.uri.fsPath, 'Failed to obtain test targets: failed to parse test definition: no line here\n', 1);
+		await tests().run([item(brokenTests.uri)!]);
+		assert.deepStrictEqual(problems(brokenTests.uri).map((d) => d[0]), [1], 'no line in the text: line 1');
+
+		// PARSE after a parse: a test file whose cases were listed, broken by an edit, errors each kept case.
+		const { pipeline: was, testFile: wasTests } = await orders('broken-later');
+		fake(was.uri.fsPath, verbose(was.uri.fsPath, 'succeeded'));
+		await tests().run([item(wasTests.uri)!]);
+		assert.deepStrictEqual(states(wasTests.uri, LINES), ['passed', 'passed', 'passed'], shown(wasTests.uri, LINES));
+		const breakIt = new vscode.WorkspaceEdit();
+		breakIt.insert(wasTests.uri, new vscode.Position(wasTests.lineCount, 0), '  - name: [\n');
+		assert.ok(await vscode.workspace.applyEdit(breakIt));
+		assert.ok(await waitFor(() => item(wasTests.uri)?.error !== undefined, 10_000), 'the edit broke it');
+		assert.strictEqual(caseItems(wasTests.uri).length, 3, 'its last cases are kept');
+		fake(was.uri.fsPath, `Failed to obtain test targets: failed to parse test definition from '${wasTests.uri.fsPath}': yaml: line 11: did not find expected node content\n`, 1);
+		await tests().run([item(wasTests.uri)!]);
+		assert.deepStrictEqual(states(wasTests.uri, LINES), ['errored', 'errored', 'errored'], shown(wasTests.uri, LINES));
+		assert.strictEqual(tests().resultOf(wasTests.uri, 2)?.message, 'The test file does not parse: yaml: line 11: did not find expected node content');
+		assert.deepStrictEqual(problems(wasTests.uri), [[11, 'error', 'The test file does not parse: yaml: line 11: did not find expected node content']]);
 
 		// A timeout, on a controller of its own with a short one.
 		const own = new PipelineTests({ binary: api().redpandaConnect, log: () => undefined, timeoutMs: 300, controllerId: 'redpandaConnect.tests.timeout' });
@@ -305,6 +372,7 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 		assert.ok(Date.now() - started < 15_000, 'the run ended without waiting for the binary');
 		assert.deepStrictEqual(states(testFile.uri, LINES), ['skipped', 'skipped', 'skipped'], shown(testFile.uri, LINES));
 		assert.ok(!fs.readFileSync(events, 'utf8').includes('end '), 'the process was killed before it ended');
+		assert.deepStrictEqual([...problems(testFile.uri), ...problems(pipeline.uri)], [], 'no Problems for a cancelled run');
 	});
 
 	test('epic 9 story 2 CANCEL (runFile): Stop in the Testing view (the run\'s own token) kills the process of a run started through runFile; its cases are skipped', async () => {
@@ -328,7 +396,8 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 			assert.ok(await waitFor(() => api().redpandaConnect.state.kind !== 'ok', 30_000));
 			await tests().run([item(testFile.uri)!]);
 			assert.deepStrictEqual(states(testFile.uri, LINES), ['errored', 'errored', 'errored'], shown(testFile.uri, LINES));
-			assert.match(tests().resultOf(testFile.uri, 2)?.message ?? '', /^No usable Redpanda Connect binary/);
+			assert.strictEqual(tests().resultOf(testFile.uri, 2)?.message, 'No usable Redpanda Connect binary: install rpk or redpanda-connect, or set redpandaConnect.binaryPath.');
+			assert.deepStrictEqual(problems(testFile.uri), []);
 		} finally {
 			await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
 			assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok', 30_000));
@@ -371,7 +440,22 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 				assert.ok(await vscode.workspace.applyEdit(edit));
 				await tests().run([item(testFile.uri)!]);
 				assert.deepStrictEqual(states(testFile.uri, lines), ['passed', 'failed', 'passed', 'failed'], shown(testFile.uri, lines));
-				assert.match(tests().resultOf(testFile.uri, lines[1])?.message ?? '', /^batch 0 message 0: json_equals: JSON content mismatch\n[\s\S]*"total": 11 => 12/);
+				// Story 9.3: the JSON mismatch as a diff naming total, the content mismatch as expected vs received.
+				const json = tests().resultOf(testFile.uri, lines[1])!;
+				assert.strictEqual(json.message, 'batch 0 message 0: json_equals: JSON content mismatch');
+				assert.deepStrictEqual([JSON.parse(json.expected!), JSON.parse(json.actual!)], [{ order_id: 2, total: 12 }, { order_id: 2, total: 11 }], JSON.stringify(json));
+				const content = tests().resultOf(testFile.uri, lines[3])!;
+				assert.deepStrictEqual([content.expected, content.actual], ['not this', '{"order_id":4,"total":0}']);
+				assert.deepStrictEqual(problems(testFile.uri), [
+					[lines[1], 'error', 'batch 0 message 0: json_equals: JSON content mismatch'],
+					[lines[3], 'error', 'batch 0 message 0: content_equals: content mismatch'],
+				]);
+				const back = new vscode.WorkspaceEdit();
+				back.replace(testFile.uri, new vscode.Range(0, 0, testFile.lineCount, 0), passing);
+				assert.ok(await vscode.workspace.applyEdit(back));
+				await tests().run([item(testFile.uri)!]);
+				assert.deepStrictEqual(states(testFile.uri, lines), ['passed', 'passed', 'passed', 'passed'], shown(testFile.uri, lines));
+				assert.deepStrictEqual(problems(testFile.uri), [], 'the passing run cleared them');
 			} finally {
 				await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
 				assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok' && (api().redpandaConnect.state as { path: string }).path === fakeBin, 30_000));

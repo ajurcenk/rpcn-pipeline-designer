@@ -7,6 +7,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { type ExtensionApi } from '../../../extension';
+import { PipelineTests, UNIT_TEST_SOURCE } from '../../../adapters/tests/pipelineTests';
+import type { UnitTestRun } from '../../../adapters/redpandaConnect/unitTests';
 import { REPO_ROOT } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, waitFor } from '../../integration/helpers';
 
@@ -53,5 +55,35 @@ suite('Pipeline test cases in the folders (integration, epic 9 story 1)', functi
 		assert.ok(await waitFor(() => childCount(file) === 3, 15_000), 'changed');
 		fs.rmSync(file.fsPath);
 		assert.ok(await waitFor(() => childCount(file) === undefined, 15_000), 'deleted');
+	});
+
+	test('epic 9 story 3 PROBLEMS on delete: a pipeline\'s unit-test Problems go when its test file or its pipeline is deleted on disk', async () => {
+		const problems = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.source === UNIT_TEST_SOURCE).length;
+		// A controller of its own with a fake run (no binary in this run): the output names what each round needs.
+		let output = '';
+		const run = async (): Promise<UnitTestRun> => ({ kind: 'exited', exitCode: 1, output });
+		const state = { kind: 'ok', path: 'fake', version: '4.112.0', invocation: ['fake'] } as const;
+		const own = new PipelineTests({
+			binary: { state, refresh: async () => state, showBinaryWarning: () => false },
+			log: () => undefined, run, controllerId: 'redpandaConnect.tests.multiroot',
+		});
+		try {
+			for (const gone of ['pipeline', 'testFile'] as const) {
+				const pipeline = write('a', `unit9del_${gone}.yaml`, 'pipeline:\n  processors:\n    - mapping: root = this\n');
+				const testFile = write('a', `unit9del_${gone}_benthos_test.yaml`, TESTS);
+				output = gone === 'pipeline'
+					? `Test '${pipeline.fsPath}' failed\n\nFailures:\n\n--- ${pipeline.fsPath} ---\n\none [line 2]:\nbatch 0 message 0: bloblang: bloblang expression was false\n`
+					: `Failed to execute test target '${pipeline.fsPath}': test case 0 failed: processor resource 'missing' was not found\n`;
+				await own.discover(true);
+				assert.ok(await waitFor(() => own.controller.items.get(testFile.toString())?.children.size === 2, 15_000));
+				await own.run([own.controller.items.get(testFile.toString())!]);
+				const holder = gone === 'pipeline' ? testFile : pipeline;
+				assert.strictEqual(problems(holder), 1, `a Problem in ${path.basename(holder.fsPath)}`);
+				fs.rmSync((gone === 'pipeline' ? pipeline : testFile).fsPath);
+				assert.ok(await waitFor(() => problems(holder) === 0, 15_000), `gone with the ${gone}`);
+			}
+		} finally {
+			own.dispose();
+		}
 	});
 });

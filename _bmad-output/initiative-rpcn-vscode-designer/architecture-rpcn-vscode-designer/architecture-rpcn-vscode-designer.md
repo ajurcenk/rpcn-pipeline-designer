@@ -340,6 +340,7 @@ graph LR
   - One run per pipeline, one after another: the binary finds `<name>_benthos_test.yaml` beside it, else the config's own `tests:` (a config's own `tests:` is not run while a test file is beside it, probed on 4.100.0 and 4.112.0). Run on a case runs its pipeline and updates every case of it.
   - A case is its file and line (the line its mapping starts on, as the binary's `[line N]`) and its name; names may repeat. Results are read from the text output only: `Test '<f>' succeeded|failed`, the `Failures:` block, `Failed to execute test target`, `Failed to obtain test targets`, `No tests were found`, ANSI codes stripped (they survive `NO_COLOR=1`). A run that is not a case result errors every case with its reason, never throws.
   - The Testing view is the stable `vscode.tests` API: one Run profile, no debug, coverage or continuous run. The corpus records both pinned binaries' output (`test/corpus/fixtures/*.test/`).
+  - (story 9.3) The unit tests' Problems are one DiagnosticCollection, `redpanda-connect-unit-tests`, owned by the tests adapter, source `Redpanda Connect tests` (never lint's, so lint's quick fixes and the graph leave them alone); the diff and the run-error classes are read in `src/core/testOutput.ts`.
 
 ## Consistency Conventions
 

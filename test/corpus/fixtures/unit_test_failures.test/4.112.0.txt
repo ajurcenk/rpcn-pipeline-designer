@@ -1,0 +1,51 @@
+# redpanda-connect 4.112.0 (NO_COLOR=1)
+# argv: redpanda-connect test --verbose <CORPUS>/fixtures/unit_test_failures.yaml
+# exit: 1
+  - passes
+  - json equals
+  - json contains
+  - content equals
+  - metadata equals
+  - bloblang
+Test '<CORPUS>/fixtures/unit_test_failures.yaml' failed
+
+Failures:
+
+--- <CORPUS>/fixtures/unit_test_failures.yaml ---
+
+json equals [line 20]:
+batch 0 message 0: json_equals: JSON content mismatch
+{
+    [0;32m"extra": true[0m,
+    "lines": [
+        1,
+        [0;33m2 => 3[0m
+    ],
+    "order_id": 1,
+    "total": [0;33m12 => 11[0m
+}
+
+json contains [line 27]:
+batch 0 message 0: json_contains: JSON superset mismatch
+{
+    [0;31m"lines": [[0m
+        [0;31m1,[0m
+        [0;31m2[0m
+    [0;31m][0m,
+    [0;32m"missing": "x"[0m,
+    [0;31m"order_id": 1[0m,
+    "total": [0;33m12 => 11[0m
+}
+
+content equals [line 34]:
+batch 0 message 0: content_equals: content mismatch
+  expected: not this
+  received: {"lines":[1,2],"order_id":1,"total":12}
+
+metadata equals [line 41]:
+batch 0 message 0: metadata_equals: metadata key 'topic' mismatch
+  expected: other
+  received: orders
+
+bloblang [line 49]:
+batch 0 message 0: bloblang: bloblang expression was false

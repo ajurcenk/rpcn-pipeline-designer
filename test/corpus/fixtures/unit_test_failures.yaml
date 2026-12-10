@@ -1,0 +1,54 @@
+# Harness fixture (epic 9, story 3): a pipeline whose own `tests:` fail on each kind of condition, for the
+# failure diff: `json_equals` (a changed value, a key only in expected), `json_contains` (keys only in actual),
+# `content_equals`, `metadata_equals` (expected:/received:) and `bloblang` (no diff).
+pipeline:
+  processors:
+    - mapping: |
+        root.order_id = 1
+        root.total = 12
+        root.lines = [1, 2]
+        meta topic = "orders"
+
+tests:
+  - name: passes
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {"order_id": 1, "total": 12, "lines": [1, 2]}
+
+  - name: json equals
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_equals: {"order_id": 1, "total": 11, "lines": [1, 3], "extra": true}
+
+  - name: json contains
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - json_contains: {"total": 11, "missing": "x"}
+
+  - name: content equals
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - content_equals: 'not this'
+
+  - name: metadata equals
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - metadata_equals:
+            topic: other
+
+  - name: bloblang
+    target_processors: /pipeline/processors
+    input_batch:
+      - content: '{}'
+    output_batches:
+      - - bloblang: 'this.total == 11'

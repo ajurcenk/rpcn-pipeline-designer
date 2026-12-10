@@ -81,7 +81,8 @@
 // test/corpus/fixtures/<name>.test/<ver>.txt after the same three header lines as a lint record. Compare
 // mode runs them again and compares the text exactly; without a binary, each record is read by the
 // extension's parser (`src/core/testOutput.ts`) with the cases of `src/core/testCases.ts` and must give
-// the outcomes UNIT_TEST_FIXTURES lists.
+// the outcomes UNIT_TEST_FIXTURES lists. Story 9.3 adds `fixtures/unit_test_failures.yaml` (a failure per condition
+// kind): its record must give a diff for json_equals, json_contains, content_equals and metadata_equals, none for bloblang.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -257,6 +258,8 @@ const BLOBLANG_FIXTURES = ['fixtures/bloblang_env.yaml'];
 const UNIT_TEST_FIXTURES: Readonly<Record<string, readonly ('passed' | 'failed')[]>> = {
 	'fixtures/unit_tests.yaml': ['passed', 'failed', 'passed', 'failed'],
 	'fixtures/unit_tests_inline.yaml': ['passed', 'failed'],
+	// Story 9.3: a failure per condition kind, for the diff (json_equals, json_contains, content_equals, metadata_equals, bloblang).
+	'fixtures/unit_test_failures.yaml': ['passed', 'failed', 'failed', 'failed', 'failed', 'failed'],
 };
 const unitTestRecordOf = (config: string, ver: string) => path.join(CORPUS, config.replace(/\.yaml$/, '.test'), `${ver}.txt`);
 
@@ -1115,6 +1118,15 @@ describe('unit test output (epic 9): records → the extension\'s case outcomes'
 					if (o.kind === 'failed') {
 						expect(o.message).toMatch(/^batch 0 message 0: /);
 						expect(o.message).not.toMatch(/\x1b/);
+					}
+				}
+				if (config === 'fixtures/unit_test_failures.yaml') {
+					// Story 9.3: json_equals, json_contains, content_equals and metadata_equals give a diff; bloblang none.
+					expect(outcomes.map((o) => o.kind === 'failed' && o.diff !== undefined)).toEqual([false, true, true, true, true, false]);
+					for (const o of outcomes) {
+						if (o.kind === 'failed' && o.diff) {
+							expect(`${o.diff.summary}${o.diff.expected}${o.diff.actual}`).not.toMatch(/\x1b/);
+						}
 					}
 				}
 			});
