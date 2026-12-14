@@ -3,7 +3,7 @@ title: 'New test file from a pipeline'
 type: 'feature'
 ticket: '5'
 created: '2026-12-10'
-status: 'built'
+status: done
 baseline_revision: 'd6c905ba8b4b08c45b2b8ae8e6e47b1e6cba6d8d'
 route: 'full'
 route_source: 'auto'
