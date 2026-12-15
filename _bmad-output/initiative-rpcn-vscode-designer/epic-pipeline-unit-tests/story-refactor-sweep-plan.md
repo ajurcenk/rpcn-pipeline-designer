@@ -3,7 +3,7 @@ title: 'Refactor sweep (epic 9)'
 type: 'refactor'
 ticket: '7'
 created: '2026-12-15'
-status: 'built'
+status: done
 baseline_revision: '6ac0af8382ae378445311438e256758d7ce32b4a'
 route: 'oneshot'
 route_source: 'auto'
