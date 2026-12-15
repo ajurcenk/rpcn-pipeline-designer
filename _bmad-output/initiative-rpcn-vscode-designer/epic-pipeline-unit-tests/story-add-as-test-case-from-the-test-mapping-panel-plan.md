@@ -3,7 +3,7 @@ title: 'Add as test case from the Test mapping panel'
 type: 'feature'
 ticket: '6'
 created: '2026-12-14'
-status: 'built'
+status: done
 baseline_revision: 'c33a1d210d5b94b2b1e55aa926f3789a323cb1a8'
 route: 'full'
 route_source: 'auto'
