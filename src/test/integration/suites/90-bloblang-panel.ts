@@ -3865,4 +3865,94 @@ suite('Bloblang test panel (integration, 4.2)', function () {
 			panels.dispose();
 		}
 	});
+
+	// Story 9.6: Add as test case on the extension's own registry, through `panelFor` and `receive`.
+	const TESTS96 = [
+		'tests:',
+		'  - name: typical order totals its items',
+		'    target_processors: /pipeline/processors',
+		'    input_batch: []',
+		'',
+		'  - name: order with no items has zero total',
+		'    input_batch: []',
+		'',
+		'  - name: order with several items sums them',
+		'    input_batch: []',
+		'',
+	].join('\n');
+	const caseItems96 = (uri: vscode.Uri) => {
+		const out: vscode.TestItem[] = [];
+		api().pipelineTests.controller.items.get(uri.toString())?.children.forEach((c) => out.push(c));
+		return out;
+	};
+	/** The registry's panel of `processorPath` with the sample `name` selected and one ok run of its input. */
+	async function ranSample(uri: vscode.Uri, processorPath: string, name: string, content: string, meta: Record<string, string> = {}): Promise<{ handle: BloblangPanelHandle; id: number }> {
+		const handle = api().bloblangPanels.panelFor(uri, processorPath) ?? await show(uri, processorPath);
+		assert.strictEqual(api().bloblangPanels.panelFor(uri, processorPath), handle);
+		await handle.receive({ type: 'ready' });
+		await handle.receive({ type: 'sampleAdded', name });
+		await handle.receive({ type: 'inputEdited', content, meta });
+		const result = await run(handle, content, meta);
+		assert.strictEqual(result.result.kind, 'ok', JSON.stringify(result));
+		return { handle, id: result.id };
+	}
+	const selectedText = () => {
+		const editor = vscode.window.activeTextEditor!;
+		return editor.document.getText(editor.selection);
+	};
+
+	test('story 9.6 APPEND + AGAIN: a .blobl panel opened from its pipeline appends to the test file, opened at the new case; listed; a second add is suffixed', async () => {
+		fs.writeFileSync(path.join(dir, 'orders96.shape.blobl'), 'root = this\n');
+		const testFile = path.join(dir, 'orders96_benthos_test.yaml');
+		fs.writeFileSync(testFile, TESTS96);
+		const doc = (await open('orders96.yaml', IMPORTER('orders96.shape.blobl', 'shape'))).document;
+		const blobl = await vscode.workspace.openTextDocument(path.join(dir, 'orders96.shape.blobl'));
+		await vscode.window.showTextDocument(blobl, { viewColumn: vscode.ViewColumn.One, preview: false });
+		const opened = await vscode.commands.executeCommand<BloblangPanelHandle | undefined>(TEST_MAPPING_COMMAND, blobl.uri);
+		assert.ok(opened && opened.uri.toString() === doc.uri.toString() && opened.path === FIRST, 'the importing processor\'s panel');
+		const { handle, id } = await ranSample(doc.uri, FIRST, 'big order', '{"a":1}', { kafka_key: 'a' });
+		await handle.receive({ type: 'addAsTestCaseRequested', resultId: id });
+		const text = fs.readFileSync(testFile, 'utf8');
+		assert.ok(text.startsWith(TESTS96), 'every other byte kept');
+		assert.deepStrictEqual(parse(text).tests.at(-1), {
+			name: 'big order', target_processors: '/pipeline/processors/0',
+			input_batch: [{ content: '{"a":1}', metadata: { kafka_key: 'a' } }], output_batches: [[{ json_equals: { b: 2 } }]],
+		});
+		assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, testFile, 'the test file is opened');
+		assert.strictEqual(selectedText(), 'big order', 'at the new case\'s name');
+		const uri = vscode.Uri.file(testFile);
+		assert.ok(await waitFor(() => caseItems96(uri).length === 4, 10_000), 'the Testing view lists 4 cases');
+		// AGAIN: the test file is open now: appended by an edit of its document (undo works), suffixed.
+		await handle.receive({ type: 'addAsTestCaseRequested', resultId: id });
+		const testDoc = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === testFile)!;
+		assert.deepStrictEqual(parse(testDoc.getText()).tests.map((t: { name: string }) => t.name).slice(3), ['big order', 'big order 2']);
+		assert.strictEqual(selectedText(), 'big order 2');
+		assert.ok(await waitFor(() => caseItems96(uri).length === 5, 10_000), 'the Testing view lists 5 cases');
+		await testDoc.save();
+	});
+
+	test('story 9.6 CREATE + INLINE: a new test file with only the case; a pipeline with its own tests: gets it there', async () => {
+		const created = (await open('create96.yaml', CONFIG)).document;
+		const { handle, id } = await ranSample(created.uri, FIRST, 'plain', 'hi');
+		await handle.receive({ type: 'addAsTestCaseRequested', resultId: id });
+		const testFile = path.join(dir, 'create96_benthos_test.yaml');
+		assert.deepStrictEqual(parse(fs.readFileSync(testFile, 'utf8')), {
+			tests: [{ name: 'plain', target_processors: '/pipeline/processors/0', input_batch: [{ content: 'hi' }], output_batches: [[{ json_equals: { b: 2 } }]] }],
+		});
+		assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, testFile);
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+
+		const own = `${CONFIG}tests:\n  - name: own case\n    input_batch: []\n`;
+		const inline = (await open('inline96.yaml', own)).document;
+		const second = await ranSample(inline.uri, FIRST, 'own case', '{"a":1}');
+		await second.handle.receive({ type: 'addAsTestCaseRequested', resultId: second.id });
+		assert.ok(!fs.existsSync(path.join(dir, 'inline96_benthos_test.yaml')), 'no test file beside it');
+		assert.ok(inline.getText().startsWith(own), 'every other byte kept');
+		assert.deepStrictEqual(parse(inline.getText()).tests.map((t: { name: string }) => t.name), ['own case', 'own case 2']);
+		assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), inline.uri.toString());
+		assert.strictEqual(selectedText(), 'own case 2');
+		await vscode.commands.executeCommand('undo');
+		assert.strictEqual(inline.getText(), own, 'undo takes it back');
+		await inline.save();
+	});
 });

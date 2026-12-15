@@ -67,6 +67,9 @@
 // footer has **Format JSON**, which re-indents a valid JSON input with 2 spaces as an edit (as typing:
 // saved to the selected sample and run with Run on change; an input already formatted changes
 // nothing). It is disabled, with the reason in its title and name, when the input is not valid JSON.
+// Story 9.6: the sample controls end with **Add as test case** (none when the snapshot says `noTestCase`), enabled
+// while the shown result is `ok`, for the input shown now (the one its run posted), with a sample selected; it
+// posts any pending edit of the sample, then `addAsTestCaseRequested {resultId}` (the shown result's id).
 
 import {
 	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
@@ -146,6 +149,12 @@ function isSampleInput(sample: BloblangSample, content: string, rows: readonly M
 	const keys = Object.keys(meta);
 	return sample.content === content && keys.length === Object.keys(sample.meta).length
 		&& keys.every((k) => Object.prototype.hasOwnProperty.call(sample.meta, k) && sample.meta[k] === meta[k]);
+}
+
+/** Whether `a` and `b` hold the same keys and values (story 9.6). */
+function sameMeta(a: InputMeta, b: InputMeta): boolean {
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
 }
 
 /** Whether `status` is the no-binary state: known and not `ok`. */
@@ -391,6 +400,9 @@ export function TestPanel({ post, initialState, saveState, fileName: pageFile, s
 	const [samples, setSamples] = useState<{ list: readonly BloblangSample[]; selected: string | null; error?: string }>({ list: [], selected: null });
 	/** The same, for timers and host messages. */
 	const samplesNow = useRef(samples);
+	/** Story 9.6: the input of the last `run` posted, and the one the shown result ran on. */
+	const postedInput = useRef<{ content: string; meta: InputMeta } | undefined>(undefined);
+	const [resultInput, setResultInput] = useState<{ content: string; meta: InputMeta } | undefined>(undefined);
 	/** The pending save of the selected sample's edit (4.9). */
 	const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	// The snapshot's names win over the page's (4.17: a rename changes them after the first paint).
@@ -494,6 +506,7 @@ export function TestPanel({ post, initialState, saveState, fileName: pageFile, s
 			return;
 		}
 		setRunning(true);
+		postedInput.current = { content: text, meta: inputMeta(current) };
 		// A generate mapping has no input (16): the host runs it on an empty message.
 		post(generateNow.current ? { type: 'run', content: '', meta: {} } : { type: 'run', content: text, meta: inputMeta(current) });
 	}, [post]);
@@ -606,6 +619,7 @@ export function TestPanel({ post, initialState, saveState, fileName: pageFile, s
 			} else if (message?.type === 'result' && (latest.current.content !== '' || generateNow.current)) {
 				// A result arriving after the content was cleared is dropped: the empty state stays.
 				setResult(message);
+				setResultInput(postedInput.current);
 				setRunning(false);
 				if (message.result.kind === 'ok') {
 					setLastOk(message.result);
@@ -759,6 +773,15 @@ export function TestPanel({ post, initialState, saveState, fileName: pageFile, s
 	}, [post, resultId]);
 	const noBinary = noBinaryIn(binary);
 	const removed = snapshot?.removed === true;
+	// Story 9.6: a successful run of the input shown now, with a sample selected.
+	const canAddTestCase = okResult !== undefined && resultId !== undefined && samples.selected !== null && resultInput !== undefined
+		&& resultInput.content === content && sameMeta(resultInput.meta, inputMeta(rows));
+	const addAsTestCase = () => {
+		if (resultId !== undefined) {
+			flushSave();
+			post({ type: 'addAsTestCaseRequested', resultId });
+		}
+	};
 
 	useEffect(() => {
 		const to = moveFocus.current;
@@ -810,6 +833,7 @@ export function TestPanel({ post, initialState, saveState, fileName: pageFile, s
 									samples={samples.list} selected={samples.selected} disabled={samples.error !== undefined}
 									onSwitch={switchSample} onNew={newSample} onRename={renameSample} onDelete={deleteSample}
 									previousStep={snapshot?.previousStep} onFromPrevious={sampleFromPrevious}
+									addAsTestCase={snapshot?.noTestCase !== true} onAddAsTestCase={canAddTestCase ? addAsTestCase : undefined}
 								/>
 							)}
 							<span className="rpcn-bl-spacer" />

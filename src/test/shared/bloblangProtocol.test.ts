@@ -299,4 +299,24 @@ suite('shared/bloblangProtocol (4.2, 4.4, AD-5)', () => {
 		});
 		assert.deepStrictEqual(['A', '_', 'a_1', 'A1', '1A', 'A-B', '', 'Ä'].map(isEnvName), [true, true, true, true, false, false, false, false]);
 	});
+	test('ADD_AS_TEST_CASE (story 9.6): addAsTestCaseRequested takes a result id only', () => {
+		for (const resultId of [0, 7]) {
+			assert.deepStrictEqual(parseBloblangWebviewMessage({ type: 'addAsTestCaseRequested', resultId, name: 'x' }), { type: 'addAsTestCaseRequested', resultId });
+		}
+		const bad: unknown[] = [
+			{ type: 'addAsTestCaseRequested' },
+			...[-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1', null].map((resultId) => ({ type: 'addAsTestCaseRequested', resultId })),
+			throwing({ type: 'addAsTestCaseRequested' }, 'resultId'),
+		];
+		bad.forEach((message, i) => {
+			assert.doesNotThrow(() => parseBloblangWebviewMessage(message), `#${i}`);
+			assert.strictEqual(parseBloblangWebviewMessage(message), undefined, `#${i}`);
+		});
+		// The snapshot's noTestCase: absent or true.
+		const snapshot = { type: 'snapshot', title: 'Bloblang: x', kind: 'mapping', source: 'root = this', binary: 'ok', samples: [], selected: null };
+		assert.deepStrictEqual(parseBloblangHostMessage({ ...snapshot, noTestCase: true }), { ...snapshot, noTestCase: true });
+		for (const noTestCase of [false, 'true', 1, null]) {
+			assert.strictEqual(parseBloblangHostMessage({ ...snapshot, noTestCase }), undefined, String(noTestCase));
+		}
+	});
 });

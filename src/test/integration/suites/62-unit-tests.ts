@@ -606,5 +606,78 @@ suite('Pipeline test cases in the Testing view (integration, epic 9 story 1)', f
 				assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok' && (api().redpandaConnect.state as { path: string }).path === fakeBin, 30_000));
 			}
 		});
+
+		test(`story 9.6 Add as test case with Redpanda Connect ${ver}: the sample's case is appended, listed, and Run passes it`, async function () {
+			const bin = binaryOf(ver);
+			try {
+				fs.accessSync(bin, fs.constants.X_OK);
+			} catch {
+				const message = `no cached executable Redpanda Connect ${ver} at ${bin}: run scripts/spike/fetch-binaries.sh`;
+				if (IN_CI) {
+					assert.fail(message);
+				}
+				console.warn(`skipped: ${message}`);
+				this.skip();
+			}
+			this.timeout(120_000);
+			await config().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
+			try {
+				assert.ok(await waitFor(() => {
+					const state = api().redpandaConnect.state;
+					return state.kind === 'ok' && state.path === bin && state.version === ver;
+				}, 30_000), `the extension resolved ${bin}`);
+				const pipeline = await open(`addcase-${ver}`, 'orders.yaml', [
+					'input:',
+					'  stdin: {}',
+					'pipeline:',
+					'  processors:',
+					'    - label: shape',
+					'      mapping: |',
+					'        root.order_id = this.id',
+					'        root.total = this.items.map_each(i -> i.qty * i.price).sum()',
+					'    - mapping: root = content().string().uppercase()',
+					'output:',
+					'  drop: {}',
+					'',
+				].join('\n'));
+				const testFile = await open(`addcase-${ver}`, 'orders_benthos_test.yaml', [
+					'tests:',
+					'  - name: typical order',
+					'    target_processors: /pipeline/processors/0',
+					'    input_batch:',
+					'      - content: \'{"id":1,"items":[{"qty":2,"price":3}]}\'',
+					'    output_batches:',
+					'      - - json_equals: {"order_id": 1, "total": 6}',
+					'',
+				].join('\n'));
+				assert.ok(await waitFor(() => api().detection.isDetected(pipeline.uri) && caseItems(testFile.uri).length === 1, 10_000));
+				for (const [processorPath, name, content, expected] of [
+					['pipeline.processors[0]', 'big order', '{"id":7,"items":[{"qty":2,"price":3.5},{"qty":1,"price":1}]}', 2],
+					['pipeline.processors[1]', 'shout', 'hello', 3],
+				] as const) {
+					const handle = await api().bloblangPanels.show(pipeline.uri, processorPath);
+					assert.ok(handle, processorPath);
+					await handle.receive({ type: 'ready' });
+					await handle.receive({ type: 'sampleAdded', name });
+					await handle.receive({ type: 'inputEdited', content, meta: {} });
+					await handle.receive({ type: 'run', content, meta: {} });
+					const result = handle.posted.filter((m) => m.type === 'result').at(-1);
+					assert.ok(result?.type === 'result' && result.result.kind === 'ok', JSON.stringify(result));
+					await handle.receive({ type: 'addAsTestCaseRequested', resultId: result.id });
+					assert.strictEqual(vscode.window.activeTextEditor?.document.uri.fsPath, testFile.uri.fsPath, 'the test file is opened');
+					const editor = vscode.window.activeTextEditor!;
+					assert.strictEqual(editor.document.getText(editor.selection), name, 'at the new case');
+					assert.ok(await waitFor(() => caseItems(testFile.uri).length === expected, 10_000), `the Testing view lists ${expected} cases`);
+				}
+				assert.match(testFile.getText(), /content_equals: HELLO/, 'TEXT: a non-JSON output is content_equals');
+				const lines = caseItems(testFile.uri).map((c) => c.range!.start.line + 1);
+				// Run saves the test file (appended by an edit of its open document) first.
+				await tests().run([item(testFile.uri)!]);
+				assert.deepStrictEqual(states(testFile.uri, lines), ['passed', 'passed', 'passed'], shown(testFile.uri, lines));
+			} finally {
+				await config().update('binaryPath', fakeBin, vscode.ConfigurationTarget.Global);
+				assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok' && (api().redpandaConnect.state as { path: string }).path === fakeBin, 30_000));
+			}
+		});
 	}
 });

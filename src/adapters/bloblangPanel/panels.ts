@@ -122,6 +122,15 @@
 // Story 73: `addTestSamples` (the assistant's Add test samples to Test mapping) appends rpcn-test's
 // `samples@1` inputs to the samples of the processors that load each `.blobl`, in one write, and
 // the config's open panels get the file's samples (the store's own writes fire no `onDidChange`).
+// Story 9.6 (epic 9): `addAsTestCaseRequested {resultId}` for the panel's latest posted result, an `ok` one whose
+// input was not edited or run again since (any other is refused with NO_TEST_CASE_RUN, nothing written), turns
+// that run's input, metadata and output into a case for the processor (`caseFromRun`, `targetOf`) named after
+// the selected sample, and appends it through story 9.5's writer: to the pipeline's test file when it exists
+// (its open document by an edit, else the file on disk), else to the pipeline's own top-level `tests:` (an edit
+// of the open document), else a new test file with only that case. The file with the case opens (not a preview)
+// in the pipeline editor's group with the case's name selected. A `tests:` that is not a list or a file that
+// does not parse writes nothing and says so. Refused as the sample intents are (logged): a generate or
+// standalone panel, and a processor in a later YAML document (its snapshot's `noTestCase`).
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -131,6 +140,9 @@ import {
 import { fromPathOf, fromTargetOf } from '../../core/bloblImporters';
 import { plainPositions } from '../../core/bloblangPositions';
 import { documentLabels, labelError, labelInsertion, suggestLabel, type TextInsertion } from '../../core/labelEdit';
+import { caseFromRun, lastCaseNameRange, targetOf } from '../../core/testCaseFromSample';
+import { mayHoldTests, testFileOf } from '../../core/testCases';
+import { appendTestCase, newTestFileText, type TestCaseValue } from '../../core/testFileWriter';
 import { parseYaml } from '../../core/yamlPath';
 import { mapRange, matchProcessors, parses, type OffsetRange, type TextChange, type TrackedProcessor } from '../../core/processorTracking';
 import {
@@ -151,6 +163,7 @@ import type { DetectionRegistry } from '../vscode/detection';
 import { BLOBLANG_LANGUAGE_ID } from '../vscode/bloblang';
 import { findImporters, importerSource, type BloblImporter } from '../vscode/bloblImporters';
 import { SET_MISSING_COMMAND } from '../vscode/environmentView';
+import { writeFailedMessage } from '../vscode/testFileLens';
 import { parsedDocument } from '../vscode/parseCache';
 import { workingDirectoryFor } from '../vscode/workingDirectory';
 import { BloblangHints } from './hint';
@@ -197,10 +210,48 @@ export const PREVIOUS_FILE_CHANGED = 'The file changed while the previous steps 
 export const samplesUnreadable = (reason: string): string => `The samples file can't be read: ${reason}`;
 /** Why From previous step's sample could not be added (4.18): its name was taken twice meanwhile. */
 export const PREVIOUS_NAME_TAKEN = 'another sample took its name.';
-/** The intents a generate mapping's panel refuses (16): its samples and Add label. */
+/** The intents a generate mapping's panel refuses (16): its samples, Add label and (story 9.6) Add as test case. */
 const SAMPLE_INTENTS: ReadonlySet<string> = new Set([
 	'sampleAdded', 'sampleRenamed', 'sampleSwitched', 'sampleDeleted', 'inputEdited', 'sampleFromPreviousRequested', 'addLabelRequested',
+	'addAsTestCaseRequested',
 ]);
+/** Story 9.6: Add as test case with no successful run of the input shown (none yet, an error, or the input edited since). */
+export const NO_TEST_CASE_RUN = 'Run the sample first: Add as test case needs a successful run of the input shown.';
+/** Story 9.6: Add as test case with no sample selected (the case is named after it). */
+export const NO_TEST_CASE_SAMPLE = 'Select a sample first: the test case is named after it.';
+/** Story 9.6: the test file (or the pipeline's own `tests:`) could not take the case. */
+export const testFileNotExtended = (file: string): string =>
+	`The test file could not be extended: ${file}'s tests: is not a list, or the file does not parse. Nothing was written.`;
+/** Story 9.6: Add as test case on a pipeline with no test file name (untitled, or not `.yaml` / `.yml`). */
+export const TEST_CASE_NEEDS_SAVED_PIPELINE = 'Add as test case needs a saved pipeline (a .yaml or .yml file): save it and try again.';
+/** Story 9.6: the case was appended. */
+export const testCaseAdded = (name: string, file: string): string => `Added test case "${name}" to ${file}.`;
+
+/**
+ * Story 9.6: reads and writes test files on disk. `read` resolves `undefined` when the file does not exist and
+ * rejects on any other failure.
+ */
+export interface TestFileStore {
+	read(uri: vscode.Uri): Promise<string | undefined>;
+	write(uri: vscode.Uri, text: string): Promise<void>;
+}
+
+/** The test file store on `vscode.workspace.fs`. */
+const workspaceTestFiles: TestFileStore = {
+	async read(uri) {
+		try {
+			return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+		} catch (e) {
+			if (e instanceof vscode.FileSystemError && e.code === 'FileNotFound') {
+				return undefined;
+			}
+			throw e;
+		}
+	},
+	async write(uri, text) {
+		await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(text));
+	},
+};
 /** A generate mapping's panel's samples watch (16): none. */
 const NO_WATCH: vscode.Disposable = { dispose: () => undefined };
 /** The quick pick's placeholder when several processors load a `.blobl` (story 68). */
@@ -377,6 +428,8 @@ export interface BloblangPanelsOptions {
 	readonly findImporters?: (blobl: vscode.Uri) => Promise<readonly BloblImporter[]>;
 	/** Story 68: picks one of several importers; `undefined` on Esc. `undefined`: a quick pick. */
 	readonly pickImporter?: (importers: readonly BloblImporter[], placeHolder: string) => Promise<BloblImporter | undefined>;
+	/** Story 9.6: reads and writes test files that are not open. `undefined`: `vscode.workspace.fs`. */
+	readonly testFiles?: TestFileStore;
 }
 
 /** Story 68: how a panel stands to a `.blobl` file. */
@@ -422,6 +475,15 @@ class BloblangPanel implements BloblangPanelHandle {
 	private offered: { readonly id: number; readonly names: readonly string[] } | undefined;
 	/** The next posted result's id (ticket 36). */
 	private nextResultId = 0;
+	/**
+	 * Story 9.6: the latest posted result when it is `ok`: its id, the input it ran on and its output; none once
+	 * the input is edited or run again with another one, and when the webview drops its result.
+	 */
+	private lastOk: { readonly id: number; readonly content: string; readonly meta: InputMeta; readonly output: string } | undefined;
+	/** Story 9.6: the panel's input now, as the last `run` or `inputEdited` gave it. */
+	private input: TestInput | undefined;
+	/** Story 9.6: while Add as test case writes: another request is ignored. */
+	private addingTestCase = false;
 	/** The path of the processor the panel follows (4.10); while removed, its last one. */
 	path: string;
 	/** Its label (4.10); while removed, its last one. */
@@ -508,10 +570,16 @@ class BloblangPanel implements BloblangPanelHandle {
 				}
 				return;
 			}
+			if (msg && (msg.type === 'run' || msg.type === 'inputEdited')) {
+				// Story 9.6: the input the panel shows now; a case needs the last successful run to be of it.
+				this.input = { content: msg.content, meta: msg.meta };
+			}
 			if (msg?.type === 'ready') {
 				await this.postSnapshot();
 			} else if (msg?.type === 'run') {
 				await this.run({ content: msg.content, meta: msg.meta });
+			} else if (msg?.type === 'addAsTestCaseRequested') {
+				await this.addAsTestCase(msg.resultId);
 			} else if (msg?.type === 'goToLine') {
 				// Story 68: in the file the result's positions are in (a linked `.blobl`).
 				await this.owner.goToLine(this.resultFile ?? this.uri, msg.line);
@@ -716,7 +784,7 @@ class BloblangPanel implements BloblangPanelHandle {
 		const shown = this.shown(current);
 		return JSON.stringify([
 			this.panel.title, this.kind, shown.source, shown.file.toString(), this.unlabelled(current.processor) ? this.ref?.path : undefined, this.removed,
-			previousStepOf(current),
+			previousStepOf(current), this.testCaseTarget() === undefined,
 		]);
 	}
 
@@ -750,7 +818,60 @@ class BloblangPanel implements BloblangPanelHandle {
 			fileName: path.posix.basename(shown.file.path),
 			...(samplesFile ? { samplesFile: path.posix.basename(samplesFile.path) } : {}),
 			...(previousStep !== undefined ? { previousStep } : {}),
+			...(!this.sampleless && this.testCaseTarget() === undefined ? { noTestCase: true as const } : {}),
 		});
+	}
+
+	/**
+	 * Story 9.6: the `target_processors` of a case for the panel's processor; none for a generate or standalone
+	 * panel and for a processor in a later YAML document.
+	 */
+	private testCaseTarget(): string | undefined {
+		return this.sampleless ? undefined : targetOf({ path: this.path, ...(this.label !== undefined ? { label: this.label } : {}) });
+	}
+
+	/**
+	 * Story 9.6: Add as test case for the result `resultId`, which must be the latest posted one, `ok`, its input
+	 * not edited since: its run as a case named after the selected sample, appended where the pipeline's cases
+	 * are (see the header), then shown.
+	 */
+	private async addAsTestCase(resultId: number): Promise<void> {
+		if (this.addingTestCase) {
+			this.owner.log(`Test mapping: ${this.panel.title}: addAsTestCaseRequested ignored: one is in progress.`);
+			return;
+		}
+		this.addingTestCase = true;
+		try {
+			await this.addTestCaseOnce(resultId);
+		} finally {
+			this.addingTestCase = false;
+		}
+	}
+
+	private async addTestCaseOnce(resultId: number): Promise<void> {
+		const target = this.testCaseTarget();
+		if (target === undefined) {
+			this.owner.log(`Test mapping: ${this.panel.title}: addAsTestCaseRequested ignored: a processor in a later YAML document can't be a test case's target.`);
+			return;
+		}
+		const run = this.lastOk;
+		if (!run || run.id !== resultId || !this.input || !sameInput(run, this.input)) {
+			this.owner.tell(NO_TEST_CASE_RUN);
+			return;
+		}
+		const samples = await this.samples();
+		const name = samples.selected;
+		if (name === null) {
+			this.owner.tell(NO_TEST_CASE_SAMPLE);
+			return;
+		}
+		const testFile = testFileOf(this.uri.fsPath);
+		if (this.uri.scheme !== 'file' || testFile === undefined) {
+			this.owner.tell(TEST_CASE_NEEDS_SAVED_PIPELINE);
+			return;
+		}
+		const testCase = caseFromRun({ name, target, content: run.content, meta: run.meta, output: run.output });
+		await this.owner.addTestCase(this.uri, vscode.Uri.file(testFile), testCase);
 	}
 
 	/**
@@ -1107,6 +1228,7 @@ class BloblangPanel implements BloblangPanelHandle {
 							const shown = maskedResult(result, this.uri, this.owner.source);
 							const id = this.nextResultId++;
 							this.offered = { id, names: shown.kind === 'error' ? shown.missingVariables ?? [] : [] };
+							this.lastOk = shown.kind === 'ok' ? { id, content: next.content, meta: next.meta, output: shown.content } : undefined;
 							await this.post({ type: 'result', id, ...outcome, result: shown });
 						}
 					}
@@ -1262,6 +1384,7 @@ class BloblangPanel implements BloblangPanelHandle {
 			|| (message.type === 'snapshot' && (message.removed === true || message.binary !== 'ok'))) {
 			// Ticket 32: the webview drops its result in the no-binary and removed states, so nothing is offered.
 			this.offered = undefined;
+			this.lastOk = undefined;
 		}
 		this.posted.push(message);
 		if (this.posted.length > MAX_BLOBLANG_POSTED) {
@@ -1691,6 +1814,86 @@ export class BloblangPanels implements vscode.Disposable {
 		if (moved.size > 0) {
 			await Promise.all(entries.map((entry) => (moved.has(entry) ? entry.refresh() : entry.postSamples())));
 		}
+	}
+
+	/**
+	 * Story 9.6: appends `testCase` where `pipeline`'s cases are: its test file `testFile` when it exists (its open
+	 * document by an edit, else on disk), else the pipeline's own top-level `tests:` (an edit of its open
+	 * document), else a new `testFile` with only that case; then shows the file at the case's name. Never throws.
+	 */
+	async addTestCase(pipeline: vscode.Uri, testFile: vscode.Uri, testCase: TestCaseValue): Promise<void> {
+		const fileName = path.posix.basename(testFile.path);
+		const store = this.options.testFiles ?? workspaceTestFiles;
+		let shown: vscode.Uri | undefined;
+		try {
+			const open = this.documentOf(testFile);
+			if (open) {
+				shown = await this.insertCase(open, testCase) ? testFile : undefined;
+			} else {
+				const disk = await store.read(testFile);
+				// The pipeline's text even when it is not open (a panel opened from a `.blobl`): its own `tests:` decide INLINE.
+				const ownDoc = disk === undefined ? this.documentOf(pipeline) : undefined;
+				const ownText = disk !== undefined ? '' : ownDoc?.getText() ?? await store.read(pipeline) ?? '';
+				if (disk !== undefined) {
+					const at = appendTestCase(disk, testCase);
+					if (!at) {
+						this.tell(testFileNotExtended(fileName), 'error');
+						return;
+					}
+					await store.write(testFile, `${disk.slice(0, at.offset)}${at.text}${disk.slice(at.offset)}`);
+					shown = testFile;
+				} else if (mayHoldTests(ownText)) {
+					// INLINE: the pipeline keeps its cases in its own `tests:` (a document for the undoable edit); no test
+					// file is written beside it, also when that `tests:` can't take the case.
+					const own = ownDoc ?? await this.source.workspace.openTextDocument(pipeline);
+					shown = await this.insertCase(own, testCase) ? pipeline : undefined;
+				} else {
+					const text = newTestFileText(testCase);
+					if (text === undefined) {
+						throw new Error('the test case could not be written as YAML');
+					}
+					await store.write(testFile, text);
+					shown = testFile;
+				}
+			}
+		} catch (e) {
+			this.tell(writeFailedMessage(fileName, errorText(e)), 'error');
+			return;
+		}
+		if (!shown) {
+			return;
+		}
+		this.log(`Test mapping: ${testCaseAdded(testCase.name, path.posix.basename(shown.path))}`);
+		try {
+			const doc = this.documentOf(shown) ?? await this.source.workspace.openTextDocument(shown);
+			const range = lastCaseNameRange(doc.getText());
+			const selection = range ? new vscode.Range(doc.positionAt(range[0]), doc.positionAt(range[1])) : undefined;
+			const editor = await this.source.window.showTextDocument(doc, {
+				preview: false, viewColumn: editorColumn(pipeline, this.source), ...(selection ? { selection } : {}),
+			});
+			if (selection) {
+				editor.revealRange(selection, vscode.TextEditorRevealType.InCenter);
+			}
+		} catch (e) {
+			this.log(`Test mapping: could not open ${path.posix.basename(shown.path)}: ${errorText(e)}`);
+		}
+	}
+
+	/** Story 9.6: appends `testCase` to the open `doc`'s `tests:` by an edit (undo works); whether it did, else says why. */
+	private async insertCase(doc: vscode.TextDocument, testCase: TestCaseValue): Promise<boolean> {
+		const name = path.posix.basename(doc.uri.path);
+		const at = appendTestCase(doc.getText(), testCase);
+		if (!at) {
+			this.tell(testFileNotExtended(name), 'error');
+			return false;
+		}
+		const edit = new vscode.WorkspaceEdit();
+		edit.insert(doc.uri, doc.positionAt(at.offset), at.text);
+		if (!await this.source.workspace.applyEdit(edit)) {
+			this.tell(writeFailedMessage(name, LABEL_EDIT_FAILED), 'error');
+			return false;
+		}
+		return true;
 	}
 
 	/** Writes `line` to the output channel. */
@@ -2289,6 +2492,13 @@ function previousStepOf(current: Current): string | undefined {
 		? previousSteps(current.processors, current.processor.path)[0]
 		: undefined;
 	return step ? stepTitle(step) : undefined;
+}
+
+/** Story 9.6: whether `b` is the input `a` ran on (its content and metadata). */
+function sameInput(a: TestInput, b: TestInput): boolean {
+	const keys = Object.keys(a.meta);
+	return a.content === b.content && keys.length === Object.keys(b.meta).length
+		&& keys.every((k) => Object.prototype.hasOwnProperty.call(b.meta, k) && a.meta[k] === b.meta[k]);
 }
 
 /** What links a processor to its samples (4.18): its label, else its path (AD-22). */

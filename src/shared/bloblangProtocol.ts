@@ -2,7 +2,7 @@
 // `addLabelRequested` and the snapshot's `unlabelledPath`; 4.10 its `removed`; 4.17 its `fileName` and
 // `samplesFile`; 4.11 `focusEditorRequested`, the graph's; 4.18 the snapshot's `previousStep` and
 // `sampleFromPreviousRequested`; ticket 32 the `error` result's `missingVariables`, `setVariableRequested`
-// and `variableSet`): every message of the second webview,
+// and `variableSet`; story 9.6 `addAsTestCaseRequested`): every message of the second webview,
 // as discriminated unions on `type`, plus the pure validators both sides use on what they receive.
 // The panel adapter (`src/adapters/bloblangPanel`), the core run parser and `webview/src/bloblang` import it; no Bloblang panel message is defined anywhere else. This
 // module imports nothing but the graph protocol's `BinaryStatus` type (AD-15).
@@ -101,6 +101,8 @@ export type BloblangHostMessage =
 	 * (a rename changes them); the webview prefers them over the page's `data-file` and `data-samples`.
 	 * `previousStep` (4.18): the title (label, else path) of the `mapping` / `mutation` just before
 	 * the processor in its own list, when there is one (the panel offers From previous step).
+	 * `noTestCase` (story 9.6): the processor is in a later YAML document, which a test case can't target:
+	 * the sample controls have no Add as test case.
 	 */
 	| {
 		readonly type: 'snapshot';
@@ -116,6 +118,7 @@ export type BloblangHostMessage =
 		readonly fileName?: string;
 		readonly samplesFile?: string;
 		readonly previousStep?: string;
+		readonly noTestCase?: true;
 	}
 	/**
 	 * The result of the latest `run`, how long it took, and the binary that ran it (`null`: none).
@@ -159,7 +162,12 @@ export type BloblangWebviewMessage =
 	 * Set NAME… (ticket 32): set a variable the current `error` result lists in `missingVariables`;
 	 * `resultId` (ticket 36) is the `id` of the result the webview shows.
 	 */
-	| { readonly type: 'setVariableRequested'; readonly name: string; readonly resultId: number };
+	| { readonly type: 'setVariableRequested'; readonly name: string; readonly resultId: number }
+	/**
+	 * Add as test case (story 9.6): append a case for the processor from the run of result `resultId` (the
+	 * result the webview shows, an `ok` one): its input, metadata and output, named after the selected sample.
+	 */
+	| { readonly type: 'addAsTestCaseRequested'; readonly resultId: number };
 
 type Obj = Record<string, unknown>;
 
@@ -268,7 +276,8 @@ export function parseBloblangHostMessage(message: unknown): BloblangHostMessage 
 					&& isBinaryStatus(message.binary) && isSamples(message.samples, message.selected, message.samplesError)
 					&& (message.unlabelledPath === undefined || (isString(message.unlabelledPath) && message.unlabelledPath !== ''))
 					&& (message.removed === undefined || message.removed === true)
-					&& isOptionalName(message.fileName) && isOptionalName(message.samplesFile) && isOptionalName(message.previousStep);
+					&& isOptionalName(message.fileName) && isOptionalName(message.samplesFile) && isOptionalName(message.previousStep)
+					&& (message.noTestCase === undefined || message.noTestCase === true);
 				break;
 			case 'result':
 				ok = isResultId(message.id) && isResult(message.result)
@@ -343,6 +352,10 @@ export function parseBloblangWebviewMessage(message: unknown): BloblangWebviewMe
 			case 'setVariableRequested': {
 				const { name, resultId } = message;
 				return isEnvName(name) && isResultId(resultId) ? { type: 'setVariableRequested', name, resultId } : undefined;
+			}
+			case 'addAsTestCaseRequested': {
+				const resultId = message.resultId;
+				return isResultId(resultId) ? { type: 'addAsTestCaseRequested', resultId } : undefined;
 			}
 			case 'goToLine': {
 				const line = message.line;

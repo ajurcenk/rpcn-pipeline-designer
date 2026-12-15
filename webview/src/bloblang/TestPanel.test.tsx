@@ -29,7 +29,7 @@ import {
 	PARSE_ERROR_FOOTER, PARSE_ERROR_TITLE, setVariableLabel,
 } from './OutputView';
 import {
-	DELETE_LABEL, FROM_PREVIOUS_LABEL, fromPreviousName, NAME_EXISTS_ERROR, NAME_LENGTH_ERROR, NEW_SAMPLE_LABEL, nextSampleName, RENAME_LABEL,
+	ADD_AS_TEST_CASE_DISABLED, ADD_AS_TEST_CASE_LABEL, DELETE_LABEL, FROM_PREVIOUS_LABEL, fromPreviousName, NAME_EXISTS_ERROR, NAME_LENGTH_ERROR, NEW_SAMPLE_LABEL, nextSampleName, RENAME_LABEL,
 	SAMPLE_LABEL, UNSAVED_INPUT,
 } from './SamplePicker';
 import {
@@ -756,7 +756,7 @@ describe('Bloblang test panel: saved samples (4.9)', () => {
 		expect(options()).toEqual([UNSAVED_INPUT]);
 		expect(picker()!.disabled).toBe(true);
 		expect([...host.querySelectorAll('.rpcn-bl-samples button')].map((b) => [b.textContent, (b as HTMLButtonElement).disabled]))
-			.toEqual([[NEW_SAMPLE_LABEL, false], [RENAME_LABEL, true], [DELETE_LABEL, true]]);
+			.toEqual([[NEW_SAMPLE_LABEL, false], [RENAME_LABEL, true], [DELETE_LABEL, true], [ADD_AS_TEST_CASE_LABEL, true]]);
 		expect(savedLine()).toBeUndefined();
 		// The toolbar's order: the sample controls, then Run on change and Run.
 		const toolbar = host.querySelector('.rpcn-bl-toolbar')!;
@@ -1005,7 +1005,7 @@ describe('Bloblang test panel: saved samples (4.9)', () => {
 		expect(host.querySelector('.rpcn-bl-from-prev')).toBeNull();
 		await send({ ...withSamples([A, B], 'a'), previousStep: 'normalize' });
 		const buttons = [...host.querySelectorAll<HTMLButtonElement>('.rpcn-bl-samples button')];
-		expect(buttons.map((b) => b.textContent)).toEqual([NEW_SAMPLE_LABEL, RENAME_LABEL, DELETE_LABEL, FROM_PREVIOUS_LABEL]);
+		expect(buttons.map((b) => b.textContent)).toEqual([NEW_SAMPLE_LABEL, RENAME_LABEL, DELETE_LABEL, FROM_PREVIOUS_LABEL, ADD_AS_TEST_CASE_LABEL]);
 		const from = buttons[3];
 		expect(from.getAttribute('aria-label')).toBe(fromPreviousName('normalize'));
 		expect(from.getAttribute('aria-label')).toBe('New sample from normalize');
@@ -1055,6 +1055,69 @@ describe('Bloblang test panel: saved samples (4.9)', () => {
 		await send({ type: 'binary', status: 'ok' });
 		expect(runs()).toEqual([{ type: 'run', content: '{"a":2}', meta: {} }]);
 		expect(picker()!.value).toBe('b');
+	});
+
+	const addButton = () => host.querySelector<HTMLButtonElement>('.rpcn-bl-add-test');
+	const OK = { kind: 'ok', content: '{"b":2}', meta: {}, changes: { fields: null, meta: { added: [], changed: [], removed: [] } } } as const;
+
+	it('ADD_AS_TEST_CASE (story 9.6): enabled on an ok result of the input shown; posts a pending edit, then the result id', async () => {
+		vi.useFakeTimers();
+		await render({ runOnChange: false }, 'orders.yaml', FILE);
+		await send(withSamples([A, B], 'a'));
+		// Not run yet.
+		expect(addButton()?.textContent).toBe(ADD_AS_TEST_CASE_LABEL);
+		expect(addButton()?.disabled).toBe(true);
+		expect(addButton()?.title).toBe(ADD_AS_TEST_CASE_DISABLED);
+		await click(host.querySelector('.rpcn-bl-run'));
+		expect(runs().at(-1)).toEqual({ type: 'run', content: '{"a":1}', meta: { k: 'v' } });
+		await send({ type: 'result', id: 7, result: OK, durationMs: 1, binary: null });
+		expect(addButton()?.disabled).toBe(false);
+		expect(addButton()?.title).toBe('');
+		await click(addButton());
+		expect(intents().at(-1)).toEqual({ type: 'addAsTestCaseRequested', resultId: 7 });
+		// NO_RUN: the input edited since the run.
+		await type('{"a":5}');
+		expect(addButton()?.disabled).toBe(true);
+		// Back to the input that ran: enabled again; a pending edit is posted first.
+		await type('{"a":1}');
+		expect(addButton()?.disabled).toBe(false);
+		const before = intents().length;
+		await click(addButton());
+		expect(intents().slice(before)).toEqual([
+			{ type: 'inputEdited', content: '{"a":1}', meta: { k: 'v' } },
+			{ type: 'addAsTestCaseRequested', resultId: 7 },
+		]);
+	});
+
+	it('ADD_AS_TEST_CASE_NO_RUN (story 9.6): disabled on a failed run, with no sample selected and with an unreadable file', async () => {
+		vi.useFakeTimers();
+		await render({ content: '{"a":1}', meta: [{ key: 'k', value: 'v' }], runOnChange: false }, 'orders.yaml', FILE);
+		await send(withSamples([A], 'a'));
+		await click(host.querySelector('.rpcn-bl-run'));
+		await send({ type: 'result', result: { kind: 'failed', message: 'boom' }, durationMs: 1, binary: null });
+		expect(addButton()?.disabled).toBe(true);
+		await click(host.querySelector('.rpcn-bl-run'));
+		await send({ type: 'result', result: OK, durationMs: 1, binary: null });
+		expect(addButton()?.disabled).toBe(false);
+		await send(withSamples([A], null));
+		expect(addButton()?.disabled).toBe(true);
+		await send({ ...withSamples([A], 'a'), samplesError: 'bad' });
+		expect(addButton()?.disabled).toBe(true);
+	});
+
+	it('ADD_AS_TEST_CASE_HIDDEN (story 9.6): none for a later document, a generate mapping or a panel with no samples file', async () => {
+		await render({}, 'orders.yaml', FILE);
+		await send({ ...SNAPSHOT, noTestCase: true });
+		expect(host.querySelector('.rpcn-bl-samples')).not.toBeNull();
+		expect(addButton()).toBeNull();
+		await send({ ...SNAPSHOT, kind: 'generate' });
+		expect(addButton()).toBeNull();
+		await act(async () => root.unmount());
+		root = createRoot(host);
+		// A standalone .blobl panel has no samples file.
+		await render({}, 'm.blobl');
+		await send(SNAPSHOT);
+		expect(addButton()).toBeNull();
 	});
 });
 
@@ -1269,12 +1332,13 @@ describe('Bloblang test panel: keyboard and screen reader (4.11)', () => {
 		expect(host.querySelector('.rpcn-bl-check')?.textContent).toBe('Run on change');
 	});
 
-	it('TAB_WALK: picker, New, Rename, Delete, Run on change, Run, input tab, content, Format JSON, output tab, output content; Go to line when shown', async () => {
+	it('TAB_WALK: picker, New, Rename, Delete, Add as test case, Run on change, Run, input tab, content, Format JSON, output tab, output content; Go to line when shown', async () => {
 		await withResult();
 		expect(tabStops().map(stopName)).toEqual([
-			'rpcn-bl-sample', 'New sample', 'Rename', 'Delete', 'rpcn-bl-auto', 'Run',
+			'rpcn-bl-sample', 'New sample', 'Rename', 'Delete', 'Add as test case', 'rpcn-bl-auto', 'Run',
 			'rpcn-bl-in-tab-content', 'Input content', 'Format JSON', 'rpcn-bl-out-tab-content', 'Output content',
 		]);
+		// A failed run: Add as test case is disabled, so no Tab stop.
 		await send({ type: 'result', result: FAILED, durationMs: 3, binary: null });
 		expect(tabStops().map(stopName).slice(9)).toEqual(['rpcn-bl-out-tab-content', 'Go to line 10', 'Output content']);
 	});

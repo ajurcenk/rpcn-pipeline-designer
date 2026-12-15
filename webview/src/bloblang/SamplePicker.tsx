@@ -5,6 +5,8 @@
 // disabled. It only reports intents; the panel (`TestPanel.tsx`) keeps the samples.
 // Ticket 4.18: with a previous step (`previousStep`, its title), **From previous step** follows
 // Delete, named "New sample from <previousStep>"; the host runs that step and saves its output.
+// Story 9.6: unless the panel says it can't (`addAsTestCase` false), **Add as test case** ends the controls; it is
+// enabled only while `onAddAsTestCase` is given (a successful run of the selected sample's input is shown).
 
 import { useEffect, useRef, useState } from 'react';
 import { MAX_SAMPLE_NAME_LENGTH, type BloblangSample } from '../../../src/shared/bloblangProtocol';
@@ -14,6 +16,9 @@ export const NEW_SAMPLE_LABEL = 'New sample';
 export const RENAME_LABEL = 'Rename';
 export const DELETE_LABEL = 'Delete';
 export const FROM_PREVIOUS_LABEL = 'From previous step';
+/** Add as test case (story 9.6), and its title while disabled. */
+export const ADD_AS_TEST_CASE_LABEL = 'Add as test case';
+export const ADD_AS_TEST_CASE_DISABLED = 'Needs a successful run of the selected sample';
 /** From previous step's accessible name (4.18). */
 export const fromPreviousName = (previousStep: string): string => `New sample from ${previousStep}`;
 /** The picker's option while no sample is selected. */
@@ -53,9 +58,15 @@ export interface SamplePickerProps {
 	/** The previous step's title (4.18); none: no From previous step. */
 	readonly previousStep?: string;
 	readonly onFromPrevious?: () => void;
+	/** Whether Add as test case shows (story 9.6); default: it does. */
+	readonly addAsTestCase?: boolean;
+	/** Add as test case's action (story 9.6); none: the button is disabled. */
+	readonly onAddAsTestCase?: () => void;
 }
 
-export function SamplePicker({ samples, selected, disabled, onSwitch, onNew, onRename, onDelete, previousStep, onFromPrevious }: SamplePickerProps) {
+export function SamplePicker({
+	samples, selected, disabled, onSwitch, onNew, onRename, onDelete, previousStep, onFromPrevious, addAsTestCase = true, onAddAsTestCase,
+}: SamplePickerProps) {
 	/** The rename field's text; `undefined`: not renaming. */
 	const [draft, setDraft] = useState<string | undefined>(undefined);
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -164,6 +175,15 @@ export function SamplePicker({ samples, selected, disabled, onSwitch, onNew, onR
 					onClick={onFromPrevious}
 				>
 					{FROM_PREVIOUS_LABEL}
+				</button>
+			)}
+			{addAsTestCase && (
+				<button
+					type="button" className="rpcn-bl-btn rpcn-bl-add-test" disabled={disabled || onAddAsTestCase === undefined}
+					title={onAddAsTestCase === undefined ? ADD_AS_TEST_CASE_DISABLED : undefined}
+					onClick={onAddAsTestCase}
+				>
+					{ADD_AS_TEST_CASE_LABEL}
 				</button>
 			)}
 		</div>
