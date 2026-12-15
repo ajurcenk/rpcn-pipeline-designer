@@ -12,8 +12,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { isTestFile, mayHoldTests, TEST_FILE_GLOB, testCasesOf, testFileOf } from '../../core/testCases';
-import { newTestFileText, PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS } from '../../core/testFileWriter';
+import { isTestFile, mayHoldTests, TEST_FILE_GLOB, TEST_FILE_NAME_GLOB, testCasesOf, testFileOf } from '../../core/testCases';
+import { lastCaseNameRange } from '../../core/testCaseFromSample';
+import { CASE_NOT_YAML, inlineTestsMessage, newTestFileText, PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS, writeFailedMessage } from '../../core/testFileWriter';
 import { errorText } from '../../shared/errorText';
 import type { DetectionRegistry } from './detection';
 
@@ -22,16 +23,6 @@ export const NEW_TEST_FILE_TITLE = 'New test file';
 
 /** The command on anything but a saved pipeline. */
 export const NEEDS_PIPELINE_MESSAGE = 'New test file needs a saved Redpanda Connect pipeline: open one and run it again.';
-
-/** The command on a pipeline with its own top-level `tests:`. */
-export function inlineTestsMessage(pipeline: string): string {
-	return `${pipeline} has its test cases in the config (its own tests:). No test file was written: with one beside it, rpk connect test runs only the test file's cases and those would stop running.`;
-}
-
-/** The command when the write fails. */
-export function writeFailedMessage(testFile: string, reason: string): string {
-	return `Could not write ${testFile}: ${reason}`;
-}
 
 type Detection = Pick<DetectionRegistry, 'isDetected' | 'isTestFile'> & Partial<Pick<DetectionRegistry, 'onDidChangeDetection'>>;
 
@@ -121,7 +112,7 @@ export class TestFileLensProvider implements vscode.CodeLensProvider, vscode.Dis
 		const text = newTestFileText(PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS);
 		try {
 			if (text === undefined) {
-				throw new Error('the test case could not be written as YAML');
+				throw new Error(CASE_NOT_YAML);
 			}
 			// Checked again just before the write: never over a file.
 			if (fs.existsSync(plan.testFile)) {
@@ -134,7 +125,10 @@ export class TestFileLensProvider implements vscode.CodeLensProvider, vscode.Dis
 			return;
 		}
 		this.refresh();
-		await vscode.window.showTextDocument(target, { preview: false, selection: placeholderNameRange(text!) });
+		const written = await vscode.workspace.openTextDocument(target);
+		const range = lastCaseNameRange(written.getText());
+		const selection = range ? new vscode.Range(written.positionAt(range[0]), written.positionAt(range[1])) : undefined;
+		await vscode.window.showTextDocument(written, { preview: false, ...(selection ? { selection } : {}) });
 	}
 
 	/** A pipeline outside every workspace folder: a watcher on its folder's test files (the glob misses it). */
@@ -146,7 +140,7 @@ export class TestFileLensProvider implements vscode.CodeLensProvider, vscode.Dis
 		if (this.folders.has(dir)) {
 			return;
 		}
-		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '*_benthos_test.{yaml,yml}'), false, true, false);
+		const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), TEST_FILE_NAME_GLOB), false, true, false);
 		const refresh = () => this.refresh();
 		const subscriptions = [watcher.onDidCreate(refresh), watcher.onDidDelete(refresh)];
 		this.folders.set(dir, new vscode.Disposable(() => {
@@ -174,14 +168,3 @@ export class TestFileLensProvider implements vscode.CodeLensProvider, vscode.Dis
 	}
 }
 
-/** The first case's name value in `text` (a new file's), to select. */
-function placeholderNameRange(text: string): vscode.Range | undefined {
-	const result = testCasesOf(text);
-	if (result.kind !== 'cases' || result.cases.length === 0) {
-		return undefined;
-	}
-	const line = result.cases[0].line - 1;
-	const lineText = text.split('\n')[line] ?? '';
-	const at = lineText.indexOf('name: ');
-	return at < 0 ? undefined : new vscode.Range(line, at + 'name: '.length, line, lineText.length);
-}

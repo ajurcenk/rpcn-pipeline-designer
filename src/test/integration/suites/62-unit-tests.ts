@@ -5,8 +5,8 @@ import * as vscode from 'vscode';
 import { type ExtensionApi } from '../../../extension';
 import { PipelineTests, UNIT_TEST_SOURCE } from '../../../adapters/tests/pipelineTests';
 import { connectScript, fixtureBodies, makeTempDir, readCounter, readCwdCapture, REPO_ROOT, toolPath, writeFakeBinary } from '../../helpers/fakeBinary';
-import { inlineTestsMessage, NEEDS_PIPELINE_MESSAGE, NEW_TEST_FILE_COMMAND, NEW_TEST_FILE_TITLE, writeFailedMessage } from '../../../adapters/vscode/testFileLens';
-import { newTestFileText, PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS } from '../../../core/testFileWriter';
+import { NEEDS_PIPELINE_MESSAGE, NEW_TEST_FILE_COMMAND, NEW_TEST_FILE_TITLE } from '../../../adapters/vscode/testFileLens';
+import { inlineTestsMessage, newTestFileText, PLACEHOLDER_CASE, PLACEHOLDER_COMMENTS, writeFailedMessage } from '../../../core/testFileWriter';
 import { EXTENSION_ID, waitFor, waitForAsync } from '../helpers';
 
 // Epic 9, story 1: the pipelines' `rpk connect test` cases in the Testing view, and Run. The stable run opens

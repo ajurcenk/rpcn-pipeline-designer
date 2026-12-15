@@ -3,7 +3,8 @@
 // insertion matches the sequence's style (block: at its dashes' column, with the file's line ending; flow:
 // `, {…}` before its `]`), gives the case a name no case of the file has (`base`, `base 2`, … as
 // `freeSampleName`, never cut), leaves every other byte as it was, and is checked by parsing the result: the cases
-// before it unchanged and the new last case equal to the one written. No `vscode`.
+// before it unchanged and the new last case equal to the one written. It also holds the messages New test file and
+// Add as test case share (story 9.7). No `vscode`.
 
 import { isDeepStrictEqual } from 'util';
 import { isMap, isScalar, isSeq } from 'yaml';
@@ -37,6 +38,19 @@ const FIELDS: readonly TestCaseField[] = ['name', 'target_processors', 'input_ba
 export interface TestCaseComments {
 	readonly file?: readonly string[];
 	readonly fields?: Partial<Record<TestCaseField, readonly string[]>>;
+}
+
+/** Why a write fails when the case would not read back (New test file, Add as test case). */
+export const CASE_NOT_YAML = 'the test case could not be written as YAML';
+
+/** New test file on a pipeline with its own top-level `tests:`. */
+export function inlineTestsMessage(pipeline: string): string {
+	return `${pipeline} has its test cases in the config (its own tests:). No test file was written: with one beside it, rpk connect test runs only the test file's cases and those would stop running.`;
+}
+
+/** A test file (or a pipeline's own `tests:`) write that fails. */
+export function writeFailedMessage(testFile: string, reason: string): string {
+	return `Could not write ${testFile}: ${reason}`;
 }
 
 /** The New test file starter case (the user, 2026-12-10): a placeholder that fails until it is filled in. */

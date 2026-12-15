@@ -18,8 +18,11 @@ export interface TestCase {
 /** A test file's name: `<name>_benthos_test.yaml` or `.yml` (with a non-empty `<name>`). */
 const TEST_FILE_NAME = /^(.+)_benthos_test\.(ya?ml)$/;
 
+/** The glob of test files in one folder (a folder watcher's pattern). */
+export const TEST_FILE_NAME_GLOB = '*_benthos_test.{yaml,yml}';
+
 /** The glob of test files, for the workspace search and the watcher. */
-export const TEST_FILE_GLOB = '**/*_benthos_test.{yaml,yml}';
+export const TEST_FILE_GLOB = `**/${TEST_FILE_NAME_GLOB}`;
 
 /** Whether `fsPath`'s base name is a test file's. */
 export function isTestFile(fsPath: string): boolean {

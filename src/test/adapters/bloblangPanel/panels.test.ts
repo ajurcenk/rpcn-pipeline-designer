@@ -8,7 +8,7 @@ import {
 	BloblangPanels, LABEL_EDIT_FAILED, NO_MAPPING_AT_CURSOR, NO_TEST_CASE_RUN, PICK_IMPORTER_PLACEHOLDER, PICK_PIPELINE_PLACEHOLDER, testFileNotExtended, type MappingTestRunner,
 } from '../../../adapters/bloblangPanel/panels';
 import { testCasesOf } from '../../../core/testCases';
-import { writeFailedMessage } from '../../../adapters/vscode/testFileLens';
+import { writeFailedMessage } from '../../../core/testFileWriter';
 import type { BloblImporter } from '../../../adapters/vscode/bloblImporters';
 import type { BloblangHostMessage } from '../../../shared/bloblangProtocol';
 import { FakePanelSource, fakeDocument, fakeEditor } from '../../helpers/fakePanelSource';

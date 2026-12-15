@@ -142,7 +142,7 @@ import { plainPositions } from '../../core/bloblangPositions';
 import { documentLabels, labelError, labelInsertion, suggestLabel, type TextInsertion } from '../../core/labelEdit';
 import { caseFromRun, lastCaseNameRange, targetOf } from '../../core/testCaseFromSample';
 import { mayHoldTests, testFileOf } from '../../core/testCases';
-import { appendTestCase, newTestFileText, type TestCaseValue } from '../../core/testFileWriter';
+import { appendTestCase, CASE_NOT_YAML, newTestFileText, type TestCaseValue, writeFailedMessage } from '../../core/testFileWriter';
 import { parseYaml } from '../../core/yamlPath';
 import { mapRange, matchProcessors, parses, type OffsetRange, type TextChange, type TrackedProcessor } from '../../core/processorTracking';
 import {
@@ -163,7 +163,6 @@ import type { DetectionRegistry } from '../vscode/detection';
 import { BLOBLANG_LANGUAGE_ID } from '../vscode/bloblang';
 import { findImporters, importerSource, type BloblImporter } from '../vscode/bloblImporters';
 import { SET_MISSING_COMMAND } from '../vscode/environmentView';
-import { writeFailedMessage } from '../vscode/testFileLens';
 import { parsedDocument } from '../vscode/parseCache';
 import { workingDirectoryFor } from '../vscode/workingDirectory';
 import { BloblangHints } from './hint';
@@ -1850,7 +1849,7 @@ export class BloblangPanels implements vscode.Disposable {
 				} else {
 					const text = newTestFileText(testCase);
 					if (text === undefined) {
-						throw new Error('the test case could not be written as YAML');
+						throw new Error(CASE_NOT_YAML);
 					}
 					await store.write(testFile, text);
 					shown = testFile;
