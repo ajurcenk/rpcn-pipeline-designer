@@ -3,7 +3,7 @@ title: 'Read-only feature tools (workspace part)'
 type: 'feature'
 ticket: '8'
 created: '2026-12-15'
-status: 'built'
+status: done
 baseline_revision: 'd8f9a2a440e3ed86091e49332f0f79b7dc1b5e01'
 route: 'full'
 route_source: 'auto'
