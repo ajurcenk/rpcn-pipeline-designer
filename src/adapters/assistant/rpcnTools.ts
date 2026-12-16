@@ -282,15 +282,15 @@ export interface RpcnToolResult {
 	[key: string]: unknown;
 }
 
-const textResult = (text: string, isError: boolean): RpcnToolResult => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
+export const textResult = (text: string, isError: boolean): RpcnToolResult => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
 
-/** The usage envelope as a tool's (error) result, masked. */
-function usageResult(command: string, message: string, ctx: RpcnToolContext, file: string | null = null): RpcnToolResult {
+/** The usage envelope as a tool's (error) result, masked. Story 8.8: the feature tools' too. */
+export function usageResult(command: string, message: string, ctx: Pick<RpcnToolContext, 'mask'>, file: string | null = null): RpcnToolResult {
 	return textResult(ctx.mask(JSON.stringify(usageEnvelope(command, message, file), null, 2)), true);
 }
 
-/** Why a path argument may not be used (`undefined`: it may). */
-function refusal(p: string, ctx: RpcnToolContext): string | undefined {
+/** Why a path argument may not be used (`undefined`: it may). Story 8.8: the feature tools' `file` too. */
+export function refusal(p: string, ctx: Pick<RpcnToolContext, 'workspace' | 'skillsDir' | 'tmpDir'>): string | undefined {
 	if (p.startsWith('-')) {
 		return `${p} is not a file path`;
 	}

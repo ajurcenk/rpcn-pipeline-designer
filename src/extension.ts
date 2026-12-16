@@ -36,6 +36,7 @@ import { expandResourceEntry } from './adapters/redpandaConnect/resourceGlob';
 import { DEFAULT_LICENSE_README_URL, EnvironmentView, LICENSE_README_ANCHOR } from './adapters/vscode/environmentView';
 import { activeSecretValues, setActiveSecretValues } from './adapters/redpandaConnect/secretEnv';
 import { CloudView, PRODUCTION_ENDPOINTS, UNREACHABLE_ENDPOINTS } from './adapters/vscode/cloudView';
+import { assistantFeatures } from './adapters/vscode/assistantFeatures';
 import { LogsPanel } from './adapters/vscode/logsPanel';
 import { checkClient } from './adapters/logs/platformaticReader';
 import type { JsonObject } from './core/schema';
@@ -550,6 +551,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		addTestSamples: (pipeline) => bloblangPanels.addTestSamples(pipeline),
 		// Epic 9, story 2: Show in Testing view runs a turn's test file through the Testing view's controller.
 		unitTests: { runFile: (testFile) => pipelineTests.runFile(testFile) },
+		// Story 8.8: the assistant's read-only feature tools read the model, Problems, the Environment view and the Cloud view's cache.
+		features: assistantFeatures({
+			detection,
+			catalogue: () => catalogueOf(schemaStore.current?.json),
+			environment,
+			cloud,
+		}),
 	});
 	assistantRunning = () => assistantView.running;
 	assistantSkillsInUse = () => {

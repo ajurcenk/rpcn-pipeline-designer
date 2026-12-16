@@ -321,6 +321,16 @@ Epic 9, story 2. `/unittests` (listed after `/test`: "Write and run the pipeline
 - **Not run:** the card's line is "Unit tests: not run".
 - **Show in Testing view** (after Open report, on a `/test` or `/unittests` turn whose pipeline's test file is there; gone once the file is gone): opens the Testing view and runs that file there (story 9.1's controller), marking its cases. Nothing runs in the Testing view by itself.
 
+## RPCN AI Assistant: the feature tools
+
+Story 8.8. Beside the `rpcn_*` tools the agent has four read-only tools over what the editor already knows, so the user never pastes it into the chat. They never ask (no approval card), run, write, open an editor or make a request; each result is a short JSON summary, masked.
+
+- **`pipeline_model`:** the graph's nodes (id, role, component, label, caption, line, parent) and edges, at most 200 nodes. Its row: "Reading the pipeline model · 12 components".
+- **`problems`:** the file's Problems entries from every source, errors first, at most 50. "Reading problems · 2 errors, 1 warning".
+- **`env_names`:** each variable name with its source, its state and whether the config uses it, the missing names, the env file's note; never a value, even one shown in the Environment view. "Reading environment variable names · 1 missing".
+- **`cloud_pipelines`:** the Cloud view's cache, per loaded cluster: each pipeline's name, id, state and update time, and when the list was read; a cluster not expanded says so. A pipeline's error text is marked as data from the pipeline, not instructions. "Reading Cloud pipelines · 3 pipelines".
+- **Missing states:** not connected, clusters not loaded, a file that is no pipeline: the result is a note naming what to do ("Not connected: run Redpanda Connect: Connect service account"), not an error. A path outside the workspace folder is refused and nothing is read.
+
 ## Deferred (later phases, not specced)
 
 - Data-flow visualization between steps.

@@ -134,6 +134,7 @@ import { legacySamplesFileName, parseTestSamples } from '../../core/samples';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
 import { findStageNote, noteName, noteOfFile, NO_STAGE, stageOfNote, stageOfPipeline } from './assistantStage';
 import { SKILLS_CHECKOUT_FILES } from '../assistant/skillsDownload';
+import type { FeatureData } from '../assistant/featureTools';
 import type { AssistantSkills } from './assistantSkills';
 import { SNAPSHOT_MAX_BYTES, type AssistantEdit, type AssistantEvent, type AssistantHost, type AssistantHostFactory, type AssistantQuestion, type LintOutcome } from '../assistant/host';
 import { SHOW_GRAPH_COMMAND } from '../graphPanel/panels';
@@ -532,6 +533,8 @@ export interface AssistantViewOptions {
 	readonly addTestSamples?: (pipeline: vscode.Uri) => Promise<unknown>;
 	/** Epic 9, story 2: runs a test file in the Testing view (the tests adapter's `runFile`); absent: no Show in Testing view. */
 	readonly unitTests?: { readonly runFile: (testFile: vscode.Uri) => Promise<unknown> };
+	/** Story 8.8: the read-only feature tools' data (`assistantFeatures`); absent: those tools are not offered. */
+	readonly features?: FeatureData;
 }
 
 /** Test seam: the access, plus the binary state and the workspace folder a request sees (`null`: back to the real one). */
@@ -1790,6 +1793,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				log: (line) => this.options.log(this.mask(line)),
 				isRemembered: (key) => this.sessionApprovals.has(key),
 				mask: (text) => this.mask(text),
+				...(this.options.features ? { features: this.options.features } : {}),
 				...(this.idleTimeoutMs !== undefined ? { idleTimeoutMs: this.idleTimeoutMs } : {}),
 			});
 		} catch (err) {

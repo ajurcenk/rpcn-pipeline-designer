@@ -115,7 +115,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { type CloudCall, type CloudCluster, clusterTypeText, cloudProviderText, listClusters } from '../cloud/controlPlane';
 import { CONFIG_TAG, type CloudPipeline, getPipeline, type PipelineState, listPipelines, type PipelineResources } from '../cloud/dataPlane';
-import { type SizeChoice, sizeChoices, stateKey } from '../cloud/pipelineText';
+import { pipelineStateText, type SizeChoice, sizeChoices, stateKey } from '../cloud/pipelineText';
+import type { CloudData, FeatureCloudCluster } from '../assistant/featureTools';
 import { asCloudError, CloudError, maskCredentials } from '../cloud/errors';
 import { defaultFetch, type FetchLike } from '../cloud/http';
 import { type DeployMapping, type WorkspaceRoot } from '../cloud/sidecar';
@@ -1362,6 +1363,43 @@ export class CloudView implements vscode.TreeDataProvider<CloudNode>, vscode.Dis
 				? loaded.value.map((p) => ({ clusterId: c.id, clusterName: c.name, pipelineId: p.id, pipelineName: p.displayName }))
 				: [];
 		});
+	}
+
+	/**
+	 * Story 8.8: the assistant's `cloud_pipelines`: the clusters and pipelines as the view last read them,
+	 * with when each list was read, every text through `mask()`. Read-only: nothing is requested or loaded.
+	 * Clusters with no pipeline API are left out; never a config, a tag or a description.
+	 */
+	cachedPipelines(): CloudData {
+		if (!this.account) {
+			return { kind: 'notConnected' };
+		}
+		if (!this.clusters) {
+			return { kind: 'notLoaded' };
+		}
+		if (this.clusters.kind === 'error') {
+			return { kind: 'error', message: this.mask(this.clusters.message) };
+		}
+		const m = (t: string) => this.mask(t);
+		const clusters = this.clusters.value.filter((c) => this.dataplaneUrlOf(c) !== undefined).map((c): FeatureCloudCluster => {
+			const loaded = this.pipelines.get(c.id);
+			if (!loaded) {
+				return { name: m(c.name), id: c.id, kind: 'notLoaded' };
+			}
+			if (loaded.kind === 'error') {
+				return { name: m(c.name), id: c.id, kind: 'error', message: m(loaded.message) };
+			}
+			const readAt = this.pipelinesLoadedAt.get(c.id);
+			return {
+				name: m(c.name), id: c.id, kind: 'loaded', ...(readAt !== undefined ? { readAt } : {}),
+				pipelines: loaded.value.map((p) => ({
+					name: m(p.displayName), id: p.id, state: pipelineStateText(p.state),
+					...(p.updateTime !== undefined ? { updateTime: p.updateTime } : {}),
+					...(p.error ? { error: m(p.error) } : {}),
+				})),
+			};
+		});
+		return { kind: 'clusters', clusters };
 	}
 
 	/**

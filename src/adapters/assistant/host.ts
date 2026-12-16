@@ -11,6 +11,7 @@
 // request with `sessionId` resumes that session (a follow-up in the same conversation). Story 8.5: a call whose session key the view's session
 // memory holds (`isRemembered`) does not ask: a `remembered` event instead.
 
+import type { FeatureData } from './featureTools';
 import type { RuntimeFiles } from './runtime';
 
 /** The skills the bundled `rpcn-skills` plugin gives the model (the `skills` allowlist). */
@@ -198,6 +199,11 @@ export interface AssistantHostConfig {
 	 * model sees them. Absent: the key and `baseEnv.HOME` only.
 	 */
 	readonly mask?: (text: string) => string;
+	/**
+	 * Story 8.8: the read-only feature tools' data (the graph model, Problems, environment variable names, the
+	 * Cloud view's cache), plain data the vscode glue reads. Absent: those four tools are not offered.
+	 */
+	readonly features?: FeatureData;
 }
 
 export interface AssistantHost {

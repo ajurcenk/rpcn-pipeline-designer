@@ -7,6 +7,7 @@ import * as path from 'path';
 import { SHELL_LABEL, SKILL_READ_LABEL } from '../../shared/assistantProtocol';
 import { STEP_RESULT_CHARS, type AssistantEvent, type LintOutcome } from './host';
 import { isInside, OWN_TOOL_PREFIX, QUESTION_TOOL } from './rules';
+import { FEATURE_TOOLS, featureSummary, featureToolOf } from './featureTools';
 import { envelopeText, lintOutcome, rpcnSubcommandOf, rpcnSummary, RPCN_TOOLS } from './rpcnTools';
 
 export interface ProgressContext {
@@ -76,7 +77,8 @@ export function toolProgress(name: string, input: Record<string, unknown>, ctx: 
 		default: {
 			// Story 8.4: the extension's own rpcn tools read as the shell form does.
 			const sub = rpcnSubcommandOf(name);
-			return sub ? `Checking with rpcn_check ${sub}` : `Using ${name}`;
+			// Story 8.8: a feature tool's own label ("Reading problems").
+			return sub ? `Checking with rpcn_check ${sub}` : featureToolOf(name)?.label ?? `Using ${name}`;
 		}
 	}
 }
@@ -139,6 +141,8 @@ export const STEP_SUMMARISERS: Readonly<Record<string, StepSummariser>> = {
 	NotebookEdit: (_output, _input, ok) => (ok ? 'edited' : undefined),
 	// Story 8.4: not an envelope (the SDK refused the input before the tool ran): the default.
 	...Object.fromEntries(RPCN_TOOLS.map((t) => [`${OWN_TOOL_PREFIX}${t.name}`, (output: string) => rpcnSummary(t.subcommand, output)])),
+	// Story 8.8: the feature tools' ("12 components", "2 errors, 1 warning", "1 missing", "3 pipelines").
+	...Object.fromEntries(FEATURE_TOOLS.map((t) => [`${OWN_TOOL_PREFIX}${t.name}`, (output: string) => featureSummary(t.name, output)])),
 };
 
 /** Story 8.12: a text on one line, at most `max` characters. */

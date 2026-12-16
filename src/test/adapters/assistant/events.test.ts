@@ -115,6 +115,29 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.strictEqual(stepResult('Write', {}, '<tool_use_error>File has not been read yet.</tool_use_error>', false), 'File has not been read yet.');
 	});
 
+	test('story 8.8: the feature tools\' step rows: their labels, and short results from their envelopes', () => {
+		const mapper = new StreamMapper(ctx);
+		const model = use('mcp__rpcn__pipeline_model', { file: 'a.yaml' });
+		const problems = use('mcp__rpcn__problems', { file: 'a.yaml' });
+		const env = use('mcp__rpcn__env_names', { file: 'a.yaml' });
+		const cloud = use('mcp__rpcn__cloud_pipelines', {});
+		assert.deepStrictEqual(labels(mapper.map(assistant(model, problems, env, cloud))),
+			['Reading the pipeline model', 'Reading problems', 'Reading environment variable names', 'Reading Cloud pipelines']);
+		const envelope = (tool: string, data: Record<string, unknown>) => JSON.stringify({ schema: 1, ok: true, tool, data, errors: [] }, null, 2);
+		assert.deepStrictEqual(mapper.map(result(model.id, [{ type: 'text', text: envelope('pipeline_model', { nodes: [{}], edges: [], components: 12 }) }])),
+			[{ type: 'stepDone', id: model.id, ok: true, result: '12 components' }]);
+		assert.strictEqual(stepResult('mcp__rpcn__problems', {}, envelope('problems', { problems: [{}, {}, {}], errors: 2, warnings: 1 }), true), '2 errors, 1 warning');
+		assert.strictEqual(stepResult('mcp__rpcn__problems', {}, envelope('problems', { problems: [], errors: 0, warnings: 0 }), true), 'no problems');
+		assert.strictEqual(stepResult('mcp__rpcn__env_names', {}, envelope('env_names', { names: [{}, {}], missing: ['B'] }), true), '1 missing');
+		assert.strictEqual(stepResult('mcp__rpcn__env_names', {}, envelope('env_names', { names: [{}, {}], missing: [] }), true), '2 names');
+		assert.strictEqual(stepResult('mcp__rpcn__cloud_pipelines', {}, envelope('cloud_pipelines', { clusters: [{}], pipelines: 3 }), true), '3 pipelines');
+		assert.strictEqual(stepResult('mcp__rpcn__cloud_pipelines', {}, envelope('cloud_pipelines', { note: 'Not connected: run it', clusters: [] }), true), 'Not connected');
+		assert.strictEqual(stepResult('mcp__rpcn__pipeline_model', {}, envelope('pipeline_model', { note: 'not a Redpanda Connect pipeline', nodes: [], edges: [] }), true), 'not a Redpanda Connect pipeline');
+		// The usage envelope (a path outside): its message.
+		const usage = JSON.stringify({ schema: 1, ok: false, command: 'problems', binary: null, errors: [{ file: '/etc/hosts', line: 0, column: 0, message: '/etc/hosts is outside the workspace' }], data: {} });
+		assert.strictEqual(stepResult('mcp__rpcn__problems', {}, usage, false), '/etc/hosts is outside the workspace');
+	});
+
 	test('story 8.7: a lint call (the shell form or the tool) names its file and ends with its outcome; the shell form reads "N errors"', () => {
 		const mapper = new StreamMapper(ctx);
 		const envelope = (ok: boolean, count: number, errors: unknown[] = []) => JSON.stringify({ schema: 1, ok, command: 'lint', binary: null, errors, data: { files: ['x.yaml'], error_count: count } });

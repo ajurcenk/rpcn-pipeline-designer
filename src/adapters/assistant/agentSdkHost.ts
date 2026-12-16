@@ -9,7 +9,8 @@
 //   - `cwd` the workspace folder;
 //   - an in-process tool server, `rpcn`, with `alwaysLoad`; story 8.4: its eight `rpcn_*` tools
 //     (`rpcnTools.ts`) run the run's skill's `rpcn_check.py` with the agent's environment, and the prompt
-//     tells the agent to prefer them to the shell form;
+//     tells the agent to prefer them to the shell form; story 8.8: with `features`, its four read-only
+//     feature tools (`featureTools.ts`) too;
 //   - a PreToolUse hook and `canUseTool` over the same rules (`rules.ts`, `decide`); each
 //     `AskUserQuestion` becomes a `question` event and waits for `answer`, any other call that asks an
 //     `approval` event (with its session key) that waits for `approve`; story 8.5: a call whose session
@@ -46,6 +47,7 @@ import {
 	editOf, RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
 } from './host';
 import { isExecutable } from './runtime';
+import { callFeatureTool, FEATURE_TOOLS, type FeatureToolContext } from './featureTools';
 import { basicMask, callRpcnTool, rpcnCheckScript, RPCN_TOOLS, type RpcnToolContext } from './rpcnTools';
 import { snapshotOf, SNAPSHOT_TOOLS } from './snapshot';
 import { approvalDetail, approvalSummary, canUseToolDecision, isInside, preToolUseDecision, SKIPPED_EDIT_TEXT, type BoundaryContext } from './rules';
@@ -558,6 +560,19 @@ export class AgentSdkHost implements AssistantHost {
 			},
 			{ alwaysLoad: true },
 		));
+		// Story 8.8: the read-only feature tools, beside them, when the view gives their data.
+		const features = this.config.features;
+		if (features) {
+			const featureCtx: FeatureToolContext = {
+				workspace: ctx.workspace, skillsDir: ctx.skillsDir, mask: toolCtx.mask, features,
+				...(ctx.agentTmpDir !== undefined ? { tmpDir: ctx.agentTmpDir } : {}),
+			};
+			tools.push(...FEATURE_TOOLS.map((spec) => sdk.tool(
+				spec.name, spec.description, spec.shape,
+				(args) => callFeatureTool(spec, args as Record<string, unknown>, featureCtx),
+				{ alwaysLoad: true },
+			)));
+		}
 		return {
 			model: this.config.model,
 			env,
