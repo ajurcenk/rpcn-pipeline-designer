@@ -186,12 +186,29 @@ risk = "medium"
 references = ["../../../rpcn-skills/docs/integrations/vscode-links-visualization.md (pinned to rpcn-skills 3b66fdb)"]
 
 [[entry]]
+id = 17
+type = "story"
+title = "Live-data feature tools: metrics and recent log errors"
+description = "The live-data part of 8.8's feature tools, split off at its planning (the user, 2026-12-15): metrics figures and the bottleneck for a running file or a Cloud pipeline, holding a short-lived feed only until it has figures or a time limit passes; and recent log errors, from Cloud through the log reader (it needs log access) and from a local run as the ERROR lines of its last 64 KiB of terminal output. Added to the in-process server beside 8.8's tools, read-only; a missing state (not running, no metrics or log access, not connected) is a note naming what to do, never a prompt or a set-up."
+verify = "Unit and integration tests per tool on the existing metrics, logs and Cloud fakes: compact and masked results, log messages and record content under `data.untrusted`, the feed released after each call, and no secret value in any result."
+covers = ["R5", "R8"]
+after = [8, "epic-pipeline-metrics", "epic-pipeline-logs", "epic-deploy-to-redpanda-cloud"]
+hitl = false
+risk = "medium"
+notes = [
+  "Decision (the user, 2026-12-15): the results use 8.8's `{schema:1, ok, tool, data, errors}` JSON shape.",
+  "Decision (the user, 2026-12-15): pipeline data sits under `data.untrusted`, with 8.8's fixed note.",
+  "Decision (the user, 2026-12-15): recent log errors read both Cloud and the local run.",
+  "Source: deferred-work.md, the entry whose source_plan is story-read-only-feature-tools-plan.md.",
+]
+
+[[entry]]
 id = 11
 type = "story"
 title = "Refactor sweep"
 description = "Cleanup only, its scope set when it starts from the epic's build records and the review findings deferred during it; includes moving the note card, the Build hint and the report card from the extension's own Markdown parsing (8.6, 8.7, 8.9) to `rpcn_check.py links` data where it has the fields, with change requests for any it lacks (the user, 2026-12-01)."
 verify = "The full stable suite passes twice and the multi-root suite once, with no test's expected values changed."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17]
 hitl = false
 risk = "low"
