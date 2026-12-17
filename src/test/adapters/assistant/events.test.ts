@@ -133,6 +133,12 @@ suite('assistant event mapping (story 8.1)', () => {
 		assert.strictEqual(stepResult('mcp__rpcn__cloud_pipelines', {}, envelope('cloud_pipelines', { clusters: [{}], pipelines: 3 }), true), '3 pipelines');
 		assert.strictEqual(stepResult('mcp__rpcn__cloud_pipelines', {}, envelope('cloud_pipelines', { note: 'Not connected: run it', clusters: [] }), true), 'Not connected');
 		assert.strictEqual(stepResult('mcp__rpcn__pipeline_model', {}, envelope('pipeline_model', { note: 'not a Redpanda Connect pipeline', nodes: [], edges: [] }), true), 'not a Redpanda Connect pipeline');
+		// Story 8.17: metrics: "slowest: <name>", or the note's first clause.
+		assert.deepStrictEqual(labels(mapper.map(assistant(use('mcp__rpcn__metrics', { file: 'a.yaml' })))), ['Reading metrics']);
+		assert.strictEqual(stepResult('mcp__rpcn__metrics', {}, envelope('metrics', { rows: [{}], summary: { slowest: { name: 'sleep' } } }), true), 'slowest: sleep');
+		assert.strictEqual(stepResult('mcp__rpcn__metrics', {}, envelope('metrics', { note: 'Not running: run a.yaml, then ask again', rows: [] }), true), 'Not running');
+		// One reading: rows, no summary: the note's first clause.
+		assert.strictEqual(stepResult('mcp__rpcn__metrics', {}, envelope('metrics', { rows: [{}, {}], summary: null, note: 'One reading only: the rates need two; ask again in a few seconds' }), true), 'One reading only');
 		// The usage envelope (a path outside): its message.
 		const usage = JSON.stringify({ schema: 1, ok: false, command: 'problems', binary: null, errors: [{ file: '/etc/hosts', line: 0, column: 0, message: '/etc/hosts is outside the workspace' }], data: {} });
 		assert.strictEqual(stepResult('mcp__rpcn__problems', {}, usage, false), '/etc/hosts is outside the workspace');

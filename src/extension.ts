@@ -551,12 +551,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		addTestSamples: (pipeline) => bloblangPanels.addTestSamples(pipeline),
 		// Epic 9, story 2: Show in Testing view runs a turn's test file through the Testing view's controller.
 		unitTests: { runFile: (testFile) => pipelineTests.runFile(testFile) },
-		// Story 8.8: the assistant's read-only feature tools read the model, Problems, the Environment view and the Cloud view's cache.
+		// Story 8.8: the assistant's read-only feature tools read the model, Problems, the Environment view and the Cloud view's cache;
+		// story 8.17: and the metrics.
 		features: assistantFeatures({
 			detection,
 			catalogue: () => catalogueOf(schemaStore.current?.json),
 			environment,
 			cloud,
+			// Story 8.17: `metrics` reads a file's feed (subscribed for the call) or a Cloud pipeline's own source.
+			metrics: metricsFeeds,
 		}),
 	});
 	assistantRunning = () => assistantView.running;

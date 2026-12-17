@@ -47,8 +47,10 @@ import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
 import { RPCN_TOOL_NAMES } from '../../../adapters/assistant/rpcnTools';
 import { FEATURE_TOOL_NAMES } from '../../../adapters/assistant/featureTools';
-import { CONNECT_COMMAND } from '../../../adapters/vscode/cloudView';
-import { FakeCloud, type FakePipeline } from '../../helpers/fakeCloud';
+import { CONNECT_COMMAND, metricsAccessKey, SHOW_CLOUD_METRICS_COMMAND } from '../../../adapters/vscode/cloudView';
+import { CONFIG_TAG } from '../../../adapters/cloud/dataPlane';
+import { cloudMetricsBody, FakeCloud, type FakePipeline } from '../../helpers/fakeCloud';
+import { connectText, FakeMetrics } from '../../helpers/fakeMetrics';
 import { FakeProxy, FakeRegistry, fakeRuntime, SDK, selfSignedCert, tarball, tarballPath } from '../../helpers/fakeRegistry';
 import { registryAgent } from '../../../adapters/assistant/runtime';
 import { FakeGitHub, randomSha, skillsTarball, type SkillsTarballOptions } from '../../helpers/fakeGitHub';
@@ -202,8 +204,9 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 	 * `redpanda-connect` (for the assistant's own binary). After it, PATH, the binary, those settings and the
 	 * assistant view (Show in Testing view moved the sidebar) are back.
 	 */
-	const withTestingBinary = async (fn: (bin: string) => Promise<void>) => {
-		const bin = writeFakeBinary(root, 'redpanda-connect-unit-tests', connectScript({ version: '4.112.0', ...fixtureBodies('4.112.0') }));
+	const withTestingBinary = async (fn: (bin: string) => Promise<void>, run?: string) => {
+		// Story 8.17: with `run`, the fake's `run` script (a local run that lives until stopped).
+		const bin = writeFakeBinary(root, run ? 'redpanda-connect-run' : 'redpanda-connect-unit-tests', connectScript({ version: '4.112.0', ...fixtureBodies('4.112.0'), ...(run ? { run } : {}) }));
 		const dir = path.join(root, 'unit-tests-path');
 		fs.mkdirSync(dir, { recursive: true });
 		const rpk = path.join(dir, 'rpk');
@@ -4062,6 +4065,250 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				cloud.ui = originalUi;
 				cloud.endpoints = originalEndpoints;
 				await fake.stop();
+			}
+		});
+
+		/** Story 8.17: a config the metrics tests run (a fast mapping, a slow sleep). */
+		const METRICS_CONFIG = [
+			'input:', '  generate:', '    mapping: root = "tick"', 'pipeline:', '  processors:', '    - label: fast', '      mapping: root = this', '    - sleep:', '        duration: 5ms',
+			'output:', '  drop: {}', '',
+		].join('\n');
+		/** Story 8.17: the run's `/metrics` at its `i`-th read: the counters and latency sums rise each read (the sleep spends the most time). */
+		const metricsText = (i: number) => {
+			const n = 100 * (i + 1);
+			return connectText([
+				{ family: 'input', path: 'root.input', received: n },
+				{ family: 'processor', path: 'root.pipeline.processors.0', label: 'fast', received: n, sent: n, errors: 0, p50: 7700, p99: 21_000, sum: 7700 * n, count: n },
+				{ family: 'processor', path: 'root.pipeline.processors.1', received: n, sent: n, errors: 0, p50: 5_170_000, p99: 5_620_000, sum: 5_170_000 * n, count: n },
+				{ family: 'output', path: 'root.output', sent: n, errors: 0, p50: 87, p99: 4061, sum: 87 * n, count: n },
+			]);
+		};
+		type MetricsRowSent = { path: string; label: string; kind: string; inPerSec: number | null; p50Ms: number | null; share: number | null; slowest?: boolean };
+
+		test('story 8.17 OFFERED, LOCAL, IDLE and NOT_SERVED (fake model, a fake run, fake metrics): metrics beside the four; rows slowest first and the slowest; no card; the feed has no subscriber left', async () => {
+			const metricsSeam = api().metrics!;
+			const fakeMetrics = new FakeMetrics();
+			const run = [`trap 'exit 0' INT`, 'echo tick', 'while :; do sleep 0.05; done'].join('\n');
+			const names = ['m-live.yaml', 'm-idle.yaml', 'm-none.yaml'];
+			const uris = names.map((n) => vscode.Uri.file(path.join(ws, n)));
+			await withTestingBinary(async () => {
+				try {
+					assert.ok(await waitFor(() => api().schemaStore.current !== undefined, 30_000), 'a schema');
+					fs.writeFileSync(uris[0].fsPath, METRICS_CONFIG);
+					fs.writeFileSync(uris[1].fsPath, METRICS_CONFIG);
+					fs.writeFileSync(uris[2].fsPath, `${METRICS_CONFIG}metrics:\n  none: {}\n`);
+					metricsSeam.setSourceFactory(fakeMetrics.factory);
+					for (const uri of [uris[0], uris[2]]) {
+						// Run takes an open, detected config.
+						const doc = await vscode.workspace.openTextDocument(uri);
+						assert.ok(await waitFor(() => api().detection.isDetected(doc.uri), 5_000), `${uri.fsPath} is detected`);
+						await vscode.commands.executeCommand('redpandaConnect.run', uri);
+						assert.ok(await waitFor(() => api().run.phaseOf(uri) === 'running' && api().run.portOf(uri) !== undefined, 15_000), `${uri.fsPath} runs`);
+					}
+					fakeMetrics.serve(api().run.portOf(uris[0])!, metricsText);
+					fakeMetrics.serve(api().run.portOf(uris[2])!, metricsText);
+					fakeApi.turns = [
+						{ tool: 'mcp__rpcn__metrics', input: { file: 'm-live.yaml' } },
+						{ tool: 'mcp__rpcn__metrics', input: { file: 'm-idle.yaml' } },
+						{ tool: 'mcp__rpcn__metrics', input: { file: 'm-none.yaml' } },
+						{ tool: 'mcp__rpcn__metrics', input: { file: 'm-live.yaml', pipeline: 'd0000000000000000001' } },
+					];
+					assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+					const first = JSON.parse(fakeApi.mainCalls[0].body) as { tools?: { name?: string }[] };
+					const offered = (first.tools ?? []).map((t) => t.name);
+					assert.deepStrictEqual([...FEATURE_TOOL_NAMES].filter((n) => !offered.includes(n)), [], JSON.stringify(offered));
+					assert.ok(offered.includes('mcp__rpcn__metrics'), 'metrics offered');
+					assert.deepStrictEqual(cards, [], 'no approval card');
+
+					// LOCAL: the rows slowest first, the summary, the times.
+					const live = sentJson(toolUseId(0));
+					assert.deepStrictEqual([live.ok, live.tool, live.data.file, live.data.source, live.data.intervalMs], [true, 'metrics', 'm-live.yaml', 'local', 2_000], sentText(toolUseId(0)));
+					const rows = live.data.rows as MetricsRowSent[];
+					assert.deepStrictEqual(rows.map((r) => [r.label, r.path]), [['sleep', 'pipeline.processors[1]'], ['fast', 'pipeline.processors[0]'], ['drop', 'output'], ['generate', 'input']], JSON.stringify(rows));
+					assert.ok(rows[0].slowest && (rows[0].share ?? 0) > 0.9 && rows[0].p50Ms === 5.17 && (rows[0].inPerSec ?? 0) > 0, JSON.stringify(rows[0]));
+					const summary = live.data.summary as { slowest: { name: string; path: string; p50Ms: number } };
+					assert.deepStrictEqual([summary.slowest.name, summary.slowest.path, summary.slowest.p50Ms], ['sleep', 'pipeline.processors[1]', 5.17]);
+					assert.ok(typeof live.data.readAt === 'string' && !Number.isNaN(Date.parse(live.data.readAt)), 'readAt');
+					assert.deepStrictEqual(rowOf(toolUseId(0)), ['Reading metrics', 'slowest: sleep', 'ok']);
+
+					// IDLE: not running.
+					const idle = sentJson(toolUseId(1));
+					assert.deepStrictEqual([idle.ok, idle.data.note, idle.data.rows], [true, 'Not running: run m-idle.yaml, then ask again', []]);
+					assert.deepStrictEqual(rowOf(toolUseId(1)), ['Reading metrics', 'Not running', 'ok']);
+
+					// NOT_SERVED: the config's `metrics` is not prometheus (no read of its port).
+					const none = sentJson(toolUseId(2));
+					assert.ok(String(none.data.note).startsWith('Not served:') && String(none.data.note).includes('`metrics`') && String(none.data.note).includes('prometheus'), String(none.data.note));
+					assert.strictEqual(fakeMetrics.readsOf(api().run.portOf(uris[2])!).length, 0, 'not read');
+
+					// ARGS: both: a usage envelope.
+					assert.ok(fakeApi.results.get(toolUseId(3))?.isError, 'ARGS is an error');
+					assert.strictEqual(sentJson(toolUseId(3)).errors[0].message, 'give file or pipeline, not both');
+
+					// No subscription left: each feed went with the call's subscriber; no read after.
+					assert.deepStrictEqual(uris.map((u) => metricsSeam.feeds.feedOf(u)), [undefined, undefined, undefined], 'no feed left');
+					const reads = fakeMetrics.reads.length;
+					await new Promise((r) => setTimeout(r, 2_500));
+					assert.strictEqual(fakeMetrics.reads.length, reads, 'no read after the call');
+				} finally {
+					metricsSeam.setSourceFactory(undefined);
+					for (const uri of uris) {
+						if (api().run.portOf(uri) !== undefined) {
+							await vscode.commands.executeCommand('redpandaConnect.stop', uri);
+							await waitFor(() => api().run.phaseOf(uri) === 'exited', 15_000);
+						}
+						fs.rmSync(uri.fsPath, { force: true });
+					}
+					vscode.window.terminals.filter((t) => t.name.startsWith('Redpanda Connect: ')).forEach((t) => t.dispose());
+					await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+					await vscode.commands.executeCommand('workbench.action.closePanel');
+				}
+			}, run);
+		});
+
+		test('story 8.17 CLOUD, NO_ACCESS, NOT_IN_CACHE, TAB_KEEPS and LEAK (fake model, FakeCloud): two reads of the pipeline\'s own source; notes with no prompt; a Cloud-bound tab\'s feed untouched; the password and the key masked', async () => {
+			const cloud = api().cloud!;
+			const metricsSeam = api().metrics!;
+			const CLIENT_ID = 'fake-client-id-8-17';
+			const CLIENT_SECRET = 'fake-client-secret-8-17-Hw2';
+			const PASSWORD = 'prom-password-8-17-Zr8q';
+			const VILNIUS = 'cvilnius0000000000aa';
+			const BYOC = 'cbyoc000000000000bbb';
+			const A = 'd5orders000000000001';
+			const B = 'd5clicks000000000002';
+			const config = [
+				'input:', '  generate:', '    mapping: root = "tick"', 'pipeline:', '  processors:', `    - label: fast_${KEY}`, '      mapping: root = this', 'output:', '  drop: {}', '',
+			].join('\n');
+			const pipelineOf = (id: string, name: string, tags: Record<string, string> = {}): FakePipeline => ({
+				id, display_name: name, description: '', config_yaml: config, resources: { cpu_shares: '100m', memory_shares: '400M' }, tags, state: 'STATE_RUNNING', sequence: [],
+			});
+			const fake = new FakeCloud({
+				clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, clientName: 'assistant-bot',
+				clusters: [
+					{
+						id: VILNIUS, name: 'rpc-vilnius', type: 'TYPE_DEDICATED', cloudProvider: 'CLOUD_PROVIDER_AWS', region: 'us-east-2', connectVersion: '4.118.0', prometheus: true,
+						prometheusPassword: PASSWORD, pipelines: [pipelineOf(A, `orders ${PASSWORD}`, { [CONFIG_TAG]: 'cloud-orders.yaml' })],
+					},
+					{
+						id: BYOC, name: 'byoc-eu', type: 'TYPE_BYOC', cloudProvider: 'CLOUD_PROVIDER_GCP', region: 'europe-west1', connectVersion: '4.118.0', prometheus: true,
+						prometheusPassword: 'other-password-8-17', pipelines: [pipelineOf(B, 'clicks')],
+					},
+				],
+			});
+			const vilnius = fake.cluster(VILNIUS);
+			// Each read answers, then the next one's counters are higher (rates and the slowest from two reads).
+			let served = 1;
+			vilnius.metricsBody = cloudMetricsBody([A], 100);
+			fake.delay = (req) => {
+				if (req.url.startsWith(`/prom/${VILNIUS}/`)) {
+					vilnius.metricsBody = cloudMetricsBody([A], 100 * ++served);
+				}
+				return 0;
+			};
+			const promReads = () => fake.requestsTo(`/prom/${VILNIUS}/`).length;
+			await fake.start();
+			const originalUi = cloud.ui;
+			const originalEndpoints = cloud.endpoints;
+			const originalFolders = cloud.workspaceFolders;
+			const originalTiming = metricsSeam.feeds.cloudTiming;
+			const inputs: (string | undefined)[] = [];
+			const shownCloud: string[] = [];
+			const file = path.join(ws, 'cloud-orders.yaml');
+			fs.writeFileSync(file, config);
+			try {
+				metricsSeam.feeds.cloudTiming = { intervalMs: 500, minGapMs: 250, retryDelaysMs: [300, 600, 900] };
+				cloud.endpoints = { authUrl: fake.url, controlPlaneUrl: fake.url, requireHttps: false };
+				cloud.workspaceFolders = () => [{ name: 'ws', path: ws }];
+				cloud.ui = {
+					...originalUi,
+					input: async (o) => {
+						shownCloud.push(o.title ?? o.prompt ?? '');
+						return inputs.shift();
+					},
+					error: async (m) => {
+						shownCloud.push(m);
+						return undefined;
+					},
+					info: async (m) => {
+						shownCloud.push(m);
+						return undefined;
+					},
+					progress: async (_title, task) => task(() => undefined),
+				};
+				inputs.push(CLIENT_ID, CLIENT_SECRET);
+				assert.strictEqual(await vscode.commands.executeCommand(CONNECT_COMMAND), true);
+				await cloud.storeAsAnotherWindow(metricsAccessKey(VILNIUS), JSON.stringify({ username: 'prometheus', password: PASSWORD }));
+				await cloud.refresh({ kind: 'cluster', id: VILNIUS });
+				await cloud.refresh({ kind: 'cluster', id: BYOC });
+				assert.ok(await waitFor(() => cloud.items().some((i) => i.node.kind === 'cluster' && i.node.id === VILNIUS && i.contextValue.includes('metrics')), 5_000), 'the access is held');
+				assert.ok(await waitFor(() => cloud.items().some((i) => i.node.kind === 'pipeline' && i.node.id === B), 5_000), 'B is in the cache');
+				shownCloud.length = 0;
+				await view().newConversation();
+				fakeApi.reset();
+				fakeApi.turns = [
+					{ tool: 'mcp__rpcn__metrics', input: { pipeline: A } },
+					{ tool: 'mcp__rpcn__metrics', input: { pipeline: B } },
+					{ tool: 'mcp__rpcn__metrics', input: { pipeline: 'nope' } },
+				];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards, [], 'no approval card');
+
+				// CLOUD: two reads, the rows and the slowest on the deployed config's model.
+				const text = sentText(toolUseId(0));
+				const cloudData = (JSON.parse(text) as FeatureEnvelope).data;
+				assert.deepStrictEqual([cloudData.pipelineId, cloudData.source, (cloudData.pipeline as { cluster: string }).cluster], [A, 'cloud', 'rpc-vilnius'], text);
+				const rows = cloudData.rows as MetricsRowSent[];
+				assert.deepStrictEqual(rows.map((r) => r.path), ['pipeline.processors[0]', 'input', 'output'], text);
+				assert.ok(rows[0].slowest && (rows[0].inPerSec ?? 0) > 0, JSON.stringify(rows[0]));
+				assert.strictEqual(promReads(), 2, 'two reads');
+				assert.ok(String(rowOf(toolUseId(0))[1]).startsWith('slowest: fast_'), JSON.stringify(rowOf(toolUseId(0))));
+				// LEAK: the metrics password (the pipeline's name) and the key (a label of the deployed config) masked.
+				assert.ok(!text.includes(PASSWORD) && !text.includes(KEY), text);
+				assert.ok(!JSON.stringify(view().posted).includes(PASSWORD) && !JSON.stringify(view().posted).includes(KEY), 'nor in the view');
+
+				// NO_ACCESS: the note, no prompt, no read of that cluster.
+				const noAccess = sentJson(toolUseId(1));
+				assert.deepStrictEqual([noAccess.ok, noAccess.data.note], [true, 'No metrics access: run Set up metrics access… on byoc-eu in the Cloud view, then ask again']);
+				assert.deepStrictEqual(rowOf(toolUseId(1)), ['Reading metrics', 'No metrics access', 'ok']);
+				assert.strictEqual(fake.requestsTo(`/prom/${BYOC}/`).length, 0);
+				// NOT_IN_CACHE.
+				const nope = sentJson(toolUseId(2));
+				assert.ok(String(nope.data.note).startsWith('Not in the Cloud view\'s list: expand its cluster in the Cloud view'), String(nope.data.note));
+				assert.deepStrictEqual(shownCloud, [], 'no prompt or message');
+				// No source left reading.
+				await new Promise((r) => setTimeout(r, 1_000));
+				assert.strictEqual(promReads(), 2, 'no read after the call');
+
+				// TAB_KEEPS: the tab shows pipeline A bound to cloud-orders.yaml; metrics {file} leaves it as it is.
+				const uri = vscode.Uri.file(file);
+				const shown = await vscode.commands.executeCommand<{ kind: string; file?: string }>(SHOW_CLOUD_METRICS_COMMAND, { kind: 'pipeline', clusterId: VILNIUS, id: A });
+				assert.deepStrictEqual([shown?.kind, shown?.file], ['shown', file], JSON.stringify(shown));
+				assert.ok(await waitFor(() => metricsSeam.state.kind === 'live' && metricsSeam.rows().length > 0, 10_000), JSON.stringify(metricsSeam.state));
+				const feed = metricsSeam.feeds.feedOf(uri);
+				const binding = feed?.cloudBinding;
+				assert.strictEqual(binding?.pipelineId, A);
+				await view().newConversation();
+				fakeApi.reset();
+				fakeApi.turns = [{ tool: 'mcp__rpcn__metrics', input: { file: 'cloud-orders.yaml' } }];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				const bound = sentJson(toolUseId(0));
+				assert.ok(String(bound.data.note).startsWith('Bound to the Cloud:') && String(bound.data.note).includes(`ask with pipeline ${A}`), String(bound.data.note));
+				assert.ok(!sentText(toolUseId(0)).includes(PASSWORD), 'the pipeline name masked');
+				assert.strictEqual(metricsSeam.feeds.feedOf(uri), feed, 'the same feed');
+				assert.strictEqual(feed?.cloudBinding, binding, 'the same binding');
+				assert.strictEqual(metricsSeam.file, uri.toString());
+				assert.ok(metricsSeam.state.kind === 'live' && metricsSeam.rows().length > 0, 'the tab still reads');
+			} finally {
+				await vscode.commands.executeCommand('workbench.action.closePanel');
+				await cloud.storeAsAnotherWindow(metricsAccessKey(VILNIUS), undefined);
+				await cloud.disconnect();
+				await new Promise((r) => setTimeout(r, 1_000));
+				metricsSeam.feeds.cloudTiming = originalTiming;
+				cloud.ui = originalUi;
+				cloud.endpoints = originalEndpoints;
+				cloud.workspaceFolders = originalFolders;
+				await fake.stop();
+				fs.rmSync(file, { force: true });
 			}
 		});
 

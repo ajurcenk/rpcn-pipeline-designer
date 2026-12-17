@@ -188,11 +188,11 @@ references = ["../../../rpcn-skills/docs/integrations/vscode-links-visualization
 [[entry]]
 id = 17
 type = "story"
-title = "Live-data feature tools: metrics and recent log errors"
-description = "The live-data part of 8.8's feature tools, split off at its planning (the user, 2026-12-15): metrics figures and the bottleneck for a running file or a Cloud pipeline, holding a short-lived feed only until it has figures or a time limit passes; and recent log errors, from Cloud through the log reader (it needs log access) and from a local run as the ERROR lines of its last 64 KiB of terminal output. Added to the in-process server beside 8.8's tools, read-only; a missing state (not running, no metrics or log access, not connected) is a note naming what to do, never a prompt or a set-up."
-verify = "Unit and integration tests per tool on the existing metrics, logs and Cloud fakes: compact and masked results, log messages and record content under `data.untrusted`, the feed released after each call, and no secret value in any result."
+title = "Live-data feature tools: metrics"
+description = "The metrics part of 8.8's live-data feature tools (split off at 8.8's planning, the user 2026-12-15; recent log errors split again into 8.18 at this story's planning, the user 2026-12-16): metrics figures and the bottleneck for a running file or a Cloud pipeline, holding a short-lived feed only until it has figures or a time limit passes. Added to the in-process server beside 8.8's tools, read-only; a missing state (not running, no metrics access, not connected) is a note naming what to do, never a prompt or a set-up."
+verify = "Unit and integration tests on the existing metrics and Cloud fakes: compact and masked results, the feed and any Cloud source released after each call, an open Metrics tab's binding unchanged, and no secret value in any result."
 covers = ["R5", "R8"]
-after = [8, "epic-pipeline-metrics", "epic-pipeline-logs", "epic-deploy-to-redpanda-cloud"]
+after = [8, "epic-pipeline-metrics", "epic-deploy-to-redpanda-cloud"]
 hitl = false
 risk = "medium"
 notes = [
@@ -203,12 +203,27 @@ notes = [
 ]
 
 [[entry]]
+id = 18
+type = "story"
+title = "Live-data feature tools: recent log errors"
+description = "The log part of 8.8's live-data feature tools, split from 8.17 at its planning (the user, 2026-12-16): recent ERROR records for a Cloud pipeline through a non-UI log reader from the held log access (newest first, the last 60 minutes by default and at most 24 hours, at most 20 records), and for a local run the ERROR, FATAL and PANIC lines of its last 64 KiB of terminal output (logfmt or JSON). Added to the in-process server beside 8.8's and 8.17's tools, read-only; no log access, not connected or not running is a note naming what to do, never a prompt, a tab or a set-up."
+verify = "Unit and integration tests on the existing logs and Cloud fakes: messages and record fields under `data.untrusted`, the reader closed after every call (result, error or timeout), the run's secret values and the key masked, and no secret value in any result."
+covers = ["R5", "R8"]
+after = [17, "epic-pipeline-logs", "epic-deploy-to-redpanda-cloud"]
+hitl = false
+risk = "medium"
+notes = [
+  "Decision (the user, 2026-12-15): 8.8's `{schema:1, ok, tool, data, errors}` JSON, pipeline data under `data.untrusted` with 8.8's note, errors from both Cloud and the local run.",
+  "Source: 8.17's plan (story-live-data-feature-tools-metrics-plan.md), its Plan Change Log, keeps the log part of the first draft: the boundaries, the Matrix rows and the code map for Cloud and local log errors.",
+]
+
+[[entry]]
 id = 11
 type = "story"
 title = "Refactor sweep"
 description = "Cleanup only, its scope set when it starts from the epic's build records and the review findings deferred during it; includes moving the note card, the Build hint and the report card from the extension's own Markdown parsing (8.6, 8.7, 8.9) to `rpcn_check.py links` data where it has the fields, with change requests for any it lacks (the user, 2026-12-01)."
 verify = "The full stable suite passes twice and the multi-root suite once, with no test's expected values changed."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18]
 hitl = false
 risk = "low"

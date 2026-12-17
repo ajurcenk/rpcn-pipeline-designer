@@ -256,3 +256,7 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-read-only-feature-tools-plan.md`
   summary: The live-data feature tools of story 8.8: metrics figures and the bottleneck for a running file or a Cloud pipeline (holding a short-lived feed), and recent log errors from Cloud (the log reader, needs log access) and from a local run (ERROR lines of its last 64 KiB of terminal output).
   evidence: Split at 8.8's planning (the user, 2026-12-15): all six tools came to about 2,300 tokens. 8.8 keeps the workspace tools (pipeline model, diagnostics, env var names, Cloud pipelines from the cache). Decisions already taken for this part: results are the same `{schema:1, ok, tool, data, errors}` JSON as 8.8's, pipeline data sits under an `untrusted` key with a fixed note, and log errors read both Cloud and the local run. AD-26 and E8 R5 list these tools, so epic 8's Done when is not met until they are built.
+
+- source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-live-data-feature-tools-metrics-plan.md`
+  summary: The recent log errors tool (`log_errors`, Cloud and the local run), split from 8.17 into its own entry 8.18.
+  evidence: The user split 8.17 at planning on 2026-12-16: both tools came to about 2,100 tokens. 8.17's Plan Change Log keeps the first draft's log part.

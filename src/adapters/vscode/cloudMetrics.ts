@@ -89,6 +89,20 @@ export type ShowMetricsNode = CloudNode & { readonly request?: number };
 /** How Forget metrics access ended (the command's result, for tests). */
 export type ForgetMetricsAccessResult = { readonly kind: 'notStarted' } | { readonly kind: 'forgotten'; readonly clusterId: string };
 
+/**
+ * Story 8.17: a Cloud pipeline as the assistant's `metrics` reads it (`CloudView.cloudMetricsSourceOf`):
+ * its source with the access held now and its deployed config, or why there is none. Texts are masked.
+ */
+export type CloudMetricsTarget =
+	| { readonly kind: 'notConnected' }
+	| { readonly kind: 'notInCache' }
+	| { readonly kind: 'noEndpoint'; readonly cluster: string }
+	| { readonly kind: 'noAccess'; readonly cluster: string }
+	| {
+		readonly kind: 'ok'; readonly clusterId: string; readonly cluster: string; readonly pipeline: string; readonly configYaml: string;
+		readonly source: MetricsSource; readonly mask: (text: string) => string;
+	};
+
 /** Each cluster's metrics access, Set up metrics access… and Forget metrics access. */
 export class CloudMetricsAccess {
 	/** Each cluster's Prometheus user as stored (never its password), read with the clusters. */
@@ -162,6 +176,20 @@ export class CloudMetricsAccess {
 	/** The cluster's access held now (none: not set, forgotten, or dropped by a disconnect). */
 	accessOf(clusterId: string): MetricsAccess | undefined {
 		return this.accesses.get(clusterId);
+	}
+
+	/**
+	 * Story 8.17: a source of `pipeline`'s metrics with `cluster`'s access held now, for the assistant's
+	 * `metrics` tool: `undefined` with no access held or no Prometheus endpoint. No prompt, no message, no
+	 * read; a new source each call (never a tab's), which the caller reads and drops.
+	 */
+	sourceFor(cluster: CloudCluster, pipeline: CloudPipeline): MetricsSource | undefined {
+		const access = this.accesses.get(cluster.id);
+		const url = this.ctx.prometheusUrlOf(cluster);
+		if (!access || !url) {
+			return undefined;
+		}
+		return cloudMetricsSource(url, access.username, access.password, pipeline.id, { timeoutMs: this.ctx.metricsTimeoutMs });
 	}
 
 	/** The metrics passwords held in this window (for the Cloud view's mask). */

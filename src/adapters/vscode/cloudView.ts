@@ -131,7 +131,7 @@ import { CloudActions, type PaletteTarget, type PaletteTargetHow, type PipelineA
 import { CHECK_COLLECTION, CloudDeploy, type OnlyPipeline } from './cloudDeploy';
 import { CloudLogs, FORGET_LOG_ACCESS_COMMAND, type ForgetLogAccessResult, LOG_ACCESS_PREFIX } from './cloudLogs';
 import {
-	CloudMetricsAccess, FORGET_METRICS_ACCESS_COMMAND, type ForgetMetricsAccessResult, METRICS_ACCESS_PREFIX, type MetricsAccessResult, SET_UP_METRICS_ACCESS_COMMAND,
+	CloudMetricsAccess, type CloudMetricsTarget, FORGET_METRICS_ACCESS_COMMAND, type ForgetMetricsAccessResult, METRICS_ACCESS_PREFIX, type MetricsAccessResult, SET_UP_METRICS_ACCESS_COMMAND,
 	SHOW_CLOUD_METRICS_COMMAND, type ShowMetricsNode, type ShowMetricsResult,
 } from './cloudMetrics';
 import type { CloudMetricsBinding } from './metricsFeed';
@@ -1400,6 +1400,37 @@ export class CloudView implements vscode.TreeDataProvider<CloudNode>, vscode.Dis
 			};
 		});
 		return { kind: 'clusters', clusters };
+	}
+
+	/**
+	 * Story 8.17: the assistant's `metrics` of a Cloud pipeline: the pipeline the view's cache holds under
+	 * `pipelineId` (any loaded cluster), its deployed config, and a source with its cluster's metrics access
+	 * held now. Read-only: nothing is requested, loaded, prompted or shown; every text through the mask.
+	 */
+	cloudMetricsSourceOf(pipelineId: string): CloudMetricsTarget {
+		if (!this.account) {
+			return { kind: 'notConnected' };
+		}
+		for (const [clusterId, loaded] of this.pipelines) {
+			const pipeline = loaded.kind === 'ok' ? loaded.value.find((p) => p.id === pipelineId) : undefined;
+			const cluster = pipeline ? this.clusterById(clusterId) : undefined;
+			if (!pipeline || !cluster) {
+				continue;
+			}
+			const clusterName = this.mask(cluster.name);
+			if (!this.prometheusUrlOf(cluster)) {
+				return { kind: 'noEndpoint', cluster: clusterName };
+			}
+			const source = this.metricsAccess.sourceFor(cluster, pipeline);
+			if (!source) {
+				return { kind: 'noAccess', cluster: clusterName };
+			}
+			return {
+				kind: 'ok', clusterId: cluster.id, cluster: clusterName, pipeline: this.mask(pipeline.displayName), configYaml: pipeline.configYaml, source,
+				mask: (text) => this.metricsAccess.maskError(text),
+			};
+		}
+		return { kind: 'notInCache' };
 	}
 
 	/**

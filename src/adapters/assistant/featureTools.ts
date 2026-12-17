@@ -4,7 +4,11 @@
 //   - `problems`: the Problems entries on a file, every source (at most `MAX_PROBLEMS`, errors first);
 //   - `env_names`: the environment variable names a pipeline's config may use, with their source and state,
 //     the missing names and the env file's note; never a value;
-//   - `cloud_pipelines`: the Cloud view's cache (what it last read; no request), per loaded cluster.
+//   - `cloud_pipelines`: the Cloud view's cache (what it last read; no request), per loaded cluster;
+//   - story 8.17, `metrics`: a running pipeline's figures, of a local run (`file`) or a Cloud pipeline
+//     (`pipeline`, an id the Cloud view's cache holds): per component its rates, latencies and share, slowest
+//     first (at most `MAX_METRIC_ROWS`), and the summary (the slowest, the input's and output's rates, the gap,
+//     the errors). Figures are numbers (not under `untrusted`); every text is masked.
 // Each result is `{schema: 1, ok, tool, data, errors: []}` (rpcn_check's envelope, with `tool`), masked. A
 // missing state (not connected, nothing loaded, not a pipeline) is `ok: true` with `data.note`, which says
 // what to do; a bad argument (a path outside the workspace, a file that is not there) is 8.4's usage
@@ -15,6 +19,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
+import type { MetricRow, MetricsSummary } from '../../shared/metricsProtocol';
 import { OWN_TOOL_PREFIX } from './rules';
 import { refusal, textResult, usageResult, type RpcnToolResult } from './rpcnTools';
 
@@ -90,6 +95,35 @@ export type CloudData =
 	| { readonly kind: 'error'; readonly message: string }
 	| { readonly kind: 'clusters'; readonly clusters: readonly FeatureCloudCluster[] };
 
+/** Story 8.17: what `metrics` reads: a local run of a file (absolute, checked) or a Cloud pipeline by id. */
+export type MetricsTarget = { readonly kind: 'file'; readonly file: string } | { readonly kind: 'pipeline'; readonly id: string };
+
+/**
+ * Story 8.17: a pipeline's figures, or why there are none. `metrics`: the rows (`metricRows`, config order;
+ * latencies in ns) and their summary (`null`: no rates yet, one reading only), when the last reading was made,
+ * and (local) how often the feed reads; a Cloud pipeline's name and cluster.
+ */
+export type MetricsData =
+	| NotPipeline
+	| { readonly kind: 'notRunning' }
+	| { readonly kind: 'notServed'; readonly reason: string; readonly cause?: string }
+	/** A Cloud endpoint's answer held no metrics of the pipeline (`message`: the endpoint's, under `untrusted`). */
+	| { readonly kind: 'cloudNotServed'; readonly cluster: string; readonly message: string; readonly noSeries: boolean }
+	| { readonly kind: 'unreachable'; readonly message: string }
+	| { readonly kind: 'noReading' }
+	/** The file's Pipeline Metrics tab reads a Cloud pipeline: its feed is left as it is. */
+	| { readonly kind: 'cloudBound'; readonly pipeline: string; readonly id: string; readonly cluster: string }
+	| { readonly kind: 'notConnected' }
+	| { readonly kind: 'notInCache' }
+	| { readonly kind: 'noEndpoint'; readonly cluster: string }
+	| { readonly kind: 'noAccess'; readonly cluster: string }
+	| { readonly kind: 'refused'; readonly cluster: string; readonly message: string }
+	| { readonly kind: 'timeout' }
+	| {
+		readonly kind: 'metrics'; readonly rows: readonly MetricRow[]; readonly summary: MetricsSummary | null; readonly readAt?: number;
+		readonly intervalMs?: number; readonly pipeline?: { readonly name: string; readonly cluster: string };
+	};
+
 /**
  * The port the feature tools read through: plain data from the extension's own objects, read now, with
  * no request and no prompt. `file` is absolute, inside the workspace, and exists. A method may throw (the
@@ -100,6 +134,8 @@ export interface FeatureData {
 	problems(file: string): Promise<readonly FeatureProblem[]>;
 	envNames(file: string): Promise<EnvData>;
 	cloudPipelines(): Promise<CloudData>;
+	/** Story 8.17: the figures of a running pipeline; it leaves no subscription or read open when it returns. */
+	metrics(target: MetricsTarget): Promise<MetricsData>;
 }
 
 export interface FeatureToolContext {
@@ -111,7 +147,7 @@ export interface FeatureToolContext {
 	readonly features: FeatureData;
 }
 
-export type FeatureToolName = 'pipeline_model' | 'problems' | 'env_names' | 'cloud_pipelines';
+export type FeatureToolName = 'pipeline_model' | 'problems' | 'env_names' | 'cloud_pipelines' | 'metrics';
 
 export interface FeatureToolSpec {
 	readonly name: FeatureToolName;
@@ -126,6 +162,8 @@ export const MAX_MODEL_NODES = 200;
 export const MAX_PROBLEMS = 50;
 export const MAX_ENV_NAMES = 200;
 export const MAX_CLOUD_PIPELINES = 200;
+/** Story 8.17: the most component rows `metrics` returns (slowest first). */
+export const MAX_METRIC_ROWS = 50;
 /** The longest message or error text kept. */
 export const MAX_TEXT_CHARS = 500;
 
@@ -135,8 +173,19 @@ export const NOT_PIPELINE_NOTE = 'not a Redpanda Connect pipeline';
 export const NOT_CONNECTED_NOTE = 'Not connected: run Redpanda Connect: Connect service account';
 export const CLUSTERS_NOT_LOADED_NOTE = 'Clusters not loaded: expand the account in the Redpanda Cloud view (or run its Refresh)';
 export const PIPELINES_NOT_LOADED_NOTE = 'not loaded: expand the cluster in the Cloud view';
+/** Story 8.17: `metrics`' notes (what to do). */
+export const METRICS_NOT_IN_CACHE_NOTE = 'Not in the Cloud view\'s list: expand its cluster in the Cloud view (cloud_pipelines lists the ids it holds), then ask again';
+export const METRICS_NO_READING_NOTE = 'No reading yet: ask again in a few seconds';
+export const METRICS_ONE_READING_NOTE = 'One reading only: the rates need two; ask again in a few seconds';
+export const METRICS_TIMEOUT_NOTE = 'Timed out: the metrics were not read in time; ask again';
+export const metricsNotRunningNote = (file: string): string => `Not running: run ${file}, then ask again`;
+export const metricsNoAccessNote = (cluster: string): string => `No metrics access: run Set up metrics access… on ${cluster} in the Cloud view, then ask again`;
 
 const file = () => z.string().min(1).describe('The file, relative to the workspace folder (or absolute inside it)');
+const METRICS_SHAPE: z.ZodRawShape = {
+	file: z.string().min(1).optional().describe('A pipeline file run locally, relative to the workspace folder (or absolute inside it); give this or pipeline'),
+	pipeline: z.string().min(1).optional().describe('A Redpanda Cloud pipeline id, as cloud_pipelines lists it; give this or file'),
+};
 const READ_ONLY = 'Read-only: it reads what the editor already holds (no run, no network, no prompt).';
 const SHAPE = 'Returns JSON: {schema: 1, ok, tool, data, errors}; a missing state is ok with data.note saying what to do.';
 
@@ -165,6 +214,12 @@ export const FEATURE_TOOLS: readonly FeatureToolSpec[] = [
 		description: `The user's Redpanda Cloud pipelines as the Cloud view last read them (no request is made): per loaded cluster its pipelines' name, id, state and update time, and when the list was read. A pipeline's error text is under data.untrusted. ${READ_ONLY} ${SHAPE}`,
 		shape: {},
 		label: 'Reading Cloud pipelines',
+	},
+	{
+		name: 'metrics',
+		description: `A running pipeline's metrics: give exactly one of file (its local run) or pipeline (a Cloud pipeline id from cloud_pipelines). Per component (slowest first, at most ${MAX_METRIC_ROWS}): its YAML path, label, in/s, out/s, errors/s, p50 and p99 in ms and its share of the pipeline's time; and a summary: the slowest component, the input and output rates, their gap and the components with errors. Reads for a few seconds (two readings) and never runs, deploys or prompts. ${SHAPE}`,
+		shape: METRICS_SHAPE,
+		label: 'Reading metrics',
 	},
 ];
 
@@ -278,6 +333,86 @@ function cloudData(c: CloudData, clip: Clip): Record<string, unknown> {
 	});
 }
 
+/** A figure rounded to `digits` decimals (`null` stays `null`). */
+const rounded = (v: number | null | undefined, digits: number): number | null => {
+	if (v === null || v === undefined || !Number.isFinite(v)) {
+		return null;
+	}
+	const f = 10 ** digits;
+	return Math.round(v * f) / f;
+};
+/** Nanoseconds as milliseconds. */
+const msOf = (ns: number | null | undefined): number | null => rounded(ns === null || ns === undefined ? null : ns / 1e6, 3);
+
+/** Story 8.17: `metrics`' data: a note for a missing state, else the rows slowest first and the summary. */
+function metricsData(m: MetricsData, clip: Clip, fileShown: string): Record<string, unknown> {
+	const unreadable = (note: string, message: string) => ({ note, rows: [], untrusted: untrusted([{ error: clip(message) }]) });
+	switch (m.kind) {
+		case 'notPipeline':
+			return { note: NOT_PIPELINE_NOTE, rows: [] };
+		case 'notRunning':
+			return { note: metricsNotRunningNote(fileShown || 'it'), rows: [] };
+		case 'notServed':
+			return {
+				note: m.cause === 'type'
+					? `Not served: ${clip(m.reason)} Set its \`metrics\` to \`prometheus\` (the default), run it again, then ask again`
+					: `Not served: ${clip(m.reason)}`,
+				rows: [],
+			};
+		case 'cloudNotServed':
+			return unreadable(m.noSeries
+				? `Not served: the Prometheus endpoint of ${clip(m.cluster, 120)} has no series of this pipeline yet (the error is under untrusted); ask again once it runs`
+				: `Not served: the Prometheus endpoint of ${clip(m.cluster, 120)} served no metrics (the error is under untrusted); ask again`, m.message);
+		case 'unreachable':
+			return unreadable('Unreachable: the metrics endpoint could not be read (the error is under untrusted); ask again', m.message);
+		case 'noReading':
+			return { note: METRICS_NO_READING_NOTE, rows: [] };
+		case 'cloudBound':
+			return { note: `Bound to the Cloud: its Pipeline Metrics tab reads Cloud pipeline ${clip(m.pipeline, 120)} on ${clip(m.cluster, 120)}; ask with pipeline ${clip(m.id, 120)}`, rows: [] };
+		case 'notConnected':
+			return { note: NOT_CONNECTED_NOTE, rows: [] };
+		case 'notInCache':
+			return { note: METRICS_NOT_IN_CACHE_NOTE, rows: [] };
+		case 'noEndpoint':
+			return { note: `No Prometheus endpoint: ${clip(m.cluster, 120)} serves none, so its pipelines' metrics can't be read`, rows: [] };
+		case 'noAccess':
+			return { note: metricsNoAccessNote(clip(m.cluster, 120)), rows: [] };
+		case 'refused':
+			return unreadable(`Refused: the Prometheus endpoint of ${clip(m.cluster, 120)} refused its metrics access (the error is under untrusted); run Set up metrics access… again`, m.message);
+		case 'timeout':
+			return { note: METRICS_TIMEOUT_NOTE, rows: [] };
+		case 'metrics':
+			break;
+	}
+	const share = (r: MetricRow) => (r.share === null ? -1 : r.share);
+	// Slowest first (the largest share; the slowest mark first on a tie), else config order (a stable sort).
+	const sorted = [...m.rows].sort((a, b) => share(b) - share(a) || Number(b.slowest) - Number(a.slowest));
+	const rows = sorted.slice(0, MAX_METRIC_ROWS).map((r) => defined({
+		path: clip(r.path, 200), label: clip(r.name, 120), kind: r.kind,
+		inPerSec: rounded(r.inRate, 3), outPerSec: rounded(r.outRate, 3), errorsPerSec: rounded(r.errorRate, 3),
+		p50Ms: msOf(r.p50), p99Ms: msOf(r.p99), share: rounded(r.share, 4),
+		slowest: r.slowest ? true : undefined, hasErrors: r.hasErrors ? true : undefined,
+	}));
+	const s = m.summary;
+	const summary = s ? {
+		slowest: s.slowest ? { name: clip(s.slowest.name, 120), path: clip(s.slowest.path, 200), share: rounded(s.slowest.share, 4), p50Ms: msOf(s.slowest.p50) } : null,
+		inputPerSec: rounded(s.inputRate, 3),
+		outputPerSec: rounded(s.outputRate, 3),
+		gap: s.gap ? { perSec: rounded(s.gap.rate, 3), share: rounded(s.gap.share, 4) } : null,
+		errors: s.errors.map((e) => ({ name: clip(e.name, 120), perSec: rounded(e.rate, 3) })),
+	} : null;
+	return defined({
+		source: m.pipeline ? 'cloud' : 'local',
+		pipeline: m.pipeline ? { name: clip(m.pipeline.name, 120), cluster: clip(m.pipeline.cluster, 120) } : undefined,
+		readAt: iso(m.readAt),
+		intervalMs: m.intervalMs,
+		summary,
+		rows,
+		...(m.rows.length > rows.length ? { truncated: true, totalRows: m.rows.length } : {}),
+		note: s === null ? (m.rows.length === 0 ? METRICS_NO_READING_NOTE : METRICS_ONE_READING_NOTE) : undefined,
+	});
+}
+
 /** A path as the result names it: workspace-relative, `/`-separated (else as given). */
 function shown(abs: string, ctx: FeatureToolContext): string {
 	const rel = path.relative(ctx.workspace, abs);
@@ -294,7 +429,24 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 	const clip: Clip = (text, max) => clipText(ctx.mask(text), max);
 	let abs = '';
 	let fileShown = '';
-	if (tool !== 'cloud_pipelines') {
+	let pipelineId: string | undefined;
+	if (tool === 'metrics') {
+		// Story 8.17: exactly one of `file` and `pipeline`.
+		const f = input?.file;
+		const p = input?.pipeline;
+		// A blank string is not given.
+		const given = (v: unknown) => v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '');
+		if (given(f) === given(p)) {
+			return usageResult(tool, given(f) ? 'give file or pipeline, not both' : 'a file or pipeline argument is missing', ctx);
+		}
+		if (given(p)) {
+			if (typeof p !== 'string') {
+				return usageResult(tool, 'pipeline is not a string', ctx);
+			}
+			pipelineId = p.trim();
+		}
+	}
+	if (tool !== 'cloud_pipelines' && pipelineId === undefined) {
 		const p = input?.file;
 		if (typeof p !== 'string' || p === '') {
 			return usageResult(tool, 'a file argument is missing', ctx);
@@ -331,6 +483,11 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 			case 'cloud_pipelines':
 				data = cloudData(await ctx.features.cloudPipelines(), clip);
 				break;
+			case 'metrics':
+				data = pipelineId !== undefined
+					? { pipelineId: clip(pipelineId, 120), ...metricsData(await ctx.features.metrics({ kind: 'pipeline', id: pipelineId }), clip, '') }
+					: { file: fileShown, ...metricsData(await ctx.features.metrics({ kind: 'file', file: abs }), clip, fileShown) };
+				break;
 		}
 	} catch (err) {
 		return usageResult(tool, `the data could not be read: ${clip(err instanceof Error ? err.message : String(err), 300)}`, ctx, fileShown || null);
@@ -361,7 +518,8 @@ export function featureSummary(tool: FeatureToolName, output: string): string | 
 	const data = (env.data && typeof env.data === 'object' ? env.data : {}) as Record<string, unknown>;
 	const num = (v: unknown) => (typeof v === 'number' ? v : 0);
 	const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
-	if (typeof data.note === 'string' && (tool !== 'pipeline_model' || len(data.nodes) === 0) && (tool !== 'cloud_pipelines' || len(data.clusters) === 0)) {
+	if (typeof data.note === 'string' && (tool !== 'pipeline_model' || len(data.nodes) === 0) && (tool !== 'cloud_pipelines' || len(data.clusters) === 0)
+		&& (tool !== 'metrics' || len(data.rows) === 0)) {
 		return data.note.split(':')[0];
 	}
 	switch (tool) {
@@ -382,5 +540,15 @@ export function featureSummary(tool: FeatureToolName, output: string): string | 
 		}
 		case 'cloud_pipelines':
 			return countOf(num(data.pipelines), 'pipeline', 'pipelines');
+		case 'metrics': {
+			// Story 8.17: "slowest: <name>"; no slowest known yet: the rows.
+			const summary = (data.summary && typeof data.summary === 'object' ? data.summary : {}) as { slowest?: { name?: unknown } | null };
+			const name = summary.slowest?.name;
+			if (typeof name === 'string') {
+				return `slowest: ${name}`;
+			}
+			// No slowest yet (one reading): the note's first clause.
+			return typeof data.note === 'string' ? data.note.split(':')[0] : countOf(typeof data.totalRows === 'number' ? data.totalRows : len(data.rows), 'component', 'components');
+		}
 	}
 }
