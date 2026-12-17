@@ -10,7 +10,7 @@
 //   - an in-process tool server, `rpcn`, with `alwaysLoad`; story 8.4: its eight `rpcn_*` tools
 //     (`rpcnTools.ts`) run the run's skill's `rpcn_check.py` with the agent's environment, and the prompt
 //     tells the agent to prefer them to the shell form; story 8.8: with `features`, its four read-only
-//     feature tools (`featureTools.ts`) too (story 8.17: and `metrics`);
+//     feature tools (`featureTools.ts`) too (story 8.17: and `metrics`; story 8.18: and `log_errors`);
 //   - a PreToolUse hook and `canUseTool` over the same rules (`rules.ts`, `decide`); each
 //     `AskUserQuestion` becomes a `question` event and waits for `answer`, any other call that asks an
 //     `approval` event (with its session key) that waits for `approve`; story 8.5: a call whose session

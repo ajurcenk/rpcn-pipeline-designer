@@ -201,7 +201,7 @@ export interface AssistantHostConfig {
 	readonly mask?: (text: string) => string;
 	/**
 	 * Story 8.8: the read-only feature tools' data (the graph model, Problems, environment variable names, the
-	 * Cloud view's cache), plain data the vscode glue reads. Story 8.17: and the metrics. Absent: those tools are not offered.
+	 * Cloud view's cache), plain data the vscode glue reads. Story 8.17: and the metrics; story 8.18: and the recent log errors. Absent: those tools are not offered.
 	 */
 	readonly features?: FeatureData;
 }

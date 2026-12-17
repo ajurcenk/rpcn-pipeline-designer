@@ -129,7 +129,7 @@ import { errorText } from '../../shared/errorText';
 import type { LintResult } from '../redpandaConnect/lint';
 import { CloudActions, type PaletteTarget, type PaletteTargetHow, type PipelineAction } from './cloudActions';
 import { CHECK_COLLECTION, CloudDeploy, type OnlyPipeline } from './cloudDeploy';
-import { CloudLogs, FORGET_LOG_ACCESS_COMMAND, type ForgetLogAccessResult, LOG_ACCESS_PREFIX } from './cloudLogs';
+import { CloudLogs, type CloudLogReaderTarget, FORGET_LOG_ACCESS_COMMAND, type ForgetLogAccessResult, LOG_ACCESS_PREFIX } from './cloudLogs';
 import {
 	CloudMetricsAccess, type CloudMetricsTarget, FORGET_METRICS_ACCESS_COMMAND, type ForgetMetricsAccessResult, METRICS_ACCESS_PREFIX, type MetricsAccessResult, SET_UP_METRICS_ACCESS_COMMAND,
 	SHOW_CLOUD_METRICS_COMMAND, type ShowMetricsNode, type ShowMetricsResult,
@@ -1429,6 +1429,35 @@ export class CloudView implements vscode.TreeDataProvider<CloudNode>, vscode.Dis
 				kind: 'ok', clusterId: cluster.id, cluster: clusterName, pipeline: this.mask(pipeline.displayName), configYaml: pipeline.configYaml, source,
 				mask: (text) => this.metricsAccess.maskError(text),
 			};
+		}
+		return { kind: 'notInCache' };
+	}
+
+	/**
+	 * Story 8.18: the assistant's `log_errors` of a Cloud pipeline: the pipeline the view's cache holds under
+	 * `pipelineId` (any loaded cluster) and a reader of its cluster's log with the access held now. Read-only:
+	 * nothing is requested, loaded, prompted, set up or shown; no secret storage is read; names masked.
+	 */
+	cloudLogReaderOf(pipelineId: string): CloudLogReaderTarget {
+		if (!this.account) {
+			return { kind: 'notConnected' };
+		}
+		for (const [clusterId, loaded] of this.pipelines) {
+			const pipeline = loaded.kind === 'ok' ? loaded.value.find((p) => p.id === pipelineId) : undefined;
+			const cluster = pipeline ? this.clusterById(clusterId) : undefined;
+			if (!pipeline || !cluster) {
+				continue;
+			}
+			const clusterName = this.mask(cluster.name);
+			const notSupported = this.logAccess.notSupportedMessage();
+			if (notSupported) {
+				return { kind: 'notSupported', message: notSupported };
+			}
+			const held = this.logAccess.readerFor(cluster);
+			if (!held) {
+				return { kind: 'noAccess', cluster: clusterName };
+			}
+			return { kind: 'ok', cluster: clusterName, pipeline: this.mask(pipeline.displayName), ...held };
 		}
 		return { kind: 'notInCache' };
 	}

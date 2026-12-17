@@ -47,7 +47,11 @@ import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
 import { RPCN_TOOL_NAMES } from '../../../adapters/assistant/rpcnTools';
 import { FEATURE_TOOL_NAMES } from '../../../adapters/assistant/featureTools';
-import { CONNECT_COMMAND, metricsAccessKey, SHOW_CLOUD_METRICS_COMMAND } from '../../../adapters/vscode/cloudView';
+import { CONNECT_COMMAND, logAccessKey, metricsAccessKey, SHOW_CLOUD_METRICS_COMMAND } from '../../../adapters/vscode/cloudView';
+import { FakeLogs } from '../../helpers/fakeLogs';
+import { assistantFeatures } from '../../../adapters/vscode/assistantFeatures';
+import type { CloudLogReaderTarget } from '../../../adapters/vscode/cloudLogs';
+import type { LogRangeEnd, LogReader, LogRecord } from '../../../adapters/logs/logReader';
 import { CONFIG_TAG } from '../../../adapters/cloud/dataPlane';
 import { cloudMetricsBody, FakeCloud, type FakePipeline } from '../../helpers/fakeCloud';
 import { connectText, FakeMetrics } from '../../helpers/fakeMetrics';
@@ -4310,6 +4314,315 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				await fake.stop();
 				fs.rmSync(file, { force: true });
 			}
+		});
+
+		type LogErrorsSent = { time?: string; level: string; path?: string; message: string };
+		const errorItems = (data: Record<string, unknown>) => (data.untrusted as { note: string; items: LogErrorsSent[] }).items;
+
+		test('story 8.18 OFFERED, ARGS, L_LOCAL, L_IDLE and LEAK (fake model, a fake run): log_errors beside the five; the run\'s error lines newest first; no card; the key, a run secret and the home folder masked', async () => {
+			const RUN_SECRET = 'run-secret-8-18-Tq5Wz';
+			const lines = [
+				'time="2026-12-17T10:00:00Z" level=info msg="Input type generate is now active" @service=redpanda-connect path=root.input',
+				`time="2026-12-17T10:00:01Z" level=error msg="first failure ${RUN_SECRET}" @service=redpanda-connect path=root.pipeline.processors.0`,
+				'time="2026-12-17T10:00:02Z" level=info msg="still going" @service=redpanda-connect',
+				`time="2026-12-17T10:00:03Z" level=error msg="second failure ${KEY} in ${os.homedir()}/x" @service=redpanda-connect path=root.output`,
+				'{"time":"2026-12-17T10:00:04Z","level":"ERROR","msg":"json failure","label":"j"}',
+				'time="2026-12-17T10:00:05Z" level=info msg="done for now" @service=redpanda-connect',
+			];
+			const run = [`trap 'exit 0' INT`, ...lines.map((l) => `printf '%s\\n' '${l.replace(/'/g, `'\\''`)}'`), 'while :; do sleep 0.05; done'].join('\n');
+			const names = ['le-live.yaml', 'le-idle.yaml'];
+			const uris = names.map((n) => vscode.Uri.file(path.join(ws, n)));
+			await withTestingBinary(async () => {
+				try {
+					// A secret value the window holds: masked in the run's lines.
+					assert.ok(await api().secrets!.set(undefined, 'SECRET_8_18', RUN_SECRET));
+					fs.writeFileSync(uris[0].fsPath, METRICS_CONFIG);
+					fs.writeFileSync(uris[1].fsPath, METRICS_CONFIG);
+					const doc = await vscode.workspace.openTextDocument(uris[0]);
+					assert.ok(await waitFor(() => api().detection.isDetected(doc.uri), 5_000), 'detected');
+					await vscode.commands.executeCommand('redpandaConnect.run', uris[0]);
+					assert.ok(await waitFor(() => api().run.phaseOf(uris[0]) === 'running' && (api().run.outputOf(uris[0]) ?? '').includes('done for now'), 15_000),
+						`it runs: ${api().run.outputOf(uris[0])}`);
+					fakeApi.turns = [
+						{ tool: 'mcp__rpcn__log_errors', input: { file: 'le-live.yaml' } },
+						{ tool: 'mcp__rpcn__log_errors', input: { file: 'le-idle.yaml' } },
+						{ tool: 'mcp__rpcn__log_errors', input: { file: 'le-live.yaml', pipeline: 'd0000000000000000001' } },
+						{ tool: 'mcp__rpcn__log_errors', input: {} },
+						{ tool: 'mcp__rpcn__log_errors', input: { pipeline: ' ' } },
+						{ tool: 'mcp__rpcn__log_errors', input: { pipeline: 'd0000000000000000001', minutes: 0 } },
+					];
+					assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+					const first = JSON.parse(fakeApi.mainCalls[0].body) as { tools?: { name?: string }[] };
+					const offered = (first.tools ?? []).map((t) => t.name);
+					assert.deepStrictEqual([...FEATURE_TOOL_NAMES].filter((n) => !offered.includes(n)), [], JSON.stringify(offered));
+					assert.ok(offered.includes('mcp__rpcn__log_errors') && FEATURE_TOOL_NAMES.length === 6, 'log_errors offered beside the five');
+					assert.deepStrictEqual(cards, [], 'no approval card');
+
+					// L_LOCAL: 3 items newest first; outside untrusted: the counts, running, readAt.
+					const text = sentText(toolUseId(0));
+					const live = sentJson(toolUseId(0));
+					assert.deepStrictEqual([live.ok, live.tool, live.data.file, live.data.source, live.data.running, live.data.errors, live.data.total], [true, 'log_errors', 'le-live.yaml', 'local', true, 3, 3], text);
+					const items = errorItems(live.data);
+					assert.deepStrictEqual(items.map((i) => [i.time, i.level, i.path]), [
+						['2026-12-17T10:00:04.000Z', 'ERROR', 'j'], ['2026-12-17T10:00:03.000Z', 'ERROR', 'root.output'], ['2026-12-17T10:00:01.000Z', 'ERROR', 'root.pipeline.processors.0'],
+					], text);
+					assert.strictEqual(items[0].message, 'json failure');
+					assert.ok(items[2].message.startsWith('first failure ') && !items[2].message.includes(RUN_SECRET), items[2].message);
+					assert.ok(items[1].message.startsWith('second failure ') && items[1].message.includes(CREDENTIAL_MASK), items[1].message);
+					assert.ok(typeof live.data.readAt === 'string' && !Number.isNaN(Date.parse(live.data.readAt)), 'readAt');
+					assert.deepStrictEqual(rowOf(toolUseId(0)), ['Reading recent log errors', '3 errors', 'ok']);
+					// LEAK: the key and the home folder masked.
+					assert.ok(!text.includes(KEY) && !text.includes(RUN_SECRET) && !text.includes(os.homedir() + path.sep), text);
+					assert.ok(!JSON.stringify(view().posted).includes(KEY), 'nor in the view');
+
+					// L_IDLE: never run.
+					const idle = sentJson(toolUseId(1));
+					assert.deepStrictEqual([idle.ok, idle.data.note], [true, 'Not run this session: run le-idle.yaml, then ask again']);
+					assert.deepStrictEqual(rowOf(toolUseId(1)), ['Reading recent log errors', 'Not run this session', 'ok']);
+
+					// ARGS: a usage envelope each, isError.
+					const usage = [2, 3, 4, 5].map((i) => [fakeApi.results.get(toolUseId(i))?.isError, sentJson(toolUseId(i)).errors[0]?.message]);
+					assert.deepStrictEqual(usage, [
+						[true, 'give file or pipeline, not both'], [true, 'a file or pipeline argument is missing'], [true, 'a file or pipeline argument is missing'],
+						[true, 'minutes must be an integer from 1 to 1440'],
+					], JSON.stringify(usage));
+				} finally {
+					await api().secrets!.remove(undefined, 'SECRET_8_18');
+					// The set declared the name in the user settings (shared with the multiroot run): undeclared too.
+					await vscode.workspace.getConfiguration('redpandaConnect').update('secretEnv', undefined, vscode.ConfigurationTarget.Global);
+					for (const uri of uris) {
+						if (api().run.portOf(uri) !== undefined || api().run.phaseOf(uri) === 'running') {
+							await vscode.commands.executeCommand('redpandaConnect.stop', uri);
+							await waitFor(() => api().run.phaseOf(uri) === 'exited', 15_000);
+						}
+						fs.rmSync(uri.fsPath, { force: true });
+					}
+					vscode.window.terminals.filter((t) => t.name.startsWith('Redpanda Connect: ')).forEach((t) => t.dispose());
+					await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+					await vscode.commands.executeCommand('workbench.action.closePanel');
+				}
+			}, run);
+		});
+
+		test('story 8.18 L_CLOUD, L_CAP, L_NO_ACCESS, NOT_IN_CACHE, L_REFUSED and LEAK (fake model, FakeCloud, FakeLogs): the pipeline\'s ERROR records newest first; notes with no prompt; every reader closed; the password and the key masked', async () => {
+			const cloud = api().cloud!;
+			const CLIENT_ID = 'fake-client-id-8-18';
+			const CLIENT_SECRET = 'fake-client-secret-8-18-Qm4';
+			const USERNAME = 'logs-reader';
+			const PASSWORD = 'log-password-8-18-Vx3k';
+			const VILNIUS = 'cvilnius0000000000ab';
+			const BYOC = 'cbyoc000000000000bbc';
+			const A = 'd5orders000000000011';
+			const OTHER = 'd5others000000000012';
+			const B = 'd5clicks000000000013';
+			const pipelineOf = (id: string, name: string): FakePipeline => ({
+				id, display_name: name, description: '', config_yaml: 'input:\n  generate:\n    mapping: root = 1\noutput:\n  drop: {}\n',
+				resources: { cpu_shares: '100m', memory_shares: '400M' }, tags: {}, state: 'STATE_RUNNING', sequence: [],
+			});
+			const fake = new FakeCloud({
+				clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, clientName: 'assistant-bot',
+				clusters: [
+					{
+						id: VILNIUS, name: 'rpc-vilnius', type: 'TYPE_DEDICATED', cloudProvider: 'CLOUD_PROVIDER_AWS', region: 'us-east-2', connectVersion: '4.118.0',
+						seedBrokers: ['seed-0.vilnius.example:9092'], pipelines: [pipelineOf(A, 'orders'), pipelineOf(OTHER, 'others')],
+					},
+					{
+						id: BYOC, name: 'byoc-eu', type: 'TYPE_BYOC', cloudProvider: 'CLOUD_PROVIDER_GCP', region: 'europe-west1', connectVersion: '4.118.0',
+						seedBrokers: ['seed-0.byoc.example:9092'], pipelines: [pipelineOf(B, 'clicks')],
+					},
+				],
+			});
+			const topic = new FakeLogs({ username: USERNAME, password: PASSWORD });
+			/** A record of pipeline `id` at `ago` ms before now. */
+			const rec = (id: string, level: string, message: string, ago: number, extra: Record<string, unknown> = {}) => ({
+				key: id, timestamp: Date.now() - ago,
+				value: { instance_id: `${id}-inst-1`, level, message, path: 'root.pipeline.processors.0', pipeline_id: id, time: new Date(Date.now() - ago).toISOString(), ...extra },
+			});
+			topic.write(
+				// Older than the default 60 minutes.
+				rec(A, 'ERROR', 'a error too old', 2 * 60 * 60_000),
+				rec(A, 'INFO', 'a info 1', 50_000), rec(A, 'ERROR', 'a error 1', 40_000), rec(OTHER, 'ERROR', 'other error 1', 35_000), rec(A, 'INFO', 'a info 2', 30_000),
+				rec(A, 'ERROR', `a error 2 ${PASSWORD} ${KEY}`, 20_000, { path: '/config/connect.yaml', label: 'out' }), rec(A, 'INFO', 'a info 3', 15_000),
+				rec(OTHER, 'ERROR', 'other error 2', 12_000), rec(A, 'INFO', 'a info 4', 10_000), rec(A, 'ERROR', 'a error 3', 5_000), rec(A, 'INFO', 'a info 5', 1_000),
+			);
+			await fake.start();
+			const originalUi = cloud.ui;
+			const originalEndpoints = cloud.endpoints;
+			const originalFolders = cloud.workspaceFolders;
+			const originalReader = cloud.logReader;
+			const shownCloud: string[] = [];
+			const inputs: (string | undefined)[] = [];
+			const allClosed = () => topic.ranges.every((r) => r.signal.aborted) && topic.logStartSignals.every((sg) => sg.aborted);
+			try {
+				cloud.logReader = topic.factory;
+				cloud.endpoints = { authUrl: fake.url, controlPlaneUrl: fake.url, requireHttps: false };
+				cloud.workspaceFolders = () => [{ name: 'ws', path: ws }];
+				cloud.ui = {
+					...originalUi,
+					input: async (o) => {
+						shownCloud.push(o.title ?? o.prompt ?? '');
+						return inputs.shift();
+					},
+					error: async (m) => {
+						shownCloud.push(m);
+						return undefined;
+					},
+					info: async (m) => {
+						shownCloud.push(m);
+						return undefined;
+					},
+					progress: async (_title, task) => task(() => undefined),
+				};
+				inputs.push(CLIENT_ID, CLIENT_SECRET);
+				assert.strictEqual(await vscode.commands.executeCommand(CONNECT_COMMAND), true);
+				await cloud.storeAsAnotherWindow(logAccessKey(VILNIUS), JSON.stringify({ username: USERNAME, password: PASSWORD, mechanism: 'SCRAM-SHA-256' }));
+				await cloud.refresh({ kind: 'cluster', id: VILNIUS });
+				await cloud.refresh({ kind: 'cluster', id: BYOC });
+				assert.ok(await waitFor(() => cloud.items().some((i) => i.node.kind === 'pipeline' && i.node.id === A && i.contextValue.includes(' logs')), 5_000), 'the log access is held');
+				assert.ok(await waitFor(() => cloud.items().some((i) => i.node.kind === 'pipeline' && i.node.id === B), 5_000), 'B is in the cache');
+				shownCloud.length = 0;
+				await view().newConversation();
+				fakeApi.reset();
+				fakeApi.turns = [
+					{ tool: 'mcp__rpcn__log_errors', input: { pipeline: A } },
+					{ tool: 'mcp__rpcn__log_errors', input: { pipeline: B } },
+					{ tool: 'mcp__rpcn__log_errors', input: { pipeline: 'nope' } },
+				];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards, [], 'no approval card');
+
+				// L_CLOUD: A's 3 ERROR records of the last hour, newest first; not OTHER's, not the INFO ones.
+				const text = sentText(toolUseId(0));
+				const data = (JSON.parse(text) as FeatureEnvelope).data;
+				assert.deepStrictEqual([data.pipelineId, data.source, data.minutes, data.errors, (data.pipeline as { cluster: string }).cluster], [A, 'cloud', 60, 3, 'rpc-vilnius'], text);
+				const items = errorItems(data);
+				assert.deepStrictEqual(items.map((i) => i.message.split(' ').slice(0, 3).join(' ')), ['a error 3', 'a error 2', 'a error 1'], text);
+				assert.ok(items.every((i) => i.level === 'ERROR' && typeof i.time === 'string'), text);
+				// The component path when the record names one (a config file's path is not one: the label then).
+				assert.deepStrictEqual(items.map((i) => i.path), ['root.pipeline.processors.0', 'out', 'root.pipeline.processors.0'], text);
+				assert.deepStrictEqual(rowOf(toolUseId(0)), ['Reading recent log errors', '3 errors', 'ok']);
+				// LEAK: the log password and the key masked.
+				assert.ok(!text.includes(PASSWORD) && !text.includes(KEY) && text.includes(CREDENTIAL_MASK), text);
+				assert.ok(!JSON.stringify(view().posted).includes(PASSWORD) && !JSON.stringify(view().posted).includes(KEY), 'nor in the view');
+				// The reader closed.
+				assert.ok(topic.ranges.length > 0 && allClosed(), 'every read aborted');
+				assert.ok(topic.targets.every((t) => t.brokers[0] === 'seed-0.vilnius.example:9092'), 'no reader of byoc-eu');
+
+				// L_NO_ACCESS: the note, no prompt, no reader made.
+				const noAccess = sentJson(toolUseId(1));
+				assert.deepStrictEqual([noAccess.ok, noAccess.data.note], [true, 'No log access: run Set up log access… on byoc-eu in the Cloud view, then ask again']);
+				assert.deepStrictEqual(rowOf(toolUseId(1)), ['Reading recent log errors', 'No log access', 'ok']);
+				// NOT_IN_CACHE.
+				const nope = sentJson(toolUseId(2));
+				assert.ok(String(nope.data.note).startsWith('Not in the Cloud view\'s list: expand its cluster in the Cloud view'), String(nope.data.note));
+				assert.strictEqual(topic.targets.length, 1, 'one reader made in all');
+				assert.deepStrictEqual(shownCloud, [], 'no prompt or message');
+
+				// L_CAP: 25 more ERROR records: 20, truncated; minutes passed on.
+				topic.write(...Array.from({ length: 25 }, (_, i) => rec(A, 'ERROR', `burst ${i}`, 900 - i * 10)));
+				await view().newConversation();
+				fakeApi.reset();
+				fakeApi.turns = [{ tool: 'mcp__rpcn__log_errors', input: { pipeline: A, minutes: 5 } }];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				const capped = sentJson(toolUseId(0));
+				assert.deepStrictEqual([capped.data.minutes, capped.data.errors, capped.data.truncated, errorItems(capped.data)[0].message], [5, 20, true, 'burst 24'], sentText(toolUseId(0)));
+				assert.deepStrictEqual(rowOf(toolUseId(0)), ['Reading recent log errors', '20+ errors', 'ok']);
+				assert.ok(allClosed(), 'every read aborted');
+
+				// L_REFUSED: the sign-in refused: ok, the masked error text under untrusted; the reader closed.
+				topic.password = 'changed-elsewhere';
+				topic.signInMessage = `SASL authentication failed for ${USERNAME} (${PASSWORD})`;
+				await view().newConversation();
+				fakeApi.reset();
+				fakeApi.turns = [{ tool: 'mcp__rpcn__log_errors', input: { pipeline: A } }];
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				const refusedText = sentText(toolUseId(0));
+				const refused = sentJson(toolUseId(0));
+				assert.ok(!fakeApi.results.get(toolUseId(0))?.isError, 'not an error');
+				assert.ok(refused.ok && String(refused.data.note).startsWith('Sign-in refused: rpc-vilnius refused its log access'), refusedText);
+				assert.ok(JSON.stringify(refused.data.untrusted).includes('SASL authentication failed') && !refusedText.includes(PASSWORD), refusedText);
+				assert.deepStrictEqual(rowOf(toolUseId(0)), ['Reading recent log errors', 'Sign-in refused', 'ok']);
+				assert.ok(allClosed(), 'the reader closed');
+				assert.deepStrictEqual(shownCloud, [], 'no prompt or message');
+			} finally {
+				await cloud.storeAsAnotherWindow(logAccessKey(VILNIUS), undefined);
+				await cloud.disconnect();
+				await new Promise((r) => setTimeout(r, 500));
+				cloud.logReader = originalReader;
+				cloud.ui = originalUi;
+				cloud.endpoints = originalEndpoints;
+				cloud.workspaceFolders = originalFolders;
+				await fake.stop();
+			}
+		});
+
+		test('story 8.18 the port (assistantFeatures, a fake reader): TIMEOUT, READ_ERROR, partitions not read, a later license_org masked, a closed run terminal; each reader\'s signal aborted', async () => {
+			const signals: AbortSignal[] = [];
+			let current: CloudLogReaderTarget = { kind: 'notConnected' };
+			let phase: 'running' | 'exited' | undefined;
+			const port = assistantFeatures({
+				detection: { isDetected: () => false, has: () => false },
+				catalogue: () => undefined,
+				environment: { modelFor: () => { throw new Error('not used'); } },
+				cloud: { cachedPipelines: () => ({ kind: 'notConnected' }), cloudMetricsSourceOf: () => ({ kind: 'notConnected' }), cloudLogReaderOf: () => current },
+				metrics: {} as never,
+				run: { outputOf: () => undefined, phaseOf: () => phase },
+				logErrorsWaitMs: () => 300,
+			});
+			const end = (extra: Partial<LogRangeEnd> = {}): LogRangeEnd => ({ start: new Map([[0, 0]]), next: new Map([[0, 0]]), ...extra });
+			const readerWith = (range: LogReader['range']): CloudLogReaderTarget => ({
+				kind: 'ok', cluster: 'rpc-vilnius', pipeline: 'orders', mask: (t) => t, exact: [], maskError: (t) => t,
+				reader: {
+					test: async () => undefined, tail: async () => undefined, timeBefore: async () => undefined, retentionMs: async () => undefined,
+					logStart: async (signal) => {
+						signals.push(signal);
+						return new Map([[0, 0]]);
+					},
+					range: (...args) => {
+						signals.push(args[4]);
+						return range(...args);
+					},
+				},
+			});
+			const P = 'd5orders000000000021';
+
+			// TIMEOUT: a range that hangs until its signal aborts: timed out, the signal aborted.
+			current = readerWith((_id, _from, _to, _on, signal) => new Promise<LogRangeEnd>((resolve) => signal.addEventListener('abort', () => resolve(end({ start: new Map([[0, 5]]) })))));
+			const started = Date.now();
+			const late = await port.logErrors({ kind: 'pipeline', id: P, minutes: 60 });
+			assert.ok(late.kind === 'errors' && late.timedOut === true && late.items.length === 0, JSON.stringify(late));
+			assert.ok(Date.now() - started < 5_000, 'stopped at the limit');
+			assert.ok(signals.length >= 2 && signals.every((sg) => sg.aborted), 'aborted');
+
+			// READ_ERROR: a connection LogReadError: readError with its text; the signal aborted.
+			signals.length = 0;
+			current = readerWith(async () => { throw Object.assign(new Error('Connection closed by the broker (ECONNRESET)'), { name: 'LogReadError', kind: 'connection' }); });
+			const failed = await port.logErrors({ kind: 'pipeline', id: P, minutes: 60 });
+			assert.deepStrictEqual(failed, { kind: 'readError', cluster: 'rpc-vilnius', message: 'Connection closed by the broker (ECONNRESET)' });
+			assert.ok(signals.length >= 2 && signals.every((sg) => sg.aborted), 'aborted');
+
+			// Partitions given up are said; a license_org first seen in a later record is masked in an earlier error.
+			signals.length = 0;
+			const ORG = 'acme-org-8-18';
+			const record = (offset: number, value: Record<string, unknown>): LogRecord => ({ partition: 0, offset, timestamp: Date.now() - 10_000 + offset, key: P, value: JSON.stringify(value) });
+			current = readerWith(async (_id, _from, _to, onRecords) => {
+				onRecords([record(0, { level: 'ERROR', message: `licensed to ${ORG}` })], new Map([[0, 1]]));
+				onRecords([record(1, { level: 'INFO', message: 'later', license_org: ORG })], new Map([[0, 2]]));
+				return end({ stalled: [1], leaderless: [2] });
+			});
+			const read = await port.logErrors({ kind: 'pipeline', id: P, minutes: 60 });
+			assert.ok(read.kind === 'errors', JSON.stringify(read));
+			assert.deepStrictEqual(read.partitionsNotRead, [1, 2]);
+			assert.strictEqual(read.items.length, 1);
+			assert.ok(!read.items[0].message.includes(ORG) && read.items[0].message.includes(CREDENTIAL_MASK), read.items[0].message);
+			assert.ok(signals.every((sg) => sg.aborted), 'aborted');
+
+			// A run whose terminal was closed: its own state; never run: notRun.
+			const file = path.join(ws, 'le-closed.yaml');
+			phase = 'exited';
+			assert.deepStrictEqual(await port.logErrors({ kind: 'file', file }), { kind: 'terminalClosed' });
+			phase = undefined;
+			assert.deepStrictEqual(await port.logErrors({ kind: 'file', file }), { kind: 'notRun' });
 		});
 
 		/** Story 8.7: a fake binary whose lint flags a `nope:` line in the linted file (rpcn_check's `<file>(line,col) message` form), else lints clean. */

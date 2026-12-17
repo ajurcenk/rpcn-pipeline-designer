@@ -12,7 +12,12 @@
 //     `LOCAL_METRICS_WAIT_MS`, and disposed in a `finally` (a feed bound to a Cloud pipeline is not touched:
 //     never subscribed, never bound); a Cloud pipeline through its own source (`cloudMetricsSourceOf`, the access
 //     held now), read twice the Cloud floor apart within `CLOUD_METRICS_WAIT_MS`, on the model of its deployed
-//     config. No tab's feed or binding changes; no prompt.
+//     config. No tab's feed or binding changes; no prompt;
+//   - story 8.18, log errors: a file's local run through `RunController.outputOf` (its last 64 KiB, running or
+//     stopped; `runLogErrors`), masked with the run's secret values; a Cloud pipeline through a reader of its
+//     cluster's log with the access held now (`cloudLogReaderOf`), read in windows newest first over the last
+//     `minutes` until more than `MAX_LOG_ERRORS` of the pipeline's ERROR records are found, the log's start or
+//     `LOG_ERRORS_WAIT_MS`, its signal aborted in a `finally` (so its client is closed). No prompt, no set-up.
 
 import * as fs from 'fs';
 import * as vscode from 'vscode';
@@ -20,12 +25,25 @@ import { detect } from '../../core/detection';
 import { buildPipelineModel, componentPaths } from '../../core/graph';
 import { compactReading, figures, MAX_WINDOW_MS, metricRows, metricsSummary } from '../../core/metrics';
 import { errorText } from '../../shared/errorText';
+import type { LogRow } from '../../shared/logsProtocol';
+import { runLogErrors } from '../../core/runLogErrors';
+import { levelOf } from '../logs/filter';
+import { atLogStart } from '../logs/history';
+import { isLogReadError } from '../logs/logReader';
+import type { LogRecord } from '../logs/logReader';
+import { isPipelineRecord, licenseOrgOf, toLogRow } from '../logs/records';
+import { activeSecretValues } from '../redpandaConnect/secretEnv';
 import { isMetricsReadError } from '../metrics/source';
+import type { CloudLogReaderTarget } from './cloudLogs';
+import type { RunController } from './run';
 import type { CloudMetricsTarget } from './cloudMetrics';
 import type { MetricsFeeds, MetricsUpdate } from './metricsFeed';
 import type { ComponentCatalog } from '../../core/catalogue';
 import { parseYaml, type ParsedYaml } from '../../core/yamlPath';
-import type { CloudData, EnvData, FeatureData, FeatureEnvName, FeatureProblem, MetricsData, ModelData, ProblemSeverity } from '../assistant/featureTools';
+import {
+	type CloudData, type EnvData, type FeatureData, type FeatureEnvName, type FeatureLogError, type FeatureProblem, type LogErrorsData, MAX_LOG_ERRORS, type MetricsData,
+	type ModelData, type ProblemSeverity,
+} from '../assistant/featureTools';
 import type { EnvironmentModel } from './environmentModel';
 import { parsedDocument } from './parseCache';
 
@@ -33,7 +51,16 @@ export interface AssistantFeaturesOptions {
 	readonly detection: { isDetected(uri: vscode.Uri): boolean; has(uri: vscode.Uri): boolean };
 	readonly catalogue: () => ComponentCatalog | undefined;
 	readonly environment: { modelFor(uri: vscode.Uri): EnvironmentModel };
-	readonly cloud: { cachedPipelines(): CloudData; cloudMetricsSourceOf(pipelineId: string): CloudMetricsTarget };
+	readonly cloud: {
+		cachedPipelines(): CloudData;
+		cloudMetricsSourceOf(pipelineId: string): CloudMetricsTarget;
+		/** Story 8.18: a reader of a Cloud pipeline's log with the access held now. */
+		cloudLogReaderOf(pipelineId: string): CloudLogReaderTarget;
+	};
+	/** Story 8.18: the local runs' output and phase. */
+	readonly run: Pick<RunController, 'outputOf' | 'phaseOf'>;
+	/** Story 8.18: how long a Cloud log read may take in all (default `LOG_ERRORS_WAIT_MS`; the test seam). */
+	readonly logErrorsWaitMs?: () => number;
 	/** Story 8.17: the files' metrics feeds (a local run's figures; the Cloud floor per cluster). */
 	readonly metrics: Pick<MetricsFeeds, 'subscribe' | 'feedOf' | 'configOf' | 'lastCloudReadOf' | 'cloudReadStarted' | 'cloudTiming'>;
 	/** Story 8.17: the time between a Cloud pipeline's two reads (default: the feeds' Cloud floor, 5 s; the test seam). */
@@ -46,6 +73,16 @@ export interface AssistantFeaturesOptions {
 export const LOCAL_METRICS_WAIT_MS = 6_000;
 /** Story 8.17: how long a Cloud pipeline's two reads may take in all. */
 export const CLOUD_METRICS_WAIT_MS = 15_000;
+
+/** Story 8.18: how long a Cloud pipeline's log read may take in all. */
+export const LOG_ERRORS_WAIT_MS = 20_000;
+/** Story 8.18: the window of the log read at a time, newest first. */
+export const LOG_ERRORS_WINDOW_MS = 60 * 60_000;
+
+/** A recognisable error level in a record's JSON text (a cheap check before the record is shaped). */
+const ERROR_LEVEL_TEXT = /"level"\s*:\s*"\s*(error|fatal|panic|critical)\s*"/i;
+/** A component path as Redpanda Connect logs it (`root.pipeline.processors.0`), not a config file's. */
+const COMPONENT_PATH = /^root(\.|\[|$)/;
 
 /** Waits `ms`, or less when `signal` aborts. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -146,7 +183,121 @@ export function assistantFeatures(options: AssistantFeaturesOptions): FeatureDat
 			}
 			return localMetrics(vscode.Uri.file(target.file));
 		},
+		logErrors: async (target): Promise<LogErrorsData> => (target.kind === 'pipeline' ? cloudLogErrors(target.id, target.minutes) : localLogErrors(target.file)),
 	};
+
+	/** Story 8.18: the error lines of a file's local run (see the header). */
+	function localLogErrors(file: string): LogErrorsData {
+		const uri = vscode.Uri.file(file);
+		const output = options.run.outputOf(uri);
+		if (output === undefined) {
+			// Ran, but its terminal was closed (its output went with it).
+			return options.run.phaseOf(uri) !== undefined ? { kind: 'terminalClosed' } : { kind: 'notRun' };
+		}
+		const secrets = activeSecretValues();
+		const m = (text: string) => secrets?.mask(text) ?? text;
+		const { items, total } = runLogErrors(output, MAX_LOG_ERRORS);
+		return {
+			kind: 'errors',
+			items: items.map((e) => ({ ...e, level: m(e.level), message: m(e.message), ...(e.path !== undefined ? { path: m(e.path) } : {}) })),
+			total, truncated: total > items.length, running: options.run.phaseOf(uri) === 'running', readAt: Date.now(),
+		};
+	}
+
+	/** Story 8.18: a Cloud pipeline's ERROR records over the last `minutes` (see the header). */
+	async function cloudLogErrors(pipelineId: string, minutes: number): Promise<LogErrorsData> {
+		const target = options.cloud.cloudLogReaderOf(pipelineId);
+		if (target.kind !== 'ok') {
+			return target;
+		}
+		const abort = new AbortController();
+		let timedOut = false;
+		const deadline = setTimeout(() => {
+			timedOut = true;
+			abort.abort();
+		}, options.logErrorsWaitMs?.() ?? LOG_ERRORS_WAIT_MS);
+		const now = Date.now();
+		const since = now - minutes * 60_000;
+		const orgs = new Set<string>();
+		/**
+		 * The error records found, newest first per window, windows newest first; each record once. Kept as
+		 * records and shaped at the end, so a `license_org` first seen later is masked in all of them.
+		 */
+		const found: { readonly record: LogRecord; readonly row: LogRow }[] = [];
+		const seen = new Set<string>();
+		const notRead = new Set<number>();
+		const byTime = (a: { row: LogRow }, b: { row: LogRow }) => b.row.time - a.row.time;
+		try {
+			const first = await target.reader.logStart(abort.signal);
+			let to = now;
+			while (!abort.signal.aborted && to > since && found.length <= MAX_LOG_ERRORS) {
+				const from = Math.max(to - LOG_ERRORS_WINDOW_MS, since);
+				let window: { record: LogRecord; row: LogRow }[] = [];
+				const end = await target.reader.range(pipelineId, from, to, (records) => {
+					for (const r of records) {
+						// The pipeline's records only (the topic holds every pipeline of the cluster).
+						if (!isPipelineRecord(r, pipelineId)) {
+							continue;
+						}
+						if (r.value === null || !ERROR_LEVEL_TEXT.test(r.value)) {
+							// Not shaped, but its license_org is masked in the rows shaped later.
+							const org = licenseOrgOf(r);
+							if (org) {
+								orgs.add(org);
+							}
+							continue;
+						}
+						const id = `${r.partition}:${r.offset}`;
+						if (seen.has(id) || r.timestamp > now || (r.timestamp >= 0 && r.timestamp < since)) {
+							continue;
+						}
+						// Shaped now for its level and time (and its license_org); shaped again at the end.
+						const row = toLogRow(r, target.mask, orgs, target.exact);
+						if (levelOf(row) === 'error') {
+							seen.add(id);
+							window.push({ record: r, row });
+						}
+					}
+					// Only the newest few of a window are kept.
+					if (window.length > 4 * MAX_LOG_ERRORS) {
+						window = window.sort(byTime).slice(0, MAX_LOG_ERRORS + 1);
+					}
+				}, abort.signal);
+				found.push(...window.sort(byTime));
+				// Partitions given up (no records for the reader's time limit, or no leader): said, not taken as no errors.
+				end.stalled?.forEach((p) => notRead.add(p));
+				end.leaderless?.forEach((p) => notRead.add(p));
+				if (atLogStart(end.start, first)) {
+					break;
+				}
+				to = from;
+			}
+		} catch (err) {
+			if (!timedOut) {
+				const message = target.maskError(isLogReadError(err) ? err.message : errorText(err));
+				return isLogReadError(err) && err.kind === 'signIn'
+					? { kind: 'refused', cluster: target.cluster, message }
+					: { kind: 'readError', cluster: target.cluster, message };
+			}
+		} finally {
+			clearTimeout(deadline);
+			// Closes the reader's client (the reader is this call's own).
+			abort.abort();
+		}
+		const items = found.slice(0, MAX_LOG_ERRORS).map(({ record }): FeatureLogError => {
+			// Shaped with every license_org the read saw.
+			const row = toLogRow(record, target.mask, orgs, target.exact);
+			const pathField = row.fields.find(([k]) => k === 'path')?.[1];
+			const label = row.fields.find(([k]) => k === 'label')?.[1];
+			const component = pathField !== undefined && COMPONENT_PATH.test(pathField) ? pathField : label;
+			return { time: row.time, level: row.level, message: row.message, ...(component ? { path: component } : {}) };
+		});
+		return {
+			kind: 'errors', items, truncated: found.length > MAX_LOG_ERRORS, readAt: now, ...(timedOut ? { timedOut: true } : {}),
+			...(notRead.size > 0 ? { partitionsNotRead: [...notRead].sort((a, b) => a - b) } : {}),
+			pipeline: { name: target.pipeline, cluster: target.cluster },
+		};
+	}
 
 	/** Story 8.17: a local run's figures through the file's feed (see the header). */
 	async function localMetrics(uri: vscode.Uri): Promise<MetricsData> {

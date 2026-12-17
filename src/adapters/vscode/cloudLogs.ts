@@ -16,7 +16,7 @@ import * as path from 'path';
 import { errorText } from '../../shared/errorText';
 import type { CloudCluster } from '../cloud/controlPlane';
 import type { CloudPipeline } from '../cloud/dataPlane';
-import { isLogReadError, isSaslMechanism, type LogAccess, LOGS_TOPIC, SASL_MECHANISMS, type SaslMechanism } from '../logs/logReader';
+import { isLogReadError, isSaslMechanism, type LogAccess, type LogReader, LOGS_TOPIC, SASL_MECHANISMS, type SaslMechanism } from '../logs/logReader';
 import { newerVsCodeMessage, nodeSupported } from '../logs/runtime';
 import { setUpRunningText, type LogsShowOptions, type LogSource } from './logsPanel';
 import type { CloudContext, CloudNode, LogAccessResult, ShowLogsResult } from './cloudView';
@@ -49,6 +49,29 @@ const LOGS_NOT_STARTED = { kind: 'notStarted' } as const;
 
 /** How Forget log access ended (the command's result, for tests). */
 export type ForgetLogAccessResult = { readonly kind: 'notStarted' } | { readonly kind: 'forgotten'; readonly clusterId: string };
+
+/**
+ * Story 8.18: a reader of a cluster's log with the access held now (`CloudLogs.readerFor`), for the assistant's
+ * `log_errors`: the Cloud view's mask, the log passwords to mask where a whole value equals one (`exact`), and
+ * the error texts' mask (`maskError`).
+ */
+export interface HeldLogReader {
+	readonly reader: LogReader;
+	readonly mask: (text: string) => string;
+	readonly exact: readonly string[];
+	readonly maskError: (text: string) => string;
+}
+
+/**
+ * Story 8.18: a Cloud pipeline as the assistant's `log_errors` reads it (`CloudView.cloudLogReaderOf`): a reader
+ * with its cluster's log access held now, or why there is none. Texts are masked.
+ */
+export type CloudLogReaderTarget =
+	| { readonly kind: 'notConnected' }
+	| { readonly kind: 'notInCache' }
+	| { readonly kind: 'notSupported'; readonly message: string }
+	| { readonly kind: 'noAccess'; readonly cluster: string }
+	| ({ readonly kind: 'ok'; readonly cluster: string; readonly pipeline: string } & HeldLogReader);
 
 /** Each cluster's log access, Set up log access…, Show logs and the Error notification's way to the log. */
 export class CloudLogs {
@@ -116,6 +139,30 @@ export class CloudLogs {
 	/** Bug 52: a reader's error text: the Cloud view's mask, and the log passwords under 4 characters by substring too. */
 	maskError(text: string): string {
 		return maskCredentials(this.ctx.mask(text), this.passwords(), 1);
+	}
+
+	/**
+	 * Story 8.18: a reader of `cluster`'s log with its access held now, for the assistant's `log_errors`:
+	 * `undefined` with no access held or no Kafka address. No secret-storage read, no prompt, no message,
+	 * no set-up; a new reader each call (never a tab's), whose signal the caller aborts once it is done.
+	 */
+	readerFor(cluster: CloudCluster): HeldLogReader | undefined {
+		const access = this.logAccesses.get(cluster.id);
+		const brokers = cluster.seedBrokers;
+		if (!access || !brokers?.length) {
+			return undefined;
+		}
+		return {
+			reader: this.ctx.logReader({ brokers, access }),
+			mask: (text) => this.ctx.mask(text),
+			exact: this.passwords(),
+			maskError: (text) => this.maskError(text),
+		};
+	}
+
+	/** Story 8.18: whether this VS Code's Node can read the logs (else the message, not shown). */
+	notSupportedMessage(): string | undefined {
+		return nodeSupported(this.ctx.nodeVersion) ? undefined : `${newerVsCodeMessage(this.ctx.nodeVersion)}.`;
 	}
 
 	/**

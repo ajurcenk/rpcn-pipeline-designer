@@ -8,7 +8,11 @@
 //   - story 8.17, `metrics`: a running pipeline's figures, of a local run (`file`) or a Cloud pipeline
 //     (`pipeline`, an id the Cloud view's cache holds): per component its rates, latencies and share, slowest
 //     first (at most `MAX_METRIC_ROWS`), and the summary (the slowest, the input's and output's rates, the gap,
-//     the errors). Figures are numbers (not under `untrusted`); every text is masked.
+//     the errors). Figures are numbers (not under `untrusted`); every text is masked;
+//   - story 8.18, `log_errors`: a pipeline's recent ERROR log lines, of a local run (`file`: its terminal output,
+//     running or stopped) or a Cloud pipeline (`pipeline`, an id the Cloud view's cache holds, over the last
+//     `minutes`): each its time, level, component path and message, newest first (at most `MAX_LOG_ERRORS`),
+//     all under `data.untrusted`.
 // Each result is `{schema: 1, ok, tool, data, errors: []}` (rpcn_check's envelope, with `tool`), masked. A
 // missing state (not connected, nothing loaded, not a pipeline) is `ok: true` with `data.note`, which says
 // what to do; a bad argument (a path outside the workspace, a file that is not there) is 8.4's usage
@@ -124,6 +128,44 @@ export type MetricsData =
 		readonly intervalMs?: number; readonly pipeline?: { readonly name: string; readonly cluster: string };
 	};
 
+/** Story 8.18: what `log_errors` reads: a local run's output of a file (absolute, checked) or a Cloud pipeline's log. */
+export type LogErrorsTarget = { readonly kind: 'file'; readonly file: string } | { readonly kind: 'pipeline'; readonly id: string; readonly minutes: number };
+
+/** Story 8.18: one error log record or line (texts unmasked: the tool masks them). */
+export interface FeatureLogError {
+	/** Milliseconds since the epoch, when known. */
+	readonly time?: number;
+	readonly level: string;
+	/** The component path (or label) the record names. */
+	readonly path?: string;
+	readonly message: string;
+}
+
+/**
+ * Story 8.18: a pipeline's recent errors, or why there are none. `errors`: newest first (at most
+ * `MAX_LOG_ERRORS` used), `truncated` when there were more; local: whether it runs now and how many error
+ * lines its output holds; Cloud: the pipeline's name and cluster, and `timedOut` when the read stopped at its
+ * time limit.
+ */
+export type LogErrorsData =
+	| { readonly kind: 'notRun' }
+	/** It ran this session, but its run terminal was closed (its output with it). */
+	| { readonly kind: 'terminalClosed' }
+	| { readonly kind: 'notConnected' }
+	| { readonly kind: 'notInCache' }
+	| { readonly kind: 'noAccess'; readonly cluster: string }
+	| { readonly kind: 'notSupported'; readonly message: string }
+	/** The cluster refused the log access's sign-in (`message`: the reader's, under `untrusted`). */
+	| { readonly kind: 'refused'; readonly cluster: string; readonly message: string }
+	| { readonly kind: 'readError'; readonly cluster: string; readonly message: string }
+	| {
+		readonly kind: 'errors'; readonly items: readonly FeatureLogError[]; readonly truncated: boolean; readonly readAt: number;
+		readonly running?: boolean; readonly total?: number; readonly timedOut?: boolean;
+		/** Cloud: partitions the reader gave up on (no records for its time limit, or no leader): not read. */
+		readonly partitionsNotRead?: readonly number[];
+		readonly pipeline?: { readonly name: string; readonly cluster: string };
+	};
+
 /**
  * The port the feature tools read through: plain data from the extension's own objects, read now, with
  * no request and no prompt. `file` is absolute, inside the workspace, and exists. A method may throw (the
@@ -136,6 +178,8 @@ export interface FeatureData {
 	cloudPipelines(): Promise<CloudData>;
 	/** Story 8.17: the figures of a running pipeline; it leaves no subscription or read open when it returns. */
 	metrics(target: MetricsTarget): Promise<MetricsData>;
+	/** Story 8.18: a pipeline's recent errors; it leaves no reader open when it returns. */
+	logErrors(target: LogErrorsTarget): Promise<LogErrorsData>;
 }
 
 export interface FeatureToolContext {
@@ -147,7 +191,7 @@ export interface FeatureToolContext {
 	readonly features: FeatureData;
 }
 
-export type FeatureToolName = 'pipeline_model' | 'problems' | 'env_names' | 'cloud_pipelines' | 'metrics';
+export type FeatureToolName = 'pipeline_model' | 'problems' | 'env_names' | 'cloud_pipelines' | 'metrics' | 'log_errors';
 
 export interface FeatureToolSpec {
 	readonly name: FeatureToolName;
@@ -164,6 +208,11 @@ export const MAX_ENV_NAMES = 200;
 export const MAX_CLOUD_PIPELINES = 200;
 /** Story 8.17: the most component rows `metrics` returns (slowest first). */
 export const MAX_METRIC_ROWS = 50;
+/** Story 8.18: the most errors `log_errors` returns (newest first). */
+export const MAX_LOG_ERRORS = 20;
+/** Story 8.18: `log_errors`' `minutes`: the default and the largest. */
+export const LOG_ERRORS_DEFAULT_MINUTES = 60;
+export const LOG_ERRORS_MAX_MINUTES = 1440;
 /** The longest message or error text kept. */
 export const MAX_TEXT_CHARS = 500;
 
@@ -180,16 +229,28 @@ export const METRICS_ONE_READING_NOTE = 'One reading only: the rates need two; a
 export const METRICS_TIMEOUT_NOTE = 'Timed out: the metrics were not read in time; ask again';
 export const metricsNotRunningNote = (file: string): string => `Not running: run ${file}, then ask again`;
 export const metricsNoAccessNote = (cluster: string): string => `No metrics access: run Set up metrics access… on ${cluster} in the Cloud view, then ask again`;
+/** Story 8.18: `log_errors`' notes. */
+export const logErrorsNotRunNote = (file: string): string => `Not run this session: run ${file}, then ask again`;
+export const logErrorsNoAccessNote = (cluster: string): string => `No log access: run Set up log access… on ${cluster} in the Cloud view, then ask again`;
+export const LOG_ERRORS_TIMED_OUT_NOTE = 'Read for 20 s only: only the newest part of the span was read, so older errors may be missing';
+export const logErrorsTerminalClosedNote = (file: string): string => `Terminal closed: the run terminal of ${file} was closed, so its output is gone; run it again, then ask`;
+export const logErrorsPartitionsNotReadNote = (partitions: readonly number[]): string =>
+	`Partitions not read: partition ${partitions.join(', ')} of the logs topic could not be read (no records for the reader's time limit, or no leader), so errors there may be missing`;
 
 const file = () => z.string().min(1).describe('The file, relative to the workspace folder (or absolute inside it)');
 const METRICS_SHAPE: z.ZodRawShape = {
 	file: z.string().min(1).optional().describe('A pipeline file run locally, relative to the workspace folder (or absolute inside it); give this or pipeline'),
 	pipeline: z.string().min(1).optional().describe('A Redpanda Cloud pipeline id, as cloud_pipelines lists it; give this or file'),
 };
+const LOG_ERRORS_SHAPE: z.ZodRawShape = {
+	file: z.string().min(1).optional().describe('A pipeline file run locally this session, relative to the workspace folder (or absolute inside it); give this or pipeline'),
+	pipeline: z.string().min(1).optional().describe('A Redpanda Cloud pipeline id, as cloud_pipelines lists it; give this or file'),
+	minutes: z.number().optional().describe(`With pipeline only: how far back to read, an integer from 1 to ${LOG_ERRORS_MAX_MINUTES} (default ${LOG_ERRORS_DEFAULT_MINUTES})`),
+};
 const READ_ONLY = 'Read-only: it reads what the editor already holds (no run, no network, no prompt).';
 const SHAPE = 'Returns JSON: {schema: 1, ok, tool, data, errors}; a missing state is ok with data.note saying what to do.';
 
-/** The four tools, in the order the server lists them. */
+/** The tools, in the order the server lists them. */
 export const FEATURE_TOOLS: readonly FeatureToolSpec[] = [
 	{
 		name: 'pipeline_model',
@@ -220,6 +281,12 @@ export const FEATURE_TOOLS: readonly FeatureToolSpec[] = [
 		description: `A running pipeline's metrics: give exactly one of file (its local run) or pipeline (a Cloud pipeline id from cloud_pipelines). Per component (slowest first, at most ${MAX_METRIC_ROWS}): its YAML path, label, in/s, out/s, errors/s, p50 and p99 in ms and its share of the pipeline's time; and a summary: the slowest component, the input and output rates, their gap and the components with errors. Reads for a few seconds (two readings) and never runs, deploys or prompts. ${SHAPE}`,
 		shape: METRICS_SHAPE,
 		label: 'Reading metrics',
+	},
+	{
+		name: 'log_errors',
+		description: `A pipeline's recent error log lines (level error, fatal or panic): give exactly one of file (the output of its local run this session, running or stopped) or pipeline (a Cloud pipeline id from cloud_pipelines, read from its cluster's log over the last minutes, default ${LOG_ERRORS_DEFAULT_MINUTES}). Each: time, level, component path and message, newest first, at most ${MAX_LOG_ERRORS}, under data.untrusted. Never runs, connects, sets up log access or prompts. ${SHAPE}`,
+		shape: LOG_ERRORS_SHAPE,
+		label: 'Reading recent log errors',
 	},
 ];
 
@@ -413,6 +480,53 @@ function metricsData(m: MetricsData, clip: Clip, fileShown: string): Record<stri
 	});
 }
 
+/** Story 8.18: `log_errors`' data: a note for a missing state, else the errors under `untrusted`. */
+function logErrorsData(e: LogErrorsData, clip: Clip, fileShown: string): Record<string, unknown> {
+	const none = untrusted([]);
+	switch (e.kind) {
+		case 'notRun':
+			return { note: logErrorsNotRunNote(fileShown || 'it'), untrusted: none };
+		case 'terminalClosed':
+			return { note: logErrorsTerminalClosedNote(fileShown || 'it'), untrusted: none };
+		case 'notConnected':
+			return { note: NOT_CONNECTED_NOTE, untrusted: none };
+		case 'notInCache':
+			return { note: METRICS_NOT_IN_CACHE_NOTE, untrusted: none };
+		case 'noAccess':
+			return { note: logErrorsNoAccessNote(clip(e.cluster, 120)), untrusted: none };
+		case 'notSupported':
+			return { note: `Not supported: ${clip(e.message)}`, untrusted: none };
+		case 'refused':
+			return {
+				note: `Sign-in refused: ${clip(e.cluster, 120)} refused its log access (the error is under untrusted); run Set up log access… on it in the Cloud view again`,
+				untrusted: untrusted([{ error: clip(e.message) }]),
+			};
+		case 'readError':
+			return { note: `Could not read the log of ${clip(e.cluster, 120)} (the error is under untrusted); ask again`, untrusted: untrusted([{ error: clip(e.message) }]) };
+		case 'errors':
+			break;
+	}
+	const items = e.items.slice(0, MAX_LOG_ERRORS).map((x) => defined({
+		time: iso(x.time), level: clip(x.level, 20), path: x.path === undefined || x.path.trim() === '' ? undefined : clip(x.path, 200), message: clip(x.message),
+	}));
+	const truncated = e.truncated || e.items.length > items.length;
+	const notRead = e.partitionsNotRead && e.partitionsNotRead.length > 0 ? [...e.partitionsNotRead] : undefined;
+	const notes = [e.timedOut ? LOG_ERRORS_TIMED_OUT_NOTE : '', notRead ? logErrorsPartitionsNotReadNote(notRead) : ''].filter((n) => n);
+	return defined({
+		source: e.pipeline ? 'cloud' : 'local',
+		pipeline: e.pipeline ? { name: clip(e.pipeline.name, 120), cluster: clip(e.pipeline.cluster, 120) } : undefined,
+		running: e.running,
+		readAt: iso(e.readAt),
+		errors: items.length,
+		total: e.total,
+		...(truncated ? { truncated: true } : {}),
+		...(e.timedOut ? { timedOut: true } : {}),
+		partitionsNotRead: notRead,
+		note: notes.length > 0 ? notes.join('. ') : undefined,
+		untrusted: untrusted(items),
+	});
+}
+
 /** A path as the result names it: workspace-relative, `/`-separated (else as given). */
 function shown(abs: string, ctx: FeatureToolContext): string {
 	const rel = path.relative(ctx.workspace, abs);
@@ -430,8 +544,9 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 	let abs = '';
 	let fileShown = '';
 	let pipelineId: string | undefined;
-	if (tool === 'metrics') {
-		// Story 8.17: exactly one of `file` and `pipeline`.
+	let minutes = LOG_ERRORS_DEFAULT_MINUTES;
+	if (tool === 'metrics' || tool === 'log_errors') {
+		// Story 8.17 (8.18 too): exactly one of `file` and `pipeline`.
 		const f = input?.file;
 		const p = input?.pipeline;
 		// A blank string is not given.
@@ -444,6 +559,17 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 				return usageResult(tool, 'pipeline is not a string', ctx);
 			}
 			pipelineId = p.trim();
+		}
+		// Story 8.18: `minutes`, a Cloud pipeline's only: an integer from 1 to 1440.
+		const m = tool === 'log_errors' ? input?.minutes : undefined;
+		if (m !== undefined && m !== null) {
+			if (pipelineId === undefined) {
+				return usageResult(tool, 'minutes is for a Cloud pipeline only', ctx);
+			}
+			if (typeof m !== 'number' || !Number.isInteger(m) || m < 1 || m > LOG_ERRORS_MAX_MINUTES) {
+				return usageResult(tool, `minutes must be an integer from 1 to ${LOG_ERRORS_MAX_MINUTES}`, ctx);
+			}
+			minutes = m;
 		}
 	}
 	if (tool !== 'cloud_pipelines' && pipelineId === undefined) {
@@ -488,6 +614,11 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 					? { pipelineId: clip(pipelineId, 120), ...metricsData(await ctx.features.metrics({ kind: 'pipeline', id: pipelineId }), clip, '') }
 					: { file: fileShown, ...metricsData(await ctx.features.metrics({ kind: 'file', file: abs }), clip, fileShown) };
 				break;
+			case 'log_errors':
+				data = pipelineId !== undefined
+					? { pipelineId: clip(pipelineId, 120), minutes, ...logErrorsData(await ctx.features.logErrors({ kind: 'pipeline', id: pipelineId, minutes }), clip, '') }
+					: { file: fileShown, ...logErrorsData(await ctx.features.logErrors({ kind: 'file', file: abs }), clip, fileShown) };
+				break;
 		}
 	} catch (err) {
 		return usageResult(tool, `the data could not be read: ${clip(err instanceof Error ? err.message : String(err), 300)}`, ctx, fileShown || null);
@@ -519,7 +650,7 @@ export function featureSummary(tool: FeatureToolName, output: string): string | 
 	const num = (v: unknown) => (typeof v === 'number' ? v : 0);
 	const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 	if (typeof data.note === 'string' && (tool !== 'pipeline_model' || len(data.nodes) === 0) && (tool !== 'cloud_pipelines' || len(data.clusters) === 0)
-		&& (tool !== 'metrics' || len(data.rows) === 0)) {
+		&& (tool !== 'metrics' || len(data.rows) === 0) && (tool !== 'log_errors' || typeof data.errors !== 'number')) {
 		return data.note.split(':')[0];
 	}
 	switch (tool) {
@@ -549,6 +680,15 @@ export function featureSummary(tool: FeatureToolName, output: string): string | 
 			}
 			// No slowest yet (one reading): the note's first clause.
 			return typeof data.note === 'string' ? data.note.split(':')[0] : countOf(typeof data.totalRows === 'number' ? data.totalRows : len(data.rows), 'component', 'components');
+		}
+		case 'log_errors': {
+			// Story 8.18: "3 errors" ("20+ errors" when there were more; "no errors").
+			const n = num(data.errors);
+			// Timed out with nothing found: nothing may have been read.
+			if (n === 0 && data.timedOut === true && typeof data.note === 'string') {
+				return data.note.split(':')[0];
+			}
+			return n === 0 ? 'no errors' : data.truncated === true ? `${n}+ errors` : countOf(n, 'error', 'errors');
 		}
 	}
 }

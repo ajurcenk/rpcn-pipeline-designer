@@ -71,6 +71,8 @@ export class FakeLogs {
 	readonly ranges: FakeRange[] = [];
 	/** How many times the log's first offsets and the retention were asked. */
 	logStartReads = 0;
+	/** Story 8.18: each `logStart`'s signal, so a test can tell the reader was closed after it. */
+	readonly logStartSignals: AbortSignal[] = [];
 	timeBeforeReads = 0;
 	retentionReads = 0;
 	/** Each partition's first offset: records below it are gone (default 0). */
@@ -145,6 +147,7 @@ export class FakeLogs {
 		this.tails.length = 0;
 		this.ranges.length = 0;
 		this.logStartReads = 0;
+		this.logStartSignals.length = 0;
 		this.timeBeforeReads = 0;
 		this.retentionReads = 0;
 		this.logStart = this.partitions.map(() => 0);
@@ -269,8 +272,9 @@ export class FakeLogs {
 				}
 				return end;
 			},
-			logStart: async () => {
+			logStart: async (signal) => {
 				this.logStartReads++;
+				this.logStartSignals.push(signal);
 				this.signIn(target);
 				return new Map(this.logStart.map((o, p) => [p, this.leaderless.includes(p) ? -1 : o]));
 			},

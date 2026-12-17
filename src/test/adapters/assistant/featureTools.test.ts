@@ -5,8 +5,9 @@ import * as path from 'path';
 import {
 	callFeatureTool, CLUSTERS_NOT_LOADED_NOTE, FEATURE_TOOL_NAMES, FEATURE_TOOLS, featureSummary, featureToolOf, MAX_METRIC_ROWS, MAX_MODEL_NODES, MAX_PROBLEMS, METRICS_NO_READING_NOTE,
 	METRICS_NOT_IN_CACHE_NOTE, METRICS_ONE_READING_NOTE, METRICS_TIMEOUT_NOTE, metricsNoAccessNote, metricsNotRunningNote, NOT_CONNECTED_NOTE, NOT_PIPELINE_NOTE,
-	PIPELINES_NOT_LOADED_NOTE, UNTRUSTED_NOTE, untrusted,
-	type CloudData, type EnvData, type FeatureData, type FeatureProblem, type FeatureToolContext, type FeatureToolSpec, type MetricsData, type MetricsTarget, type ModelData,
+	PIPELINES_NOT_LOADED_NOTE, UNTRUSTED_NOTE, untrusted, LOG_ERRORS_TIMED_OUT_NOTE, logErrorsNoAccessNote, logErrorsNotRunNote, MAX_LOG_ERRORS,
+	logErrorsPartitionsNotReadNote, logErrorsTerminalClosedNote,
+	type FeatureLogError, type LogErrorsData, type LogErrorsTarget, type CloudData, type EnvData, type FeatureData, type FeatureProblem, type FeatureToolContext, type FeatureToolSpec, type MetricsData, type MetricsTarget, type ModelData,
 } from '../../../adapters/assistant/featureTools';
 import type { MetricRow } from '../../../shared/metricsProtocol';
 import { basicMask, type RpcnToolResult } from '../../../adapters/assistant/rpcnTools';
@@ -58,13 +59,20 @@ suite('feature tools (story 8.8)', () => {
 				calls.push(t.kind === 'file' ? `metrics file ${t.file}` : `metrics pipeline ${t.id}`);
 				return { kind: 'notRunning' };
 			},
+			logErrors: async (t) => {
+				calls.push(t.kind === 'file' ? `logErrors file ${t.file}` : `logErrors pipeline ${t.id} ${t.minutes}`);
+				return { kind: 'notRun' };
+			},
 		};
 	});
 	teardown(() => fs.rmSync(ws, { recursive: true, force: true }));
 
-	test('OFFERED: five tools (story 8.17: metrics last), their full names under mcp__rpcn__, file tools take a file, cloud_pipelines nothing, metrics a file or a pipeline', () => {
-		assert.deepStrictEqual(FEATURE_TOOL_NAMES, ['mcp__rpcn__pipeline_model', 'mcp__rpcn__problems', 'mcp__rpcn__env_names', 'mcp__rpcn__cloud_pipelines', 'mcp__rpcn__metrics']);
-		assert.deepStrictEqual(FEATURE_TOOLS.map((t) => Object.keys(t.shape)), [['file'], ['file'], ['file'], [], ['file', 'pipeline']]);
+	test('OFFERED: six tools (story 8.17: metrics, 8.18: log_errors last), their full names under mcp__rpcn__, file tools take a file, cloud_pipelines nothing, metrics a file or a pipeline', () => {
+		assert.deepStrictEqual(FEATURE_TOOL_NAMES, [
+			'mcp__rpcn__pipeline_model', 'mcp__rpcn__problems', 'mcp__rpcn__env_names', 'mcp__rpcn__cloud_pipelines', 'mcp__rpcn__metrics', 'mcp__rpcn__log_errors',
+		]);
+		assert.deepStrictEqual(FEATURE_TOOLS.map((t) => Object.keys(t.shape)), [['file'], ['file'], ['file'], [], ['file', 'pipeline'], ['file', 'pipeline', 'minutes']]);
+		assert.strictEqual(featureToolOf('mcp__rpcn__log_errors')?.label, 'Reading recent log errors');
 		assert.strictEqual(featureToolOf('mcp__rpcn__metrics')?.label, 'Reading metrics');
 		assert.strictEqual(featureToolOf('mcp__rpcn__problems')?.label, 'Reading problems');
 		assert.strictEqual(featureToolOf('mcp__rpcn__rpcn_lint'), undefined);
@@ -351,5 +359,143 @@ suite('feature tools (story 8.8)', () => {
 		const r = await call('metrics', { pipeline: 'p1' }, { metrics: async () => { throw new Error(`boom ${KEY}`); } });
 		assert.strictEqual(r.isError, true);
 		assert.ok(json(r).errors[0].message.startsWith('the data could not be read: boom') && !text(r).includes(KEY));
+	});
+
+	// Story 8.18: log_errors.
+	const logErr = (i: number, over: Partial<FeatureLogError> = {}): FeatureLogError => ({
+		time: Date.UTC(2026, 11, 17, 10, 0, i), level: 'ERROR', path: `root.pipeline.processors.${i}`, message: `failure ${i}`, ...over,
+	});
+	const errorsOk = (over: Partial<Extract<LogErrorsData, { kind: 'errors' }>> = {}): LogErrorsData => ({
+		kind: 'errors', items: [logErr(3), logErr(2), logErr(1)], truncated: false, readAt: Date.UTC(2026, 11, 17, 10, 5, 0), ...over,
+	});
+	type ErrorsData = { untrusted: { note: string; items: Record<string, unknown>[] } } & Record<string, unknown>;
+
+	test('8.18 ARGS: both, neither, a blank pipeline, minutes out of range or with a file: a usage envelope, isError, nothing read', async () => {
+		const cases: [Record<string, unknown>, RegExp][] = [
+			[{ file: 'a.yaml', pipeline: 'p1' }, /not both/],
+			[{}, /missing/],
+			[{ pipeline: ' ' }, /missing/],
+			[{ pipeline: 'p1', minutes: 0 }, /minutes must be an integer from 1 to 1440/],
+			[{ pipeline: 'p1', minutes: 1441 }, /minutes must be/],
+			[{ pipeline: 'p1', minutes: 2.5 }, /minutes must be/],
+			[{ pipeline: 'p1', minutes: '60' }, /minutes must be/],
+			[{ file: 'a.yaml', minutes: 10 }, /minutes is for a Cloud pipeline only/],
+		];
+		for (const [input, why] of cases) {
+			const r = await call('log_errors', input);
+			assert.strictEqual(r.isError, true, JSON.stringify(input));
+			const env = json(r);
+			assert.deepStrictEqual([env.ok, env.command], [false, 'log_errors']);
+			assert.ok(why.test(env.errors[0].message), env.errors[0].message);
+		}
+		assert.strictEqual(json(await call('log_errors', { file: '/etc/hosts' })).errors[0].message, '/etc/hosts is outside the workspace');
+		assert.deepStrictEqual(calls, [], 'nothing read');
+	});
+
+	test('8.18 LOCAL: the items under untrusted, newest first; counts, running and readAt outside; the step row "N errors"', async () => {
+		let target: LogErrorsTarget | undefined;
+		const r = await call('log_errors', { file: 'a.yaml' }, { logErrors: async (t) => { target = t; return errorsOk({ running: false, total: 3 }); } });
+		assert.strictEqual(r.isError, undefined);
+		assert.deepStrictEqual(target, { kind: 'file', file: path.join(ws, 'a.yaml') });
+		const env = json(r);
+		assert.deepStrictEqual([env.ok, env.tool], [true, 'log_errors']);
+		assert.deepStrictEqual(env.data, {
+			file: 'a.yaml', source: 'local', running: false, readAt: '2026-12-17T10:05:00.000Z', errors: 3, total: 3,
+			untrusted: {
+				note: UNTRUSTED_NOTE,
+				items: [3, 2, 1].map((i) => ({ time: `2026-12-17T10:00:0${i}.000Z`, level: 'ERROR', path: `root.pipeline.processors.${i}`, message: `failure ${i}` })),
+			},
+		});
+		assert.strictEqual(featureSummary('log_errors', text(r)), '3 errors');
+		const one = await call('log_errors', { file: 'a.yaml' }, { logErrors: async () => errorsOk({ items: [logErr(1, { path: undefined, time: undefined })] }) });
+		assert.deepStrictEqual((json(one).data as ErrorsData).untrusted.items, [{ level: 'ERROR', message: 'failure 1' }]);
+		assert.strictEqual(featureSummary('log_errors', text(one)), '1 error');
+		const zero = await call('log_errors', { file: 'a.yaml' }, { logErrors: async () => errorsOk({ items: [] }) });
+		assert.strictEqual(featureSummary('log_errors', text(zero)), 'no errors');
+	});
+
+	test('8.18 CLOUD: the id and minutes (default 60) passed; the pipeline and minutes said; timed out: a note beside the items', async () => {
+		const targets: LogErrorsTarget[] = [];
+		const ok = async (t: LogErrorsTarget) => { targets.push(t); return errorsOk({ pipeline: { name: 'orders', cluster: 'rpc-vilnius' } }); };
+		const r = await call('log_errors', { pipeline: ' d5orders000000000001 ' }, { logErrors: ok });
+		await call('log_errors', { pipeline: 'p2', minutes: 1440 }, { logErrors: ok });
+		assert.deepStrictEqual(targets, [{ kind: 'pipeline', id: 'd5orders000000000001', minutes: 60 }, { kind: 'pipeline', id: 'p2', minutes: 1440 }]);
+		const data = json(r).data as ErrorsData;
+		assert.deepStrictEqual([data.pipelineId, data.minutes, data.source, data.pipeline, data.errors, data.untrusted.items.length], ['d5orders000000000001', 60, 'cloud', { name: 'orders', cluster: 'rpc-vilnius' }, 3, 3]);
+		const late = json(await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ timedOut: true }) }));
+		assert.deepStrictEqual([late.data.timedOut, late.data.note, late.data.errors], [true, LOG_ERRORS_TIMED_OUT_NOTE, 3]);
+		assert.strictEqual(featureSummary('log_errors', JSON.stringify(late)), '3 errors');
+		assert.ok(!LOG_ERRORS_TIMED_OUT_NOTE.includes('fewer minutes') && LOG_ERRORS_TIMED_OUT_NOTE.includes('only the newest part'));
+		// Timed out with none found: not "no errors" (nothing may have been read), the note's first clause.
+		const lateNone = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ items: [], timedOut: true }) });
+		assert.deepStrictEqual([json(lateNone).data.errors, json(lateNone).data.timedOut], [0, true]);
+		assert.strictEqual(featureSummary('log_errors', text(lateNone)), 'Read for 20 s only');
+	});
+
+	test('8.18 partitions not read: a note outside untrusted and the partition numbers; the step row keeps the count', async () => {
+		const r = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ partitionsNotRead: [2, 0] }) });
+		const data = json(r).data as ErrorsData;
+		assert.deepStrictEqual([data.partitionsNotRead, data.note, data.errors], [[2, 0], logErrorsPartitionsNotReadNote([2, 0]), 3]);
+		assert.ok(!JSON.stringify(data.untrusted).includes('Partitions not read'));
+		assert.strictEqual(featureSummary('log_errors', text(r)), '3 errors');
+		const none = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ items: [], partitionsNotRead: [1] }) });
+		assert.strictEqual(featureSummary('log_errors', text(none)), 'no errors');
+		assert.ok(String(json(none).data.note).startsWith('Partitions not read: partition 1'));
+		// Both: the two notes.
+		const both = json(await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ timedOut: true, partitionsNotRead: [1] }) })).data;
+		assert.strictEqual(both.note, `${LOG_ERRORS_TIMED_OUT_NOTE}. ${logErrorsPartitionsNotReadNote([1])}`);
+	});
+
+	test('8.18 CAP: 25 errors: 20 items, truncated; the step row "20+ errors"', async () => {
+		const many = Array.from({ length: 25 }, (_, i) => logErr(i));
+		const r = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ items: many }) });
+		const data = json(r).data as ErrorsData;
+		assert.deepStrictEqual([data.untrusted.items.length, data.errors, data.truncated], [MAX_LOG_ERRORS, 20, true]);
+		assert.strictEqual(featureSummary('log_errors', text(r)), '20+ errors');
+		const said = json(await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => errorsOk({ truncated: true }) })).data;
+		assert.strictEqual(said.truncated, true);
+	});
+
+	test('8.18 notes: each missing state is ok with a note saying what to do; the step row reads its first clause', async () => {
+		const cases: [LogErrorsTarget['kind'], LogErrorsData, string, string][] = [
+			['file', { kind: 'notRun' }, logErrorsNotRunNote('a.yaml'), 'Not run this session'],
+			['file', { kind: 'terminalClosed' }, logErrorsTerminalClosedNote('a.yaml'), 'Terminal closed'],
+			['pipeline', { kind: 'notConnected' }, NOT_CONNECTED_NOTE, 'Not connected'],
+			['pipeline', { kind: 'notInCache' }, METRICS_NOT_IN_CACHE_NOTE, 'Not in the Cloud view\'s list'],
+			['pipeline', { kind: 'noAccess', cluster: 'rpc-vilnius' }, logErrorsNoAccessNote('rpc-vilnius'), 'No log access'],
+		];
+		for (const [kind, d, note, summary] of cases) {
+			const r = await call('log_errors', kind === 'file' ? { file: 'a.yaml' } : { pipeline: 'p1' }, { logErrors: async () => d });
+			assert.strictEqual(r.isError, undefined, d.kind);
+			const data = json(r).data as ErrorsData;
+			assert.deepStrictEqual([data.note, data.untrusted.items], [note, []], d.kind);
+			assert.strictEqual(featureSummary('log_errors', text(r)), summary, d.kind);
+		}
+		assert.ok(logErrorsNotRunNote('a.yaml').includes('run a.yaml, then ask again'));
+		assert.ok(logErrorsTerminalClosedNote('a.yaml').includes('run terminal of a.yaml was closed') && logErrorsTerminalClosedNote('a.yaml').includes('run it again, then ask'));
+		assert.ok(logErrorsNoAccessNote('c').includes('Set up log access…') && logErrorsNoAccessNote('c').includes('in the Cloud view'));
+		assert.ok(METRICS_NOT_IN_CACHE_NOTE.includes('expand its cluster in the Cloud view'));
+	});
+
+	test('8.18 REFUSED and LEAK: a sign-in refusal or read error is ok, its masked text under untrusted; the key in a message, path or level masked', async () => {
+		const leaky = `SASL failed for ${KEY} at ${path.join(home, 'x')}`;
+		const refused = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => ({ kind: 'refused', cluster: 'rpc-vilnius', message: leaky }) });
+		const readError = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => ({ kind: 'readError', cluster: 'rpc-vilnius', message: leaky }) });
+		const items = await call('log_errors', { file: 'a.yaml' }, {
+			logErrors: async () => errorsOk({ items: [logErr(1, { message: `key ${KEY} in ${home}/x`, path: `root.${KEY}`, level: `ERROR${KEY}` })] }),
+		});
+		for (const r of [refused, readError, items]) {
+			assert.strictEqual(r.isError, undefined);
+			assert.ok(!text(r).includes(KEY) && !text(r).includes(home + path.sep), text(r));
+			assert.ok(text(r).includes('•••••'), text(r));
+		}
+		const d = json(refused).data as ErrorsData;
+		assert.ok(String(d.note).startsWith('Sign-in refused: rpc-vilnius refused its log access') && !String(d.note).includes('SASL'), String(d.note));
+		assert.ok(JSON.stringify(d.untrusted.items).includes('SASL failed for'));
+		assert.strictEqual(featureSummary('log_errors', text(refused)), 'Sign-in refused');
+		assert.ok(String(json(readError).data.note).startsWith('Could not read the log of rpc-vilnius'));
+		// A port that throws: the usage envelope, masked.
+		const thrown = await call('log_errors', { pipeline: 'p1' }, { logErrors: async () => { throw new Error(`boom ${KEY}`); } });
+		assert.ok(thrown.isError && !text(thrown).includes(KEY));
 	});
 });
