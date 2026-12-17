@@ -62,6 +62,6 @@ A pipeline run locally writes its log only to the run terminal, as raw logfmt or
 - Decision (the user, 2026-12-17): a standalone backlog story, not a reopening of epic 6.
 - Decision (the user, 2026-12-17): the first version is live rows with level chips and search; export, the records-per-hour strip and the Error notification's way into the log are later work.
 - Decision (the user, 2026-12-17): the tab keeps its own buffer of the run's lines, from the start of the run, larger than the 64 KiB transcript, until the next run starts.
-- Assumption: the tab's limit is the last 10,000 lines of a run.
-- Assumption: the log opens from the run status bar menu (beside Show pipeline metrics) and from a Show log command on the active file; it is a separate tab per file, titled with the file name.
-- Open question: whether the run terminal should stay the default view while the tab exists, or open only on demand.
+- Decision (the user, 2026-12-17): the tab keeps the last 10,000 lines of a run; older lines drop out and the tab says how many.
+- Decision (the user, 2026-12-17): the log opens from the run status bar menu (beside Show pipeline metrics) and from a Show log command on the active file; one tab per file, titled with the file name.
+- Decision (the user, 2026-12-17): the run terminal stays the default view; a run opens its terminal as today, and the Logs tab opens only on demand.
