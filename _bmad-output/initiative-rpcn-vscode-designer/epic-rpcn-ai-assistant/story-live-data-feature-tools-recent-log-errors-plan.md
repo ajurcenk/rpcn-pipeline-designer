@@ -3,7 +3,7 @@ title: 'Live-data feature tools: recent log errors'
 type: 'feature'
 ticket: '18'
 created: '2026-12-17'
-status: 'built'
+status: done
 baseline_revision: '8804362b304510d303d43ca2978bc575596decce'
 route: 'full'
 route_source: 'auto'
