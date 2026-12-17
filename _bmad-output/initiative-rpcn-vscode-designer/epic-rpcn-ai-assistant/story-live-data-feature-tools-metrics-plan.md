@@ -3,7 +3,7 @@ title: 'Live-data feature tools: metrics'
 type: 'feature'
 ticket: '17'
 created: '2026-12-16'
-status: 'built'
+status: done
 baseline_revision: '2f92f4667d57e740d22ea24dd06d353388c808b8'
 route: 'full'
 route_source: 'auto'
