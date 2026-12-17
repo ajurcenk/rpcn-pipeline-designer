@@ -8,6 +8,7 @@ assignee: ""
 risk: high
 estimate: ""
 estimate_basis: ""
+status: done
 ---
 
 # RPCN AI Assistant
