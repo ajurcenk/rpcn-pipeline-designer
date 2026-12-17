@@ -118,6 +118,11 @@ export function isInside(root: string, p: string): boolean {
 	return real === top || real.startsWith(top + path.sep);
 }
 
+/** `to` relative to `from`, `/`-separated (as the view and the tools' results name a file). */
+export function relativePosix(from: string, to: string): string {
+	return path.relative(from, to).split(path.sep).join('/');
+}
+
 /**
  * Whether `command` is the skills' own `rpcn_check` call (the one shell rule). Story 9: a path argument
  * may also be inside `tmpDir`, the agent's own temporary folder (rpcn-test's checks of its fixed copies).

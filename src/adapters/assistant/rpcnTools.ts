@@ -16,6 +16,7 @@
 import { execFile } from 'child_process';
 import * as path from 'path';
 import { z } from 'zod';
+import { countOf } from '../../core/textLines';
 import { isInside, OWN_TOOL_PREFIX } from './rules';
 
 /** The script's subcommands the tools run. */
@@ -57,7 +58,8 @@ const STDERR_CHARS = 2000;
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
 const name = (what: string) => z.string().regex(NAME).describe(what);
-const file = (what: string) => z.string().min(1).describe(`${what}, relative to the workspace folder (or absolute inside it)`);
+/** A file input: `what`, relative to the workspace folder or absolute inside it (the feature tools' too). */
+export const file = (what: string) => z.string().min(1).describe(`${what}, relative to the workspace folder (or absolute inside it)`);
 const resources = () => z.array(file('A resources file')).optional().describe('Resources files (--resources, repeatable)');
 const envFile = () => file('A dotenv file for interpolations (--env-file)').optional();
 
@@ -415,7 +417,6 @@ export function basicMask(apiKey: string, home: string | undefined): (text: stri
 	};
 }
 
-const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /**

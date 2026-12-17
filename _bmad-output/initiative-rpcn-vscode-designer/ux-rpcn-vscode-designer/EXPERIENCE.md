@@ -275,9 +275,20 @@ Added 2026-11-23 (epic 7 retrospective AI-6). It describes the surface as built 
 
 The state fills the tab above the table, and the table stays under it only while it has rows (Stopped, Can't read). The password goes only in the read's authorization header: it is never shown, logged or written to a setting or file, and every message shown is masked. Each Run listens for metrics on its own free port on 127.0.0.1 and overrides the config's own `http` section; when no port is free, the run goes ahead without metrics.
 
+## RPCN AI Assistant: starting from an existing pipeline
+
+Story 8.13. A hand-written pipeline with no note enters the assistant through **Ask RPCN Assistant**, on the editor title (a detected file on disk), the Explorer's context menu (YAML files) and the graph's toolbar; the Command Palette has it while a pipeline is active.
+
+1. The command checks the file is a pipeline. A YAML that is not one (or a test cases file) gets "<file> is not a Redpanda Connect pipeline." and nothing is attached; an untitled pipeline (the graph's button) gets "Save the pipeline first to ask RPCN Assistant about it.". Otherwise the view opens with the pipeline **attached**: a chip in the composer with its name and a remove ×. New conversation clears it too. While a run goes, the attachment changes once it ends.
+2. The stage strip comes from the attached pipeline's own files: **Author ✓ (existing)** while the pipeline is there, Design ✓ when its `<name>.design.md` is `ready`, Test ✓ when its report's verdict is `pass`. `/build`, `/test` and `/change` take the attached pipeline and its note.
+3. Until a run starts, the start chips offer **Describe this pipeline**, **Explain it**, **Change it…** (story 14, below), **Test it** and **Write unit tests** (epic 9, below).
+4. **Describe this pipeline** runs rpcn-design's describe mode on it. Only `<name>.design.md` beside it may be written. Edits and writes of the pipeline, its `.resources.yaml`, any `.blobl` and any `.env.example` are denied without asking. A note already there leaves the update-or-leave question to the skill (a question card). The ended turn lists the note, and the pipeline as "unchanged" when its bytes are. A `/design` follow-up in that conversation stays a describe run.
+5. **Explain it** runs with no skill and writes nothing: it answers about the pipeline from its files and the rpcn tools. Every Write, Edit, MultiEdit and NotebookEdit is denied, and every shell command but the allowed `rpcn_check.py` call. With a pipeline attached, a typed message with no slash command is an Explain run; with none attached, it starts a design run as before.
+6. A start chip that cannot run is off, with its hint as its tooltip. **Describe this pipeline**, **Explain it** and **Change it…** are off when the attached pipeline is outside the folder the assistant works in ("The attached pipeline is outside the folder the assistant works in.") or gone from disk ("The attached pipeline is no longer on disk."). **Test it** and **Write unit tests** take `/test`'s hint: "The pipeline is outside the folder the assistant works in." outside it, "Build the pipeline first (/build)" once it is gone. The composer shows the attachment's hint, and typed text stays in the box.
+
 ## RPCN AI Assistant: changing an existing pipeline
 
-The rest of the assistant's experience is 8.11's to write; this is the change flow (story 14).
+This is the change flow (story 14), on a pipeline attached as above.
 
 1. Ask RPCN Assistant on the pipeline attaches it. **Change it…** puts `/change ` in the message box; the user says what to change (`/change drop test orders`). With nothing attached, `/change` says "Attach a pipeline first (Ask RPCN Assistant on it)" and nothing runs.
 2. The turn runs `rpcn-author`'s change mode. Each Edit of an existing file is a **diff card** under its step row: "Edit N · `<file>`", the hunk's removed and added lines, **Open diff** (VS Code's diff: the file now ↔ the file with the hunk, before it runs; a hunk no longer in the file says so and the card stays) and **Apply** / **Skip**. Focus moves to the card; Escape is Skip. There is no Allow for this session: every Edit asks.

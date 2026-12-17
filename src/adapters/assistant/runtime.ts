@@ -26,6 +26,7 @@ import { pipeline } from 'stream/promises';
 import { Writable, type Duplex } from 'stream';
 import * as tls from 'tls';
 import * as zlib from 'zlib';
+import { isObject } from '../../shared/assistantProtocol';
 import { binaryName, SDK_PACKAGE } from './platform';
 
 export interface RuntimePackage {
@@ -52,7 +53,29 @@ const EXACT = /^\d+\.\d+\.\d+$/;
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const LOOPBACK: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/**
+ * Moves `from` to `final` (a folder in `root`). A folder already at `final` is moved aside first and
+ * removed only once the new one is in place; if the move fails, it goes back and the error is thrown.
+ * Shared by the runtime install and the skills download.
+ */
+export function swapIn(root: string, from: string, final: string): void {
+	let backup: string | undefined;
+	if (fs.existsSync(final)) {
+		backup = path.join(root, `.old-${crypto.randomBytes(6).toString('hex')}`);
+		fs.renameSync(final, backup);
+	}
+	try {
+		fs.renameSync(from, final);
+	} catch (err) {
+		if (backup) {
+			fs.renameSync(backup, final);
+		}
+		throw err;
+	}
+	if (backup) {
+		fs.rmSync(backup, { recursive: true, force: true });
+	}
+}
 
 /** The manifest from its parsed JSON; throws with what is wrong. */
 export function parseManifest(v: unknown): RuntimeManifest {
@@ -1015,23 +1038,8 @@ export async function installRuntime(options: InstallOptions): Promise<RuntimeFi
 		}
 		fs.writeFileSync(path.join(tmp, RUNTIME_MARKER), `${JSON.stringify({ sdkVersion: manifest.sdkVersion, platform, packages: names }, null, 2)}\n`);
 		const final = path.join(root, manifest.sdkVersion);
-		let backup: string | undefined;
-		if (fs.existsSync(final)) {
-			backup = path.join(root, `.old-${crypto.randomBytes(6).toString('hex')}`);
-			fs.renameSync(final, backup);
-		}
-		try {
-			fs.renameSync(tmp, final);
-		} catch (err) {
-			if (backup) {
-				fs.renameSync(backup, final);
-			}
-			throw err;
-		}
-		// Swapped in: only now the previous copy and the other versions go.
-		if (backup) {
-			fs.rmSync(backup, { recursive: true, force: true });
-		}
+		swapIn(root, tmp, final);
+		// Swapped in: only now the other versions go.
 		for (const other of installedVersions(root).filter((v) => v !== manifest.sdkVersion)) {
 			fs.rmSync(path.join(root, other), { recursive: true, force: true });
 		}

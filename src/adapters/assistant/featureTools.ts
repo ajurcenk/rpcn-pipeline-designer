@@ -23,9 +23,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
+import { countOf } from '../../core/textLines';
 import type { MetricRow, MetricsSummary } from '../../shared/metricsProtocol';
-import { OWN_TOOL_PREFIX } from './rules';
-import { refusal, textResult, usageResult, type RpcnToolResult } from './rpcnTools';
+import { OWN_TOOL_PREFIX, relativePosix } from './rules';
+import { file, refusal, textResult, usageResult, type RpcnToolResult } from './rpcnTools';
 
 /** A model node as the tool returns it: its line (1-based) in place of its range. */
 export interface FeatureModelNode {
@@ -237,7 +238,6 @@ export const logErrorsTerminalClosedNote = (file: string): string => `Terminal c
 export const logErrorsPartitionsNotReadNote = (partitions: readonly number[]): string =>
 	`Partitions not read: partition ${partitions.join(', ')} of the logs topic could not be read (no records for the reader's time limit, or no leader), so errors there may be missing`;
 
-const file = () => z.string().min(1).describe('The file, relative to the workspace folder (or absolute inside it)');
 const METRICS_SHAPE: z.ZodRawShape = {
 	file: z.string().min(1).optional().describe('A pipeline file run locally, relative to the workspace folder (or absolute inside it); give this or pipeline'),
 	pipeline: z.string().min(1).optional().describe('A Redpanda Cloud pipeline id, as cloud_pipelines lists it; give this or file'),
@@ -255,19 +255,19 @@ export const FEATURE_TOOLS: readonly FeatureToolSpec[] = [
 	{
 		name: 'pipeline_model',
 		description: `The editor's graph model of a pipeline: nodes {id, role, component, label, caption, line, parent} and edges {source, target, label}, at most ${MAX_MODEL_NODES} nodes (truncated when cut). ${READ_ONLY} ${SHAPE}`,
-		shape: { file: file() },
+		shape: { file: file('The file') },
 		label: 'Reading the pipeline model',
 	},
 	{
 		name: 'problems',
 		description: `The Problems entries VS Code shows on a file, from every source (lint, YAML, unset variables, …): {source, severity, line, message}, errors first, at most ${MAX_PROBLEMS}. ${READ_ONLY} ${SHAPE}`,
-		shape: { file: file() },
+		shape: { file: file('The file') },
 		label: 'Reading problems',
 	},
 	{
 		name: 'env_names',
 		description: `The environment variable names a pipeline can get, each with its source (setting, envFile, extension, secret, process), its state and whether the config uses it, the used names no source gives (missing) and the env file's note. Never a value. ${READ_ONLY} ${SHAPE}`,
-		shape: { file: file() },
+		shape: { file: file('The file') },
 		label: 'Reading environment variable names',
 	},
 	{
@@ -530,7 +530,7 @@ function logErrorsData(e: LogErrorsData, clip: Clip, fileShown: string): Record<
 /** A path as the result names it: workspace-relative, `/`-separated (else as given). */
 function shown(abs: string, ctx: FeatureToolContext): string {
 	const rel = path.relative(ctx.workspace, abs);
-	return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : abs;
+	return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? relativePosix(ctx.workspace, abs) : abs;
 }
 
 /**
@@ -625,8 +625,6 @@ export async function callFeatureTool(spec: FeatureToolSpec, input: Record<strin
 	}
 	return textResult(ctx.mask(JSON.stringify(featureEnvelope(tool, data), null, 2)), false);
 }
-
-const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * A step row's short result from a feature tool's output ("12 components", "2 errors, 1 warning",

@@ -19,7 +19,7 @@ import * as path from 'path';
 import { compareVersions, parseVersion } from '../../core/version';
 import { processAlive } from './env';
 import { RPCN_SKILLS } from './host';
-import { download, extractTarball, fetchJson, RuntimeCancelled, sweepStale, UnsafeArchive, type JsonAnswer } from './runtime';
+import { download, extractTarball, fetchJson, RuntimeCancelled, swapIn, sweepStale, UnsafeArchive, type JsonAnswer } from './runtime';
 
 /** The folder in the extension's global storage the downloaded copies live in. */
 export const SKILLS_DOWNLOAD_FOLDER = 'rpcn-skills';
@@ -361,26 +361,10 @@ export function downloadedShas(root: string): string[] {
  */
 export function installSkills(root: string, staged: StagedSkills): string {
 	const final = path.join(root, staged.sha);
-	let backup: string | undefined;
 	try {
-		if (fs.existsSync(final)) {
-			backup = path.join(root, `.old-${crypto.randomBytes(6).toString('hex')}`);
-			fs.renameSync(final, backup);
-		}
-		try {
-			fs.renameSync(staged.dir, final);
-		} catch (err) {
-			if (backup) {
-				fs.renameSync(backup, final);
-				backup = undefined;
-			}
-			throw err;
-		}
+		swapIn(root, staged.dir, final);
 	} finally {
 		fs.rmSync(staged.staging, { recursive: true, force: true });
-	}
-	if (backup) {
-		fs.rmSync(backup, { recursive: true, force: true });
 	}
 	return final;
 }

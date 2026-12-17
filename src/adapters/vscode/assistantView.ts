@@ -141,7 +141,7 @@ import { SHOW_GRAPH_COMMAND } from '../graphPanel/panels';
 import type { RuntimeView } from './assistantRuntime';
 import { INSTALL_RUNTIME_COMMAND, UPDATE_RUNTIME_COMMAND, type AssistantRuntime } from './assistantRuntime';
 import { TRY_LATEST_SKILLS_COMMAND } from './assistantSkills';
-import { applyEdit, isInside } from '../assistant/rules';
+import { applyEdit, isInside, relativePosix } from '../assistant/rules';
 import type { BinaryState } from '../redpandaConnect/binary';
 import { findOnPath } from '../redpandaConnect/process';
 import { webviewHtml } from '../graphPanel/html';
@@ -259,7 +259,7 @@ export function turnFiles(
 ): TurnFile[] {
 	const files: TurnFile[] = [];
 	for (const [abs, snap] of snapshots) {
-		const rel = path.relative(workspace, abs).split(path.sep).join('/');
+		const rel = relativePosix(workspace, abs);
 		if (snap.tooLarge) {
 			if (written.has(abs)) {
 				files.push({ abs, path: rel, before: null, after: null, added: 0, removed: 0, created: false, tooLarge: true });
@@ -882,7 +882,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return null;
 		}
 		const workspace = this.workspaceFolder();
-		const shown = workspace && isInside(workspace, file) ? path.relative(workspace, file).split(path.sep).join('/') : file;
+		const shown = workspace && isInside(workspace, file) ? relativePosix(workspace, file) : file;
 		const hint = this.attachHint();
 		return { file: this.mask(shown), name: this.mask(path.basename(file)), hint: hint === null ? null : this.mask(hint) };
 	}
@@ -1111,7 +1111,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				const stepId = a.stepId && t.steps.some((s) => s.id === a.stepId) ? a.stepId : t.steps.some((s) => s.id === id) ? id : null;
 				// Story 14: a diff card's hunk.
 				const edit: AssistantEditView | undefined = a.edit ? {
-					index: a.edit.index, file: this.mask(path.relative(t.workspace, a.edit.file).split(path.sep).join('/')),
+					index: a.edit.index, file: this.mask(relativePosix(t.workspace, a.edit.file)),
 					oldText: capDetail(this.mask(a.edit.hunk.oldString)), newText: capDetail(this.mask(a.edit.hunk.newString)),
 					...(a.edit.hunk.replaceAll === true ? { replaceAll: true } : {}),
 				} : undefined;
@@ -1189,12 +1189,12 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		// Epic 9, story 2: the pipeline's test file, when it is there (the unit-test line names it; Show in Testing view).
 		const testFile = isTestCommand(t.command) && t.review !== 'undone' ? existingTestFile(t.testPipeline) : undefined;
 		const reportPreview: AssistantReportPreviewView | null = report && t.reportFile ? {
-			file: this.mask(path.relative(t.workspace, t.reportFile).split(path.sep).join('/')),
+			file: this.mask(relativePosix(t.workspace, t.reportFile)),
 			verdict: report.verdict,
 			status: report.status === null ? null : capQa(this.mask(report.status)),
 			proposedChanges: report.proposedChanges,
 			...(report.unitTests !== undefined ? {
-				unitTests: this.mask(unitTestsText(report.unitTests, testFile ? path.relative(t.workspace, testFile).split(path.sep).join('/') : undefined)),
+				unitTests: this.mask(unitTestsText(report.unitTests, testFile ? relativePosix(t.workspace, testFile) : undefined)),
 			} : {}),
 		} : null;
 		if (ended && reportPreview) {
@@ -1238,7 +1238,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				})),
 				// Story 13: the described pipeline, byte-identical: "unchanged".
 				...(ended && t.pipelineUnchanged && t.describedPipeline ? [{
-					path: this.mask(path.relative(t.workspace, t.describedPipeline).split(path.sep).join('/')), added: 0, removed: 0, created: false, tooLarge: false, viewable: false, unchanged: true,
+					path: this.mask(relativePosix(t.workspace, t.describedPipeline)), added: 0, removed: 0, created: false, tooLarge: false, viewable: false, unchanged: true,
 				}] : []),
 			],
 			review: t.review,
@@ -1823,8 +1823,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const copyName = skills.kind === 'local' ? 'the local skills copy' : skills.kind === 'latest' ? `the latest skills ${skills.sha.slice(0, 7)}` : 'the bundled skills';
 		const kind = mode ?? command;
 		const started = `Assistant: ${kind === 'explain' ? 'an' : 'a'} ${kind} run started (${skill ?? 'no skill'}, ${settings.model}, ${copyName}).`;
-		const noteRel = note ? path.relative(workspace, note).split(path.sep).join('/') : undefined;
-		const pipelineRel = pipeline ? path.relative(workspace, pipeline).split(path.sep).join('/') : undefined;
+		const noteRel = note ? relativePosix(workspace, note) : undefined;
+		const pipelineRel = pipeline ? relativePosix(workspace, pipeline) : undefined;
 		try {
 			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
@@ -2042,7 +2042,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				if (event.lint !== undefined && (turn.command === 'build' || (turn.command === 'change' && event.lint !== '' && isInside(turn.workspace, event.lint)))) {
 					turn.lintRounds.push({ stepId: event.id, file: event.lint, outcome: undefined });
 					const shown = event.lint === '' ? '' : isInside(turn.workspace, event.lint)
-						? path.relative(turn.workspace, event.lint).split(path.sep).join('/') : path.basename(event.lint);
+						? relativePosix(turn.workspace, event.lint) : path.basename(event.lint);
 					label = lintRoundLabel(turn.lintRounds.length, shown);
 				}
 				this.addStep(turn, {
@@ -2323,7 +2323,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return;
 		}
 		const text = readText(file);
-		turn.note = text === null ? null : { file: path.relative(turn.workspace, file).split(path.sep).join('/'), status: designNoteStatus(text) };
+		turn.note = text === null ? null : { file: relativePosix(turn.workspace, file), status: designNoteStatus(text) };
 		// Story 6: its open decisions, for the preview card and the Build rule.
 		turn.noteDecisions = text === null ? [] : openDecisions(text);
 		turn.noteBlocking = text !== null && hasBlockingDecision(text);
@@ -2535,7 +2535,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		if (!open || !edit) {
 			return false;
 		}
-		const rel = path.relative(open.turn.workspace, edit.file).split(path.sep).join('/');
+		const rel = relativePosix(open.turn.workspace, edit.file);
 		const now = readText(edit.file);
 		const applied = now === null ? undefined : applyEdit(now, edit.hunk.oldString, edit.hunk.newString, edit.hunk.replaceAll === true);
 		if (applied === undefined) {
@@ -2627,7 +2627,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			// Epic 9, story 2: the Testing view, running the turn's test file (only while it is there).
 			const file = existingTestFile(turn.testPipeline);
 			if (file) {
-				this.options.log(`Assistant: Show in Testing view: running ${this.mask(path.relative(turn.workspace, file).split(path.sep).join('/'))}.`);
+				this.options.log(`Assistant: Show in Testing view: running ${this.mask(relativePosix(turn.workspace, file))}.`);
 				await vscode.commands.executeCommand('workbench.view.testing.focus');
 				await this.options.unitTests.runFile(vscode.Uri.file(file));
 			}

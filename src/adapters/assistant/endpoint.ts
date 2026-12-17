@@ -12,6 +12,7 @@
 
 import * as http from 'http';
 import * as https from 'https';
+import { isObject } from '../../shared/assistantProtocol';
 import { TunnelAgent } from './runtime';
 import type { AssistantAuth } from './host';
 
@@ -169,7 +170,6 @@ export function listModels(request: ListModelsRequest): Promise<ListModelsResult
 	});
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v : undefined);
 
 /** The first JSON object inside `text` (Claude Code's "API Error: 401 {…}"), if any. */

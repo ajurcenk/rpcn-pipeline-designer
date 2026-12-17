@@ -5,6 +5,8 @@
 // SCHEMA.md's `## links`. Nothing here reads or parses a hand-off file: everything comes from `data`.
 // No `vscode` import.
 
+import { countOf } from './textLines';
+
 export type LinkState = 'missing' | 'ready' | 'not_ready' | 'malformed';
 
 export interface LinkError {
@@ -153,8 +155,7 @@ export const CHANGE_STALE_LINE = 'The proposal is stale: the pipeline changed si
 export const TEST_CHANGED_DIAGNOSTIC = 'The pipeline changed since it was tested.';
 export const IN_LINE_TITLE = 'In line with the design';
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const openText = (n: number) => plural(n, 'open deviation', 'open deviations');
+const openText = (n: number) => countOf(n, 'open deviation', 'open deviations');
 
 const stateLabel = (state: LinkState): string => (state === 'not_ready' ? 'not ready' : state);
 

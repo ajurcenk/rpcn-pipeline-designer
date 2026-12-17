@@ -4,9 +4,10 @@
 // Plain functions over the messages' shapes, so they are tested without the SDK. No `vscode` or SDK import.
 
 import * as path from 'path';
+import { countOf } from '../../core/textLines';
 import { SHELL_LABEL, SKILL_READ_LABEL } from '../../shared/assistantProtocol';
 import { STEP_RESULT_CHARS, type AssistantEvent, type LintOutcome } from './host';
-import { isInside, OWN_TOOL_PREFIX, QUESTION_TOOL } from './rules';
+import { isInside, OWN_TOOL_PREFIX, QUESTION_TOOL, relativePosix } from './rules';
 import { FEATURE_TOOLS, featureSummary, featureToolOf } from './featureTools';
 import { envelopeText, lintOutcome, rpcnSubcommandOf, rpcnSummary, RPCN_TOOLS } from './rpcnTools';
 
@@ -20,11 +21,6 @@ export const PROGRESS_CHARS = 200;
 
 const RPCN_CHECK_SUBCOMMAND = /rpcn_check\.py\s+([a-z][a-z-]*)/;
 
-function clip(text: string): string {
-	const one = text.replace(/\s+/g, ' ').trim();
-	return one.length > PROGRESS_CHARS ? `${one.slice(0, PROGRESS_CHARS - 1)}…` : one;
-}
-
 /** A path as the view shows it: inside the workspace relative, inside the skills `rpcn-skills/…`, else its name. */
 export function displayPath(p: unknown, ctx: ProgressContext): string {
 	if (typeof p !== 'string' || p === '') {
@@ -32,10 +28,10 @@ export function displayPath(p: unknown, ctx: ProgressContext): string {
 	}
 	const abs = path.resolve(ctx.workspace, p);
 	if (isInside(ctx.skillsDir, abs)) {
-		return path.posix.join('rpcn-skills', path.relative(ctx.skillsDir, abs).split(path.sep).join('/'));
+		return path.posix.join('rpcn-skills', relativePosix(ctx.skillsDir, abs));
 	}
 	if (isInside(ctx.workspace, abs)) {
-		return path.relative(ctx.workspace, abs).split(path.sep).join('/') || '.';
+		return relativePosix(ctx.workspace, abs) || '.';
 	}
 	return path.basename(abs);
 }
@@ -122,8 +118,6 @@ export function lintTarget(name: string, input: Record<string, unknown>): string
  * default, its error's first line).
  */
 export type StepSummariser = (output: string, input: Record<string, unknown>, ok: boolean) => string | undefined;
-
-const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Story 8.12: the step rows' summarisers (story 8.4: the rpcn tools', failed or not, from their envelope); a tool without one shows no result. */
 export const STEP_SUMMARISERS: Readonly<Record<string, StepSummariser>> = {
@@ -219,7 +213,7 @@ export class StreamMapper {
 				this.open.set(b.id, { name: b.name, input });
 				const label = toolProgress(b.name, input, this.ctx);
 				const command = label === SHELL_LABEL ? String(input.command ?? '') : '';
-				const detail = clip(command);
+				const detail = oneLine(command, PROGRESS_CHARS);
 				// Manual check (8.3): the whole command too, when the one-line detail is not all of it.
 				const full = command.trim();
 				// Story 6: a Read's file, for the view to find the design note the turn read.

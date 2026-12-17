@@ -491,7 +491,6 @@ export type AssistantWebviewMessage =
 	/** Story 14: a diff card's Open diff (`id`: the approval's). */
 	| { readonly type: 'openEditDiff'; readonly id: string };
 
-export const ASSISTANT_TITLE = 'RPCN AI Assistant';
 /** Story 13: Ask RPCN Assistant (editor title, Explorer, the graph's toolbar): the view with that pipeline attached. */
 export const ASK_ASSISTANT_COMMAND = 'redpandaConnect.assistant.askAbout';
 export const ASK_ASSISTANT_LABEL = 'Ask RPCN Assistant';
@@ -617,7 +616,6 @@ export const BAD_SKILLS_PATH_TEXTS: Readonly<Record<SkillsPathProblem, string>> 
 };
 /** Story 10: Try the latest skills… (the command's title, and the no-download state's button). */
 export const TRY_LATEST_SKILLS_LABEL = 'Try the latest skills…';
-export const USE_BUNDLED_SKILLS_LABEL = 'Use the bundled skills';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Story 10: an ISO date as `2 Dec` (UTC), or `2 Dec 2026` with the year; `''` for no date. */
 export function shortDate(iso: string, year = false): string {
@@ -889,7 +887,8 @@ export function orderOptions<T extends { readonly label: string }>(options: read
 	return [...marked.filter((o) => o.pick), ...marked.filter((o) => !o.pick)];
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A JSON object (not null, not an array). */
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
 const ACCESS: readonly string[] = ['ready', 'unavailable', 'runtimeMissing', 'runtimeInstalling', 'runtimeOutdated', 'runtimeFailed', 'badSkillsPath', 'noAccess', 'badBaseUrl', 'baseUrlChanged',

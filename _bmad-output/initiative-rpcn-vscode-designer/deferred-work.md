@@ -231,6 +231,7 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-tracer-bullet-from-a-request-to-a-ready-design-note-in-the-a-plan.md`
   summary: Story 8.1's review deferred several items. To 8.5: a skills path with a space makes every rpcn_check call ask, and Stop doesn't close an open approval modal (8.5 moves approvals into the view). To 8.6: multi-root folder choice, a cross-check of the rendered webview fed by the real host, and a per-run cost budget if the SDK offers one. To story 1: Windows environment variables and rpk.exe.
   evidence: The review triage log rows 27 to 32 in the story 8.1 plan.
+  resolution: resolved by 8.4, 8.5 and 8.6 (8.11's sweep, 2026-12-17), except Windows (backlog story 1) and the per-run cost budget (its own entry below), which stay open.
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-one-vsix-per-platform-with-the-pinned-skills-and-the-claude-plan.md`
   summary: Updating or removing the assistant runtime in one VS Code window deletes the runtime a run in another window is using (the busy check is per window).
   evidence: `AssistantRuntime.remove()` and `installRuntime`'s removal of other versions check only this window's `running()`, while every window shares `<globalStorage>/agent-runtime`; settled by a cross-window in-use marker (story 8.2 review, P2-22).
@@ -238,10 +239,12 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-bump-the-bundled-rpcn-skills-to-3b66fdb-plan.md`
   summary: With rpcn-skills 3b66fdb, `/build` on a note whose pipeline already exists may go into rpcn-author's change mode and Edit the existing pipeline (each Edit asks with session key `Edit`; a Write over it is still denied) — 8.14 must decide how `/build` vs `/change` treat an existing pipeline, and cover it with tests.
   evidence: rpcn-author SKILL.md Step 2 now sends an existing `<dir>/<pipeline>` to `references/change.md`, which counts "bring orders.yaml in line with its design note" as a design change; `noteBuildHint` never checks whether `<name>.yaml` exists.
+  resolution: resolved by 8.14 (`story-change-an-existing-pipeline-one-approved-edit-at-a-time-plan.md`; 8.11's sweep, 2026-12-17): `/build` on a note whose pipeline exists does not run and its hint reads "The pipeline exists: change it with /change"; changes go through `/change`.
 
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-bump-the-bundled-rpcn-skills-to-3b66fdb-plan.md`
   summary: rpcn-author's headless change mode writes `<name>.change.md` (change@1), which `STAGE_ARTIFACTS['rpcn-author']` doesn't cover (it asks with session key `Write`) — 8.14 decides whether the extension's change flow uses it.
   evidence: `assets/rpcn-skills/skills/rpcn-author/references/change.md` §5 and `change-format.md`; the extension's runs are interactive, so it doesn't arise today.
+  resolution: resolved by 8.14 (its Never; 8.11's sweep, 2026-12-17): the change flow is interactive, one approved Edit at a time, and `<name>.change.md` is not offered.
 
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-change-an-existing-pipeline-one-approved-edit-at-a-time-plan.md`
   summary: Three integration tests outside 8.14's surface each timed out once in 8.14's local full stable runs (Live Bloblang diagnostics NO_BINARY at 90 s; Environment view HOVER CURRENT at 180 s; story 8.7 HAPPY_AUTHOR (fake model) at 120 s, in a slow 24-minute run); every earlier flaky-test bug (19, 21, 27, 37, 41, 61) is done.
@@ -256,7 +259,12 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-read-only-feature-tools-plan.md`
   summary: The live-data feature tools of story 8.8: metrics figures and the bottleneck for a running file or a Cloud pipeline (holding a short-lived feed), and recent log errors from Cloud (the log reader, needs log access) and from a local run (ERROR lines of its last 64 KiB of terminal output).
   evidence: Split at 8.8's planning (the user, 2026-12-15): all six tools came to about 2,300 tokens. 8.8 keeps the workspace tools (pipeline model, diagnostics, env var names, Cloud pipelines from the cache). Decisions already taken for this part: results are the same `{schema:1, ok, tool, data, errors}` JSON as 8.8's, pipeline data sits under an `untrusted` key with a fixed note, and log errors read both Cloud and the local run. AD-26 and E8 R5 list these tools, so epic 8's Done when is not met until they are built.
+  resolution: resolved by 8.17 (`metrics`, `story-live-data-feature-tools-metrics-plan.md`) and 8.18 (`log_errors`, `story-live-data-feature-tools-recent-log-errors-plan.md`) (8.11's sweep, 2026-12-17).
 
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-live-data-feature-tools-metrics-plan.md`
   summary: The recent log errors tool (`log_errors`, Cloud and the local run), split from 8.17 into its own entry 8.18.
   evidence: The user split 8.17 at planning on 2026-12-16: both tools came to about 2,100 tokens. 8.17's Plan Change Log keeps the first draft's log part.
+  resolution: resolved by 8.18 (`story-live-data-feature-tools-recent-log-errors-plan.md`; 8.11's sweep, 2026-12-17).
+- source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-refactor-sweep-plan.md`
+  summary: A per-run cost budget for an assistant run, if the Agent SDK offers one: deferred from 8.1 to 8.6 and still not built.
+  evidence: The host code sets no budget option today (`src/adapters/assistant/agentSdkHost.ts` passes none to the SDK's query); split out of the 8.1 entry by 8.11's sweep (2026-12-17).
