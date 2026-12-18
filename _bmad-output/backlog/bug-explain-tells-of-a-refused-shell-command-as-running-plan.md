@@ -3,7 +3,7 @@ title: 'Explain tells of a refused shell command as running in the background'
 type: 'bugfix'
 ticket: '74'
 created: '2026-12-18'
-status: 'built'
+status: done
 baseline_revision: '9bb797d5cbd76281b05a2d758a11d473a3481f0e'
 route: 'oneshot'
 route_source: 'auto'
