@@ -3,7 +3,7 @@ title: "A local run's log in a Pipeline Logs tab"
 type: 'feature'
 ticket: '75'
 created: '2026-12-18'
-status: 'built'
+status: done
 baseline_revision: '8ba6165c5c7f0e8f23edfa79448ab848dbd0755f'
 route: 'full'
 route_source: 'auto'
