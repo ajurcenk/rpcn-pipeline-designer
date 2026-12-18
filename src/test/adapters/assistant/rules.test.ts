@@ -4,8 +4,9 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	applyEdit, NO_CHANGE_OVERWRITE_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
-	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, samplesFileKind, shellKey,
+	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
+import { RUN_MAX_TIMEOUT_S as RPCN_TOOLS_RUN_MAX } from '../../../adapters/assistant/rpcnTools';
 
 // Story 8.1 (AD-26): the assistant's boundaries, ported from spike 65: the one shell rule, reads inside
 // the bundled skills, writes outside the workspace denied, the note written without asking, the rest asks.
@@ -453,6 +454,95 @@ suite('assistant rules (story 8.1)', () => {
 		assert.deepStrictEqual(preToolUseDecision('Write', { file_path: path.join(ws, 'a.design.md') }, explainer), { decision: 'deny', reason: EXPLAIN_NO_WRITE_TEXT });
 	});
 
+	test('bug 76: rpcn_check run goes with no card only bounded, with a timeout up to the limit; any other run asks, never remembered; explain denies every run', () => {
+		const run = (rest: string) => `uv run ${script} run ${rest}`;
+		const tester = { ...ctx(), skill: 'rpcn-test', pipeline: 'orders' };
+		const allowed = [
+			// BOUNDED, BOUNDED_T (rpcn-test's own dry run, its options in either form).
+			'orders.yaml --bounded --input msgs.jsonl',
+			'orders.yaml --bounded --input m --timeout 30',
+			'orders.yaml --bounded --input m --timeout=300',
+			'--bounded orders.yaml --input=m --resources r.yaml --resources=r2.yaml --env-file .env.example',
+			`${path.join(ws, 'orders.yaml')} --bounded --input ${path.join(ws, 'msgs.jsonl')} --timeout 0.5`,
+		];
+		for (const rest of allowed) {
+			assert.ok(isRpcnCheckCall(run(rest), ws, skills), rest);
+			assert.deepStrictEqual(decide('Bash', { command: run(rest) }, tester), { kind: 'allow', reason: 'the skills\' own rpcn_check call' }, rest);
+		}
+		const asks = [
+			// UNBOUNDED
+			'orders.yaml', 'orders.yaml --timeout 5', 'orders.yaml --input m',
+			// LONG
+			'orders.yaml --bounded --input m --timeout 301', 'orders.yaml --bounded --input m --timeout 86400', 'orders.yaml --bounded --input m --timeout inf',
+			'orders.yaml --bounded --input m --timeout 0', 'orders.yaml --bounded --input m --timeout abc', 'orders.yaml --bounded --input m --timeout=nan',
+			'orders.yaml --bounded --input m --timeout 3e2x', 'orders.yaml --bounded --input m --timeout 1e3', 'orders.yaml --bounded --input m --timeout=',
+			'orders.yaml --bounded --input m --timeout',
+			// TWICE
+			'orders.yaml --bounded --input m --timeout 5 --timeout 900',
+			// ABBREV
+			'orders.yaml --bound --input m', 'orders.yaml --bounded --input m --time 900', 'orders.yaml --bounded=1 --input m',
+			// HELP, a separator, an unknown option, two configs, an option's value that is an option
+			'-h', '--help', 'orders.yaml --bounded --input m -- x', 'orders.yaml --bounded --input m --verbose', 'orders.yaml other.yaml --bounded --input m',
+			'orders.yaml --bounded --input --timeout 900', '--bounded --input m',
+			// A path outside the folders, bounded (today's rule).
+			'/etc/x.yaml --bounded --input m',
+		];
+		for (const rest of asks) {
+			assert.ok(!isRpcnCheckCall(run(rest), ws, skills), rest);
+			assert.deepStrictEqual(decide('Bash', { command: run(rest) }, tester), { kind: 'ask', sessionKey: null }, rest);
+			// KEY: an unbounded run is never remembered, piped or not.
+			assert.strictEqual(shellKey(run(rest), ws, skills, root), null, rest);
+			assert.strictEqual(shellKey(`${run(rest)} 2>&1 | head`, ws, skills, root), null, `${rest} | head`);
+		}
+		// KEY: a bounded run piped keeps its key; the others' keys as today.
+		assert.strictEqual(shellKey(`${run('orders.yaml --bounded --input m')} 2>&1 | head`, ws, skills, root), 'rpcn_check run');
+		assert.strictEqual(shellKey(`uv run ${script} lint a.yaml | head`, ws, skills, root), 'rpcn_check lint');
+		// EXPLAIN: any run, bounded or not, is denied with the explain text.
+		const explainer = { workspace: ws, skillsDir: skills, pipeline: 'orders', mode: 'explain' as const, pipelineFile: path.join(ws, 'orders.yaml') };
+		for (const rest of [...allowed, ...asks]) {
+			assert.deepStrictEqual(decide('Bash', { command: run(rest) }, explainer), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT }, rest);
+		}
+		// OTHERS: as today, in every mode.
+		for (const mode of [undefined, 'explain', 'describe', 'change'] as const) {
+			const c = { ...ctx(), pipeline: 'orders', pipelineFile: path.join(ws, 'orders.yaml'), ...(mode ? { mode } : {}) };
+			for (const command of [`uv run ${script} lint orders.yaml`, `uv run ${script} list inputs`, `uv run ${script} fields inputs kafka_franz`]) {
+				assert.strictEqual(decide('Bash', { command }, c).kind, 'allow', `${mode} ${command}`);
+			}
+		}
+		assert.strictEqual(RUN_MAX_TIMEOUT_S, 300);
+		assert.strictEqual(RPCN_TOOLS_RUN_MAX, RUN_MAX_TIMEOUT_S);
+	});
+
+	test('bug 76 (review): rpcn-test\'s real dry run with its TMPDIR files; a path holding "=" is checked whole; --input - asks; explain refuses rpcn_run and both run paths', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp');
+		fs.mkdirSync(tmp, { recursive: true });
+		const tester = { ...ctx(), skill: 'rpcn-test', pipeline: 'orders' };
+		// AC 1: rpcn-test's own dry run, its messages, resources and env file in the agent's temporary folder.
+		const dry = `uv run ${script} run ${path.join(ws, 'orders.yaml')} --bounded --input ${path.join(tmp, 'rpcn-test-1', 'msgs.jsonl')} --resources ${path.join(tmp, 'r.yaml')} --env-file ${path.join(tmp, 'e.env')}`;
+		assert.deepStrictEqual(decide('Bash', { command: dry }, { ...tester, agentTmpDir: tmp }), { kind: 'allow', reason: 'the skills\' own rpcn_check call' });
+		assert.strictEqual(shellKey(dry, ws, skills, root, tmp), 'rpcn_check run');
+		assert.strictEqual(decide('Bash', { command: dry }, tester).kind, 'ask', 'no agentTmpDir: its files are outside');
+		// A path holding `=` is checked whole (only an option's `--opt=value` is split).
+		for (const command of [`uv run ${script} run orders.yaml --bounded --input /etc/a=b`, `uv run ${script} lint /etc/a=b`, `uv run ${script} run orders.yaml --bounded --input -`]) {
+			assert.ok(!isRpcnCheckCall(command, ws, skills), command);
+			assert.strictEqual(decide('Bash', { command }, tester).kind, 'ask', command);
+		}
+		assert.ok(isRpcnCheckCall(`uv run ${script} lint a=b.yaml`, ws, skills), 'a bare name with "=" stays allowed');
+		// EXPLAIN: a bounded shell run hits the new branch, an unbounded one the story 13 fallback; both refused.
+		const explainer = { workspace: ws, skillsDir: skills, pipeline: 'orders', mode: 'explain' as const, pipelineFile: path.join(ws, 'orders.yaml') };
+		const bounded = `uv run ${script} run orders.yaml --bounded --input m`;
+		const unbounded = `uv run ${script} run orders.yaml`;
+		assert.ok(isRpcnCheckCall(bounded, ws, skills), 'the bounded run is recognised (the new branch)');
+		assert.deepStrictEqual(decide('Bash', { command: bounded }, explainer), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT });
+		assert.ok(!isRpcnCheckCall(unbounded, ws, skills), 'the unbounded run is not (the fallback)');
+		assert.deepStrictEqual(decide('Bash', { command: unbounded }, explainer), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT });
+		// EXPLAIN_TOOL: the tools' rpcn_run is refused in explain; the other rpcn tools still run; rpcn_run runs outside explain.
+		assert.deepStrictEqual(decide('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, explainer), { kind: 'deny', message: EXPLAIN_NO_RUN_TEXT });
+		assert.deepStrictEqual(preToolUseDecision('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, explainer), { decision: 'deny', reason: EXPLAIN_NO_RUN_TEXT });
+		assert.strictEqual(decide('mcp__rpcn__rpcn_lint', { file: 'orders.yaml' }, explainer).kind, 'allow');
+		assert.strictEqual(decide('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, tester).kind, 'allow');
+	});
+
 	test('story 8.5: the hook and canUseTool give the same answer for the same call', () => {
 		const calls: [string, Record<string, unknown>][] = [
 			['Bash', { command: `uv run ${script} binary` }], ['Bash', { command: 'ls' }], ['Write', { file_path: path.join(ws, 'a.design.md') }],
@@ -461,7 +551,17 @@ suite('assistant rules (story 8.1)', () => {
 			['mcp__rpcn__x', {}], ['WebFetch', {}], ['WebSearch', {}], ['Task', {}], ['Skill', {}], ['Write', { file_path: path.join(ws, '.envrc') }],
 			['Read', { file_path: path.join(root, 'storage', 'assistant', 'claude-config', 'projects', 'p', 's', 'tool-results', 'z.txt') }],
 			['Read', { file_path: path.join(root, 'storage', 'other.txt') }],
+			// Bug 76: BOUNDED, UNBOUNDED, and (in explain, below) the shell run and EXPLAIN_TOOL.
+			['Bash', { command: `uv run ${script} run orders.yaml --bounded --input m` }], ['Bash', { command: `uv run ${script} run orders.yaml` }],
+			['mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }],
 		];
+		const explainer = { workspace: ws, skillsDir: skills, pipeline: 'orders', mode: 'explain' as const, pipelineFile: path.join(ws, 'orders.yaml') };
+		for (const [tool, input] of [['Bash', { command: `uv run ${script} run orders.yaml --bounded --input m` }], ['Bash', { command: `uv run ${script} run orders.yaml` }], ['mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }]] as [string, Record<string, unknown>][]) {
+			const hook = preToolUseDecision(tool, input, explainer);
+			assert.ok(hook, `a hook decision for ${tool} in explain`);
+			assert.strictEqual(hook.decision, 'deny', `${tool} ${JSON.stringify(input)} in explain`);
+			assert.strictEqual(hook.decision, canUseToolDecision(tool, input, explainer).kind, `${tool} ${JSON.stringify(input)} in explain`);
+		}
 		for (const [tool, input] of calls) {
 			const hook = preToolUseDecision(tool, input, ctx());
 			const can = canUseToolDecision(tool, input, ctx());

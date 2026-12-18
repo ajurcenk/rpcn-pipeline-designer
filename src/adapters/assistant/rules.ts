@@ -4,7 +4,8 @@
 //   - Bash: allowed without asking only for `uv run <script> <subcommand> …` with no shell
 //     metacharacter, where the script is an absolute path that resolves (symlinks followed) to an
 //     `rpcn_check.py` inside the skills copy in use, and every path argument resolves inside the
-//     workspace or the skills. Anything else asks, with its `shellKey` (or none: it always asks). Story 70:
+//     workspace or the skills. Bug 76: a `run` only bounded (`boundedRunArgs`); any other `run` asks, never
+//     remembered. Anything else asks, with its `shellKey` (or none: it always asks). Story 70:
 //     a redirect into the agent's own temporary folder (`> TMPDIR`) and a chain of keyed parts can have one.
 //   - Reads (Read, Glob, Grep) inside the workspace or the skills copy, or the agent's own
 //     `<CLAUDE_CONFIG_DIR>/projects/` (tool results Claude Code spilled there), are allowed without asking;
@@ -27,7 +28,8 @@
 //   - Story 13, a run on an attached pipeline: `describe` writes only `<name>.design.md` beside the pipeline
 //     with no card (another note asks); a write of the pipeline, its resources, any `.blobl` or `.env.example`
 //     is denied (`NO_DESCRIBE_EDIT_TEXT`). `explain` denies every write (`EXPLAIN_NO_WRITE_TEXT`, even in its
-//     TMPDIR) and every shell command but the skills' own `rpcn_check` call (`EXPLAIN_NO_SHELL_TEXT`).
+//     TMPDIR) and every shell command but the skills' own `rpcn_check` call (`EXPLAIN_NO_SHELL_TEXT`); bug 76:
+//     its `run` is denied too.
 //   - Story 14, `change` (rpcn-author's change mode on the attached pipeline): a Write, MultiEdit or NotebookEdit
 //     of an existing pipeline file (the pipeline, its resources, any `.blobl` or `.env.example`), and an Edit
 //     whose `old_string` is the whole file, are denied (`NO_CHANGE_OVERWRITE_TEXT`); a Write over the pipeline's
@@ -123,29 +125,80 @@ export function relativePosix(from: string, to: string): string {
 	return path.relative(from, to).split(path.sep).join('/');
 }
 
+/** The most a bounded `rpcn_check.py run` (and `rpcn_run`) may ask for (`--timeout`), in seconds. */
+export const RUN_MAX_TIMEOUT_S = 300;
+
+/** Bug 76: `run`'s options that take a value (`--opt value` or `--opt=value`). */
+const RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set(['--input', '--resources', '--env-file', '--timeout']);
+/** Bug 76: a timeout as Python's `float` reads it, plain decimal only (no `inf`, `nan`, `_` or sign). */
+const RUN_TIMEOUT_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Bug 76: whether `run`'s arguments (after the subcommand) are a bounded dry run: one config path,
+ * `--bounded`, `--input`, `--resources`, `--env-file` and `--timeout` (each `--opt value` or `--opt=value`)
+ * and nothing else (no abbreviation, `-h`, `--`), with every `--timeout` a finite `0 < t ≤ RUN_MAX_TIMEOUT_S`.
+ */
+export function boundedRunArgs(args: readonly string[]): boolean {
+	let bounded = false;
+	let configs = 0;
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		if (arg === '--bounded') {
+			bounded = true;
+			continue;
+		}
+		if (!arg.startsWith('-')) {
+			configs++;
+			continue;
+		}
+		const eq = arg.indexOf('=');
+		const option = eq < 0 ? arg : arg.slice(0, eq);
+		if (!RUN_VALUE_OPTIONS.has(option)) {
+			return false;
+		}
+		const value = eq < 0 ? args[++i] : arg.slice(eq + 1);
+		if (value === undefined || value === '' || value.startsWith('-')) {
+			return false;
+		}
+		if (option === '--timeout') {
+			const t = RUN_TIMEOUT_NUMBER.test(value) ? Number(value) : NaN;
+			if (!Number.isFinite(t) || t <= 0 || t > RUN_MAX_TIMEOUT_S) {
+				return false;
+			}
+		}
+	}
+	return bounded && configs === 1;
+}
+
 /**
  * Whether `command` is the skills' own `rpcn_check` call (the one shell rule). Story 9: a path argument
  * may also be inside `tmpDir`, the agent's own temporary folder (rpcn-test's checks of its fixed copies).
+ * Bug 76: a `run` only when it is bounded (`boundedRunArgs`).
  */
 export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string, tmpDir?: string): boolean {
+	return rpcnCheckSubcommand(command, cwd, skillsDir, tmpDir) !== undefined;
+}
+
+/** The subcommand of the skills' own `rpcn_check` call (see `isRpcnCheckCall`); `undefined`: it is not one. */
+function rpcnCheckSubcommand(command: unknown, cwd: string, skillsDir: string, tmpDir?: string): string | undefined {
 	if (typeof command !== 'string') {
-		return false;
+		return undefined;
 	}
 	const c = command.trim();
 	if (SHELL_META.test(c)) {
-		return false;
+		return undefined;
 	}
 	// Story 10: quote-aware (a skills copy under a folder with a space, macOS's `Application Support`, is
 	// quoted): `uv run <script> <subcommand> …`, every token a plain word.
 	const tokens = tokenize(c);
 	if (!tokens || tokens.some((t) => t.kind !== 'word' || t.expands)) {
-		return false;
+		return undefined;
 	}
 	const words = tokens.map((t) => (t.kind === 'word' ? t.text : ''));
 	const scriptPath = words[2] ?? '';
 	// Review 18: the script path is absolute (as the skills run it), never relative to the cwd.
 	if (words[0] !== 'uv' || words[1] !== 'run' || !/\/rpcn_check\.py$/.test(scriptPath) || !/^[a-z][a-z-]*$/.test(words[3] ?? '') || !path.isAbsolute(scriptPath)) {
-		return false;
+		return undefined;
 	}
 	let script: string;
 	let root: string;
@@ -153,22 +206,27 @@ export function isRpcnCheckCall(command: unknown, cwd: string, skillsDir: string
 		script = fs.realpathSync(scriptPath);
 		root = fs.realpathSync(path.resolve(skillsDir));
 	} catch {
-		return false;
+		return undefined;
 	}
 	if (path.basename(script) !== 'rpcn_check.py' || !script.startsWith(root + path.sep)) {
-		return false;
+		return undefined;
 	}
 	// Review 1: every argument that is a path (absolute, or with a `/` or `..`; an option's `=` value too)
 	// resolves inside the workspace or the skills copy; one that does not makes the call ask.
 	const args = words.slice(4).filter((a) => a !== '');
-	return args.every((arg) => {
-		const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
+	if (words[3] === 'run' && !boundedRunArgs(args)) {
+		return undefined;
+	}
+	const inside = args.every((arg) => {
+		// Bug 76 (review): only an option's `--opt=value` is split at `=`; a bare path is checked whole.
+		const value = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
 		if (!path.isAbsolute(value) && !value.includes('/') && !value.split(/[\\/]/).includes('..') && value !== '..') {
 			return true;
 		}
 		const abs = path.resolve(cwd, value);
 		return isInside(cwd, abs) || isInside(skillsDir, abs) || (tmpDir !== undefined && isInside(tmpDir, abs));
 	});
+	return inside ? words[3] : undefined;
 }
 
 const pathOf = (input: Record<string, unknown>): unknown => input.file_path ?? input.notebook_path ?? input.path;
@@ -247,6 +305,11 @@ export const NO_DESCRIBE_EDIT_TEXT = 'The pipeline is never changed in describe:
 export const EXPLAIN_NO_WRITE_TEXT = 'Explain writes nothing: answer from the files.';
 /** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). */
 export const EXPLAIN_NO_SHELL_TEXT = 'Explain runs no shell command but the skills\' rpcn_check.py; use the rpcn tools.';
+
+/** Bug 76 (review loop 1): the deny of an explain run's `rpcn_run` tool call. */
+export const EXPLAIN_NO_RUN_TEXT = 'Explain runs no pipeline: answer from the files.';
+/** The extension's own dry-run tool, as the model calls it. */
+const RPCN_RUN_TOOL = `${OWN_TOOL_PREFIX}rpcn_run`;
 
 /** Story 14: the deny of a change run's whole-file write over an existing pipeline file (no card). */
 export const NO_CHANGE_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline: a change is one Edit per hunk, never a Write or a whole-file Edit.';
@@ -489,7 +552,13 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		return { kind: 'question' };
 	}
 	if (tool === 'Bash') {
-		if (isRpcnCheckCall(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir)) {
+		const sub = rpcnCheckSubcommand(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir);
+		// Bug 76: an explain run runs no pipeline. Only a recognised (bounded) `run` reaches this; an
+		// unbounded one is refused by the story 13 fallback below.
+		if (sub === 'run' && ctx.mode === 'explain') {
+			return { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT };
+		}
+		if (sub !== undefined) {
 			return { kind: 'allow', reason: 'the skills\' own rpcn_check call' };
 		}
 		// Story 13: an explain run runs no other shell command (denied, not asked).
@@ -550,6 +619,10 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 			return DESCRIBE_NOTE_TOOLS.has(tool) && isDescribeNote(ctx, abs) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
 		}
 		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace, ctx.pipeline) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
+	}
+	// Bug 76 (review loop 1): an explain run runs no pipeline, not even the tools' bounded `rpcn_run`.
+	if (tool === RPCN_RUN_TOOL && ctx.mode === 'explain') {
+		return { kind: 'deny', message: EXPLAIN_NO_RUN_TEXT };
 	}
 	if (tool.startsWith(OWN_TOOL_PREFIX)) {
 		return { kind: 'allow', reason: 'the extension\'s own tools' };
@@ -979,7 +1052,11 @@ function rpcnCheckKey(words: readonly Word[], ctx: ShellKeyContext): string | nu
 	try {
 		const real = fs.realpathSync(script.text);
 		const root = fs.realpathSync(path.resolve(ctx.skillsDir));
-		return path.basename(real) === 'rpcn_check.py' && real.startsWith(root + path.sep) ? `rpcn_check ${sub.text}` : null;
+		if (path.basename(real) !== 'rpcn_check.py' || !real.startsWith(root + path.sep)) {
+			return null;
+		}
+		// Bug 76: a `run` that is not bounded is never remembered.
+		return sub.text !== 'run' || boundedRunArgs(words.slice(4).map((w) => w.text).filter((a) => a !== '')) ? `rpcn_check ${sub.text}` : null;
 	} catch {
 		return null;
 	}

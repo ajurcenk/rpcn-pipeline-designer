@@ -268,3 +268,10 @@
 - source_plan: `_bmad-output/initiative-rpcn-vscode-designer/epic-rpcn-ai-assistant/story-refactor-sweep-plan.md`
   summary: A per-run cost budget for an assistant run, if the Agent SDK offers one: deferred from 8.1 to 8.6 and still not built.
   evidence: The host code sets no budget option today (`src/adapters/assistant/agentSdkHost.ts` passes none to the SDK's query); split out of the 8.1 entry by 8.11's sweep (2026-12-17).
+
+- source_plan: `_bmad-output/backlog/bug-the-assistant-can-run-a-pipeline-against-its-real-input-and-output-with-no-card-plan.md`
+  summary: A bounded `rpcn_check.py run` (no card since bug 76) replaces only the config's input and output; its processors, `--resources` and an `--env-file` such as the real `.env` can still reach real systems (HTTP, SQL, caches) and use live credentials.
+  evidence: rpcn_check.py:784 ("the config's input and output are replaced by stdin and stdout"); the shell rule allows any `--env-file` inside the workspace. Bug 76's approved intent allows a bounded run with no card, so narrowing it (for example `--env-file` only `.env.example` or the agent's temporary folder) is a design decision for the user.
+- source_plan: `_bmad-output/backlog/bug-the-assistant-can-run-a-pipeline-against-its-real-input-and-output-with-no-card-plan.md`
+  summary: The shell rule's 300 s `--timeout` cap for a bounded run is above the Bash tool's 120 s default; the tool's kill of `uv` might leave the `rpk connect run` child running (maybe-false, unverified).
+  evidence: `rpcn_run` has its own SIGTERM-then-SIGKILL handling (`rpcnTools.ts` `KILL_GRACE_MS`); the shell path relies on the Bash tool's timeout. To settle: a real bounded run with `--timeout 200` through the Bash tool, then check for a leftover `redpanda-connect`/`rpk` process.

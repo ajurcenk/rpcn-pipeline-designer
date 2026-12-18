@@ -17,7 +17,7 @@ import { execFile } from 'child_process';
 import * as path from 'path';
 import { z } from 'zod';
 import { countOf } from '../../core/textLines';
-import { isInside, OWN_TOOL_PREFIX } from './rules';
+import { isInside, OWN_TOOL_PREFIX, RUN_MAX_TIMEOUT_S } from './rules';
 
 /** The script's subcommands the tools run. */
 export type RpcnSubcommand = 'binary' | 'list' | 'fields' | 'lint' | 'blobl' | 'run' | 'test' | 'hash';
@@ -45,8 +45,8 @@ const CHECK_S = 60;
 const RUN_DEFAULT_S = 10;
 /** Past the script's own timeout, this long before the call is killed. */
 export const KILL_GRACE_MS = 15_000;
-/** The most `rpcn_run` may ask for (`--timeout`), in seconds. */
-export const RUN_MAX_TIMEOUT_S = 300;
+/** The most `rpcn_run` may ask for (`--timeout`), in seconds (bug 76: kept in `rules`, which the shell rule shares). */
+export { RUN_MAX_TIMEOUT_S };
 /** After a SIGTERM, this long before SIGKILL. */
 const TERM_GRACE_MS = 2_000;
 /** The most stdout or stderr kept from one call. */
