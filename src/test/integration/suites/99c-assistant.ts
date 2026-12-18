@@ -3512,6 +3512,31 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual([row(0)?.approval, row(1)?.approval], ['session', 'remembered'], JSON.stringify(turn().steps));
 		});
 
+		test('bug 77 (fake model): after Allow Edit for this session, an Edit of an existing pipeline still shows its card, with no session choice; another file\'s Edit is remembered', async () => {
+			const notes = path.join(ws, 'bug77-notes.md');
+			const pipe77 = path.join(ws, 'bug77.yaml');
+			const yaml = 'input:\n  stdin: {}\noutput:\n  stdout: {}\n';
+			fs.writeFileSync(notes, 'one\ntwo\n');
+			fs.writeFileSync(pipe77, yaml);
+			approveWith = (card) => (card.sessionKey === null ? 'deny' : 'session');
+			fakeApi.turns = [
+				{ tool: 'Edit', input: { file_path: notes, old_string: 'one', new_string: 'ONE' } },
+				{ tool: 'Edit', input: { file_path: pipe77, old_string: 'stdin: {}', new_string: 'stdin: { codec: lines }' } },
+				{ tool: 'Edit', input: { file_path: notes, old_string: 'two', new_string: 'TWO' } },
+			];
+			try {
+				assert.strictEqual(await view().run(REQUEST), 'done', JSON.stringify(state()));
+				assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['bug77-notes.md', 'Edit'], ['bug77.yaml', null]], JSON.stringify(cards));
+				const row = (i: number) => turn().steps.find((x) => x.id === toolUseId(i));
+				assert.deepStrictEqual([row(0)?.approval, row(1)?.approval, row(2)?.approval], ['session', 'deny', 'remembered'], JSON.stringify(turn().steps));
+				assert.strictEqual(fs.readFileSync(pipe77, 'utf8'), yaml, 'the pipeline is unchanged');
+				assert.strictEqual(fs.readFileSync(notes, 'utf8'), 'ONE\nTWO\n');
+			} finally {
+				fs.rmSync(notes, { force: true });
+				fs.rmSync(pipe77, { force: true });
+			}
+		});
+
 		test('story 70 (fake model): a redirect into the run\'s TMPDIR, then `echo done`, offers its session key; after Allow for this session the same shape runs with no card; a write into the workspace still asks', async () => {
 			// This window's own folder (tmp/<extension host pid>), the shell's TMPDIR.
 			const tmp = path.join(STORAGE_DIR, 'assistant', 'tmp', String(process.pid));
@@ -4720,7 +4745,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(row?.mark, 'failed', JSON.stringify(turn().steps));
 			assert.ok(row?.result.includes('never writes over'), row?.result);
 			// The Edit of x.resources.yaml and the .env Write asked (both denied by the suite); .env.example did not.
-			assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['x.resources.yaml', 'Edit'], ['.env', null]], JSON.stringify(cards));
+			assert.deepStrictEqual(cards.map((c) => [path.basename(c.detail ?? ''), c.sessionKey]), [['x.resources.yaml', null], ['.env', null]], JSON.stringify(cards));
 			assert.strictEqual(fs.readFileSync(path.join(ws, '.env.example'), 'utf8'), 'A=\nB=\n');
 			assert.ok(!fs.existsSync(path.join(ws, '.env')));
 			assert.deepStrictEqual([3, 4].map((i) => fakeApi.results.get(toolUseId(i))?.isError), [false, false]);

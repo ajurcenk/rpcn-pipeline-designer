@@ -275,3 +275,6 @@
 - source_plan: `_bmad-output/backlog/bug-the-assistant-can-run-a-pipeline-against-its-real-input-and-output-with-no-card-plan.md`
   summary: The shell rule's 300 s `--timeout` cap for a bounded run is above the Bash tool's 120 s default; the tool's kill of `uv` might leave the `rpk connect run` child running (maybe-false, unverified).
   evidence: `rpcn_run` has its own SIGTERM-then-SIGKILL handling (`rpcnTools.ts` `KILL_GRACE_MS`); the shell path relies on the Bash tool's timeout. To settle: a real bounded run with `--timeout 200` through the Bash tool, then check for a leftover `redpanda-connect`/`rpk` process.
+- source_plan: `_bmad-output/backlog/bug-allow-for-this-session-lets-a-pipeline-file-be-edited-with-no-card-plan.md`
+  summary: Bug 77's "never remember a pipeline edit" detects a pipeline YAML by content only, so a file the user marks as Redpanda Connect through `redpandaConnect.filePatterns` (or a template with no detection key) keeps the rememberable Edit/Write key.
+  evidence: `isExistingPipelineFile` (`rules.ts`) uses `isRedpandaConnectConfig`, while `detect()` (`core/detection.ts`) also counts a file-pattern match; the rules have no settings access. Fix by passing the matched patterns in the boundary context.

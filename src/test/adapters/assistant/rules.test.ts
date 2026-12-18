@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	applyEdit, NO_CHANGE_OVERWRITE_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
+	applyEdit, isExistingPipelineFile, NO_CHANGE_OVERWRITE_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
 	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 import { RUN_MAX_TIMEOUT_S as RPCN_TOOLS_RUN_MAX } from '../../../adapters/assistant/rpcnTools';
@@ -227,12 +227,14 @@ suite('assistant rules (story 8.1)', () => {
 			assert.deepStrictEqual(kindOf('Write', p), { kind: 'deny', message: NO_OVERWRITE_TEXT }, p);
 			assert.deepStrictEqual(preToolUseDecision('Write', { file_path: path.join(dir, p) }, author), { decision: 'deny', reason: NO_OVERWRITE_TEXT });
 		}
-		assert.deepStrictEqual(kindOf('Edit', 'x.yaml'), { kind: 'ask', sessionKey: 'Edit' });
+		// Bug 77: an Edit of an existing pipeline file asks with no session key.
+		assert.deepStrictEqual(kindOf('Edit', 'x.yaml'), { kind: 'ask', sessionKey: null });
 		// Other existing YAML and mappings are not the build's own: they ask, as in 8.5.
 		for (const p of ['x.blobl', 'docker-compose.yml', 'other.yaml', '.github/workflows/ci.yml']) {
 			fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
 			fs.writeFileSync(path.join(dir, p), 'old');
-			assert.deepStrictEqual(kindOf('Write', p), { kind: 'ask', sessionKey: 'Write' }, p);
+			// Bug 77: an existing .blobl is a pipeline file, never remembered; the other YAML keeps its key.
+			assert.deepStrictEqual(kindOf('Write', p), { kind: 'ask', sessionKey: p.endsWith('.blobl') ? null : 'Write' }, p);
 		}
 		// Files this run created: written and edited again with no card (the lint revisions); one from before the run stays protected.
 		const created = { ...author, createdFiles: new Set([path.join(dir, 'x.yaml'), path.join(dir, 'x.shape.blobl'), path.join(dir, '.env.example'), path.join(dir, '.github', 'workflows', 'ci.yml')]) };
@@ -243,7 +245,8 @@ suite('assistant rules (story 8.1)', () => {
 		}
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yml') }, created), { kind: 'deny', message: NO_OVERWRITE_TEXT });
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, '.github', 'workflows', 'ci.yml') }, created), { kind: 'ask', sessionKey: 'Write' }, 'never in a dot-folder');
-		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, { ...created, skill: 'rpcn-design' }), { kind: 'ask', sessionKey: 'Write' }, 'only a build');
+		// Bug 77: the run's own pipeline (`x`, existing) asks with no session key outside a build.
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, { ...created, skill: 'rpcn-design' }), { kind: 'ask', sessionKey: null }, 'only a build');
 		// The design stage is unchanged: a yaml asks there, existing or not.
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'x.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
 		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'new.yaml') }, ctx()), { kind: 'ask', sessionKey: 'Write' });
@@ -422,10 +425,11 @@ suite('assistant rules (story 8.1)', () => {
 		// Another note is not the pipeline's: an existing one asks with no key.
 		fs.writeFileSync(at('q.design.md'), noteText);
 		assert.deepStrictEqual(decide('Edit', { file_path: at('q.design.md'), old_string: sep, new_string: `${sep}\n${row}` }, changer), { kind: 'ask', sessionKey: null });
-		// Without change mode, rpcn-author still Edits a note with no card and asks for an Edit of a pipeline with the Edit key.
+		// Without change mode, rpcn-author still Edits a note with no card and asks for an Edit of a pipeline
+		// (bug 77: with no session key, never remembered).
 		const author = { workspace: ws, skillsDir: skills, skill: 'rpcn-author', pipeline: 'p' };
 		assert.strictEqual(decide('Edit', { file_path: note, old_string: 'status: ready', new_string: 'status: draft' }, author).kind, 'allow');
-		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: yaml, new_string: 'x' }, author), { kind: 'ask', sessionKey: 'Edit' });
+		assert.deepStrictEqual(decide('Edit', { file_path: pipelineFile, old_string: yaml, new_string: 'x' }, author), { kind: 'ask', sessionKey: null });
 		assert.deepStrictEqual(decide('Write', { file_path: pipelineFile }, author), { kind: 'deny', message: NO_OVERWRITE_TEXT });
 		assert.strictEqual(SKIPPED_EDIT_TEXT, 'The user skipped this edit.');
 		// applyEdit: the first and only occurrence; none or two (without replace_all): undefined.
@@ -890,5 +894,51 @@ suite('assistant rules (story 8.1)', () => {
 		assert.strictEqual(approvalSummary('Write', { file_path: '/w/a.yaml' }), 'write /w/a.yaml');
 		assert.strictEqual(approvalSummary('WebFetch', {}), 'use WebFetch');
 		assert.strictEqual(approvalSummary('Bash', { command: 'x'.repeat(300) }).length, 'run ``'.length + 200);
+	});
+
+	test('bug 77: an existing pipeline file\'s write is never remembered for the session, in any mode; other files keep their key', () => {
+		const dir = path.join(ws, 'flows-77');
+		const at = (f: string) => path.join(dir, f);
+		fs.mkdirSync(path.join(dir, '.hidden'), { recursive: true });
+		const pipeline = 'input:\n  stdin: {}\noutput:\n  stdout: {}\n';
+		fs.writeFileSync(at('orders.yaml'), pipeline);
+		fs.writeFileSync(at('other.yml'), pipeline);
+		fs.writeFileSync(at('shared.resources.yaml'), 'cache_resources: []\n');
+		fs.writeFileSync(at('enrich.blobl'), 'root = this\n');
+		fs.writeFileSync(at('compose.yaml'), 'services:\n  app:\n    image: x\n');
+		fs.writeFileSync(at('README.md'), '# x\n');
+		fs.writeFileSync(path.join(dir, '.hidden', 'p.yaml'), pipeline);
+		fs.writeFileSync(at('Upper.YAML'), pipeline);
+		fs.writeFileSync(at('MAP.BLOBL'), 'root = this\n');
+		try {
+			// The helper: pipelines by content, any .blobl and resources file; not other YAML, a missing file or a dot-folder.
+			for (const f of ['orders.yaml', 'other.yml', 'shared.resources.yaml', 'enrich.blobl', 'Upper.YAML', 'MAP.BLOBL']) {
+				assert.ok(isExistingPipelineFile(ws, at(f), undefined), f);
+			}
+			for (const f of [at('compose.yaml'), at('README.md'), at('gone.yaml'), at('gone.blobl'), path.join(dir, '.hidden', 'p.yaml'), dir]) {
+				assert.ok(!isExistingPipelineFile(ws, f, undefined), f);
+			}
+			// A design turn (the user allowed Edit for the session): an Edit of the pipeline still asks with no key.
+			const designer = { workspace: ws, skillsDir: skills, skill: 'rpcn-design' };
+			for (const f of ['orders.yaml', 'other.yml', 'shared.resources.yaml', 'enrich.blobl']) {
+				for (const tool of ['Edit', 'Write', 'MultiEdit']) {
+					assert.deepStrictEqual(decide(tool, { file_path: at(f), old_string: 'a', new_string: 'b', content: 'x' }, designer), { kind: 'ask', sessionKey: null }, `${tool} ${f}`);
+					assert.deepStrictEqual(canUseToolDecision(tool, { file_path: at(f), old_string: 'a', new_string: 'b', content: 'x' }, designer), { kind: 'ask', sessionKey: null }, `canUseTool ${tool} ${f}`);
+				}
+			}
+			// Other files keep the rememberable key: other YAML, a Markdown file, a new pipeline-named file.
+			for (const f of ['compose.yaml', 'README.md', 'new.yaml', 'new.blobl']) {
+				assert.deepStrictEqual(decide('Edit', { file_path: at(f), old_string: 'a', new_string: 'b' }, designer), { kind: 'ask', sessionKey: 'Edit' }, f);
+			}
+			// rpcn-author on its own pipeline, outside change mode: no key; describe on another pipeline: no key.
+			assert.deepStrictEqual(decide('Edit', { file_path: at('orders.yaml'), old_string: 'a', new_string: 'b' }, { ...designer, skill: 'rpcn-author', pipeline: 'orders' }), { kind: 'ask', sessionKey: null });
+			assert.deepStrictEqual(decide('Write', { file_path: at('other.yml'), content: 'x' }, { ...designer, mode: 'describe' as const, pipelineFile: at('orders.yaml') }), { kind: 'ask', sessionKey: null });
+			// Change mode: another pipeline's Edit has no key either; a non-pipeline file keeps today's rule.
+			const changer = { ...designer, skill: 'rpcn-author', mode: 'change' as const, pipeline: 'orders', pipelineFile: at('orders.yaml') };
+			assert.deepStrictEqual(decide('Edit', { file_path: at('other.yml'), old_string: 'stdin', new_string: 'x' }, changer), { kind: 'ask', sessionKey: null });
+			assert.deepStrictEqual(decide('Write', { file_path: at('fresh.md'), content: 'x' }, changer), { kind: 'ask', sessionKey: 'Write' });
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

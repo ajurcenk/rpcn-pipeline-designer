@@ -41,11 +41,14 @@
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
 // The hook says `ask` for every ask, so none is left to Claude Code's own allow rules.
 // The session memory (which keys the user allowed for this session) is the view's; the adapter asks it.
+// Bug 77: a write of an existing pipeline file (`isExistingPipelineFile`) asks with no session key in every
+// mode, so Allow for this session never covers it.
 // No `vscode` or SDK import.
 
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { isRedpandaConnectConfig } from '../../core/detection';
 import { addedDeviations } from '../../core/designNote';
 
 export interface BoundaryContext {
@@ -286,6 +289,31 @@ function isOwnPipelineFile(workspace: string, p: string, pipeline: string | unde
 	}
 	const name = escapeRe(pipeline);
 	return new RegExp(`^${name}(?:\\.resources)?\\.ya?ml$|^${name}\\.[^.]+\\.blobl$`).test(path.basename(p)) && !inDotFolder(workspace, p);
+}
+
+/**
+ * Bug 77: whether `p` (absolute) is an existing pipeline file, whose write is never remembered for the session:
+ * the run's own pipeline files (`isOwnPipelineFile`), any `.blobl`, any `<name>.resources.yaml`/`.yml`, or a
+ * `.yaml`/`.yml` that is a Redpanda Connect config by its content; outside dot-folders, and only when it exists.
+ */
+export function isExistingPipelineFile(workspace: string, p: string, pipeline: string | undefined): boolean {
+	const name = path.basename(p);
+	if (inDotFolder(workspace, p) || !/\.(?:ya?ml|blobl)$/i.test(name)) {
+		return false;
+	}
+	let text: string;
+	try {
+		if (!fs.statSync(p).isFile()) {
+			return false;
+		}
+		if (isOwnPipelineFile(workspace, p, pipeline) || /\.blobl$/i.test(name) || /\.resources\.ya?ml$/i.test(name)) {
+			return true;
+		}
+		text = fs.readFileSync(p, 'utf8');
+	} catch {
+		return false;
+	}
+	return isRedpandaConnectConfig(text);
 }
 
 /** Story 8.7: the run's own new pipeline files (created by it, outside dot-folders), which it writes and edits with no card. */
@@ -600,7 +628,11 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		if (created) {
 			return { kind: 'allow', reason: 'a file this run created' };
 		}
+		// Bug 77: an existing pipeline file's write always asks, never remembered for the session (in every mode).
+		const pipelineFile = isExistingPipelineFile(ctx.workspace, abs, ctx.pipeline);
+		const ask = (key: string | null): ToolDecision => ({ kind: 'ask', sessionKey: pipelineFile ? null : key });
 		// Story 14: a change run's edits of the pipeline, one approved hunk at a time.
+		// (Its asks already have no key for every existing file.)
 		if (ctx.mode === 'change') {
 			return decideChange(tool, input, ctx, abs);
 		}
@@ -616,9 +648,9 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		}
 		// Story 13: in describe, rpcn-design's artifact is narrowed to the attached pipeline's own note.
 		if (ctx.mode === 'describe') {
-			return DESCRIBE_NOTE_TOOLS.has(tool) && isDescribeNote(ctx, abs) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
+			return DESCRIBE_NOTE_TOOLS.has(tool) && isDescribeNote(ctx, abs) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : ask(tool);
 		}
-		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace, ctx.pipeline) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : { kind: 'ask', sessionKey: tool };
+		return isStageArtifact(tool, abs, ctx.skill, ctx.workspace, ctx.pipeline) ? { kind: 'allow', reason: 'the stage\'s own artifact' } : ask(tool);
 	}
 	// Bug 76 (review loop 1): an explain run runs no pipeline, not even the tools' bounded `rpcn_run`.
 	if (tool === RPCN_RUN_TOOL && ctx.mode === 'explain') {
