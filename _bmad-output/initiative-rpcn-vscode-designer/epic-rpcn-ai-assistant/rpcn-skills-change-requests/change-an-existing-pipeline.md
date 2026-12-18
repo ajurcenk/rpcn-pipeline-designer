@@ -1,5 +1,7 @@
 # Change request: rpcn-author changes an existing pipeline, as a reviewable proposal
 
+> **Status (2026-12-18): landed upstream.** rpcn-skills 3b66fdb (bundled since 8.16) has rpcn-author apply a `<name>.change.md` proposal. The extension's own change flow (8.14) asks for no `.change.md` and edits the pipeline one approved hunk at a time, so it does not use the proposal file. Nothing to send.
+
 ## Context
 
 The Redpanda Connect VS Code extension's RPCN AI Assistant (architecture AD-26, epic 8) runs `rpcn-skills` through the Claude Agent SDK. A developer with a pipeline open asks to change its logic, for example "drop test orders before posting" or "retry the API with backoff". The assistant needs a skill path from that request to a change of the existing files that the developer can review before it lands.

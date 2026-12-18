@@ -143,3 +143,7 @@ No spec capability covers this epic (Source conflict in Notes), so its requireme
 - Waits on epic 5 because: the Cloud view and its pipelines, for the Cloud feature tools.
 - Waits on epic 6 because: the logs reader, for the recent-errors tool.
 - Waits on epic 7 because: the metrics feeds and the bottleneck logic, for the metrics tools.
+- Decision (the user, 2026-12-15 and 2026-12-16): 8.8's live-data tools moved to 8.17 (metrics) and 8.18 (recent log errors); 8.8 kept the read-only tools on what the editor already holds.
+- Decision (the user, 2026-12-17, replaces the 2026-12-01 note above on `links` data): the note card, the Build hint and the report card keep the extension's own parsers; 8.11 wrote the change request `rpcn-skills-change-requests/links-card-fields.md` for the fields `links` lacks (open decisions, proposed changes, unit-test result, a note before its pipeline exists). The move waits for those fields.
+- Open: Done when 3's macOS check (the one VSIX on a clean VS Code, Install assistant runtime…, one real request) was postponed by the user at 8.2; it is tracked as the retrospective's AI-5.
+- Closed (the user, 2026-12-17): accepted with open items after its retrospective (`epic-rpcn-ai-assistant-retrospective.md`); R1 and R2 became bugs 76 and 77 (done 2026-12-18).

@@ -112,7 +112,8 @@ Vision plus pain. Developers write Redpanda Connect pipeline YAML by hand, bounc
 - Any editing from the graph: add, remove, reorder, configure, schema-generated property forms; visual editing of nested structures.
 - Streams mode (multiple pipelines).
 - Bundled schema for use without a binary.
-- Writing or running `rpk connect test` unit tests, AI assistance, debugging and profiling (including groundwork such as per-processor run output), data-flow visualization, log-error node highlighting.
+- Writing or running `rpk connect test` unit tests, debugging and profiling (including groundwork such as per-processor run output), data-flow visualization, log-error node highlighting.
+- ~~AI assistance.~~ In scope since 2026-11-23 (user, epic 8): the RPCN AI Assistant in its own view, designing, building, testing, describing, explaining and changing pipelines with the rpcn skills on the user's own model endpoint (epic 8, done 2026-12-17). No capability covers it yet; the epic holds its requirements (E8 R1–R11), and architecture AD-26 its host and boundaries.
 - ~~Metrics.~~ In scope since 2026-11-18 (user, epic 7): a local run's and a Cloud pipeline's metrics in the Pipeline Metrics tab and on the graph (epic 7, done 2026-11-21). No capability covers them yet; the epic holds their requirements (E7 R1–R9), and architecture AD-25 their reading rules.
 - Large configs (thousands of lines).
 - Lint while typing.

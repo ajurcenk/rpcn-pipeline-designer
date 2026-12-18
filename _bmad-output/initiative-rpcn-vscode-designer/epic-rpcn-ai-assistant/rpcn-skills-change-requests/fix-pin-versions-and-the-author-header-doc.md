@@ -1,5 +1,7 @@
 # Change request: one set of tested pins, and rpcn-author carries the hand-off header rules
 
+> **Status (2026-12-18): open, not yet sent.** No sign of it in the rpcn-skills checkout at `9555d68`. To send to the rpcn-skills project.
+
 ## Context
 
 The Redpanda Connect VS Code extension bundles rpcn-skills `3b66fdbaa5d4f0bc933b1b7f76145efbdba54afa` (its story 8.16). The extension's review of that copy found two inconsistencies inside the skills themselves. The extension never edits the skills, so they come here.

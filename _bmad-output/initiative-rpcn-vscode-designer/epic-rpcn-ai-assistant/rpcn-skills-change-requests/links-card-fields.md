@@ -1,5 +1,7 @@
 # Change request: `rpcn_check.py links` carries what the assistant's cards show
 
+> **Status (2026-12-18): open, not yet sent** (written by 8.11, 2026-12-17). Not in the rpcn-skills checkout at `9555d68`. To send to the rpcn-skills project; the extension's card move waits for it.
+
 ## Context
 
 The Redpanda Connect VS Code extension's RPCN AI Assistant (AD-26, epic 8) shows three cards built from the hand-off files beside a pipeline:

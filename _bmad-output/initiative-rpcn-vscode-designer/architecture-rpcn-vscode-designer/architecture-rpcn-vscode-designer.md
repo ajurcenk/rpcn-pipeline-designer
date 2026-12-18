@@ -7,7 +7,7 @@ paradigm: 'unidirectional data flow (host→webview) + ports-and-adapters in the
 scope: 'VS Code extension: read-only pipeline graph + Redpanda Connect-aware YAML editor + local run (POC / first release)'
 status: final
 created: '2026-10-05'
-updated: '2026-11-24'
+updated: '2026-12-18'
 binds: []
 sources:
   - ../brief-rpcn-vscode-designer/brief-rpcn-vscode-designer.md
@@ -460,7 +460,7 @@ Operational envelope:
 | ~~BYOC deploy~~ Closed | Built in epic 5 (AD-23) for BYOC and Dedicated clusters, in its own `src/adapters/cloud` adapter; Dedicated is the verified type. |
 | ~~Metrics~~ Closed | Built in epic 7 (AD-25, `epic-pipeline-metrics`, done 2026-11-21) for a local run and a Cloud pipeline, in its own `src/adapters/metrics` adapter. |
 | Testing (`rpk connect test`), debugging | Unit tests are epic 9 (AD-27, from 2026-12-08), on the RedpandaConnect adapter (AD-9). Debugging is a later phase in the brief. |
-| AI assist | AD-26 (adopted 2026-11-24 from spike 65) fixes the RPCN AI Assistant's host (design and author first). Tune, scale and deploy stages wait for their skills. Packaging per platform is the epic's decision. |
+| ~~AI assist~~ Closed | Built in epic 8 (AD-26, `epic-rpcn-ai-assistant`, done 2026-12-17): design, author, test, describe, explain and change, in one VSIX for every platform (AD-26, amended 2026-11-25). Tune, scale and deploy stages wait for their skills. |
 | elkjs license | Accepted for the POC. Revisit before 1.0 (alternative: @dagrejs/dagre 3.1.1, MIT). |
 | Bundled schema fallback | Parked in the brief. The schema always comes from the user's binary for now. |
 | Telemetry | Not needed for a POC. Not decided. |

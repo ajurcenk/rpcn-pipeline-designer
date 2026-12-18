@@ -1,5 +1,7 @@
 # Change request: rpcn-design writes a design note for an existing pipeline
 
+> **Status (2026-12-18): landed upstream.** rpcn-skills 3b66fdb (bundled since 8.16) has rpcn-design's `references/describe.md`, which the extension's Describe (8.13) runs. Nothing to send.
+
 ## Context
 
 The Redpanda Connect VS Code extension's RPCN AI Assistant (AD-26, epic 8) moves a developer through Design → Author → Test, and the design note drives each stage. Most developers already have pipelines that were written by hand, with no note. To change one through the assistant, or to test it against a design, the assistant first needs a note that describes what that pipeline does today.

@@ -1,5 +1,7 @@
 # Change request: the skills call the host's `rpcn_*` tools when it offers them
 
+> **Status (2026-12-18): open, not yet sent; send first.** Not in the rpcn-skills checkout at `9555d68`. Until it lands, only a prompt hint steers the agent to the extension's in-process `rpcn_*` tools.
+
 ## Context
 
 The Redpanda Connect VS Code extension's RPCN AI Assistant (AD-26, epic 8) runs `rpcn-design`, `rpcn-author` and `rpcn-test` through the Claude Agent SDK. Its story 8.4 adds eight tools to the agent, served in process by the extension as `mcp__rpcn__rpcn_*`:
