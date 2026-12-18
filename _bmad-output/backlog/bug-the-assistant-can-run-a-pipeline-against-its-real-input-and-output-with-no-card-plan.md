@@ -3,7 +3,7 @@ title: 'The assistant can run a pipeline against its real input and output with 
 type: 'bugfix'
 ticket: '76'
 created: '2026-12-17'
-status: 'built'
+status: done
 baseline_revision: '5da9eefdf6abd6453d8ccedd425eb00fe56d8d43'
 route: 'full'
 route_source: 'auto'
