@@ -3,7 +3,7 @@ title: 'Allow for this session lets a pipeline file be edited with no card'
 type: 'bugfix'
 ticket: '77'
 created: '2026-12-18'
-status: 'built'
+status: done
 baseline_revision: '5972cfab94698f181ed24cd61ce970d074acbeda'
 route: 'oneshot'
 route_source: 'auto'
