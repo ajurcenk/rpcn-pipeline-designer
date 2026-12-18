@@ -29,7 +29,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { METRICS_INTERVAL_MS, METRICS_VIEW_ID, SHOW_METRICS_COMMAND } from '../../../adapters/vscode/metricsPanel';
-import { RUN_MENU_COMMAND, SHOW_METRICS_ACTION, stopAction } from '../../../adapters/vscode/run';
+import { RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, stopAction } from '../../../adapters/vscode/run';
 import { type ExtensionApi } from '../../../extension';
 import type { GraphPanelHandle } from '../../../adapters/graphPanel/panels';
 import type { NodeFiguresById } from '../../../shared/protocol';
@@ -617,7 +617,7 @@ suite('Pipeline metrics (integration, ticket 7.2)', function () {
 		try {
 			// The item's own command, with its arguments.
 			await vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri);
-			assert.deepStrictEqual(menus, [[stopAction('status.yaml'), SHOW_METRICS_ACTION]]);
+			assert.deepStrictEqual(menus, [[stopAction('status.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]);
 			assert.ok(await waitFor(() => metrics().visible && metrics().file === doc.uri.toString(), 10_000), String(metrics().file));
 			assert.strictEqual(metrics().title, 'Local run · status.yaml');
 			let n = 100;

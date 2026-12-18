@@ -1,0 +1,264 @@
+// Story 75: a local run's log in a Pipeline Logs tab, end to end in the stable run with a fake binary (as
+// 98-metrics.ts). The fake's `run` writes `<config>.log` at its start, then each `<config>.more` (stdout)
+// and `<config>.err` (stderr) the test drops, until it is stopped. The tab is read through its test seam
+// (`runLog`: its posted messages, its rows, `receive` as the webview posts). The matrix rows: LIVE,
+// LATE_OPEN, CHUNKS, STOPPED, CAP (more than 64 KiB, 10,050 lines), FILTER, RERUN, NOT_RUN, MASK, TWO_TABS
+// and MENU. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
+// extension's own `$ …` and exit lines (as a run with no tab writes it). A rebind is covered by the unit tests.
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { LOGS_VIEW_ID } from '../../../adapters/vscode/logsPanel';
+import { RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, stopAction } from '../../../adapters/vscode/run';
+import { EXITED_STATUS, RUN_LOG_CAP, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
+import { NO_FILTER, type LogsHostMessage } from '../../../shared/logsProtocol';
+import { type ExtensionApi } from '../../../extension';
+import { connectScript, fixtureBodies, makeTempDir, writeFakeBinary } from '../../helpers/fakeBinary';
+import { EXTENSION_ID, waitFor } from '../helpers';
+
+const CONFIG = 'input:\n  generate:\n    mapping: root = "tick"\noutput:\n  drop: {}\n';
+const STOPPED_LINE = 'Redpanda Connect stopped (exit code 0).\n';
+const TRANSCRIPT_LIMIT = 65_536;
+
+suite('Local run log (integration, story 75)', function () {
+	this.timeout(120_000);
+	let dir: string;
+	const originalPath = process.env.PATH;
+	const api = () => vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.exports;
+	const runLog = () => api().runLog!;
+	const config = () => vscode.workspace.getConfiguration('redpandaConnect');
+
+	async function open(name: string, log = ''): Promise<vscode.TextDocument> {
+		const file = path.join(dir, name);
+		fs.writeFileSync(file, CONFIG);
+		fs.writeFileSync(`${file}.log`, log);
+		const doc = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(doc);
+		assert.ok(await waitFor(() => api().detection.isDetected(doc.uri), 5_000));
+		return doc;
+	}
+
+	async function runAndWait(doc: vscode.TextDocument): Promise<void> {
+		await vscode.commands.executeCommand('redpandaConnect.run', doc.uri);
+		assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'running', 15_000));
+	}
+
+	async function stop(doc: vscode.TextDocument): Promise<void> {
+		await vscode.commands.executeCommand('redpandaConnect.stop', doc.uri);
+		assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'exited', 15_000));
+	}
+
+	/** Has the running fake write `text` to stdout (`.more`) or stderr (`.err`), and waits until it did. */
+	async function emit(doc: vscode.TextDocument, text: string, stream: 'more' | 'err' = 'more'): Promise<void> {
+		const target = `${doc.uri.fsPath}.${stream}`;
+		assert.ok(await waitFor(() => !fs.existsSync(target), 10_000), 'the previous write was taken');
+		fs.writeFileSync(`${target}.tmp`, text);
+		fs.renameSync(`${target}.tmp`, target);
+		assert.ok(await waitFor(() => !fs.existsSync(target), 10_000), `the fake wrote ${JSON.stringify(text)}`);
+	}
+
+	/** The run terminal's transcript after the `$ …` line. */
+	const written = (doc: vscode.TextDocument) => {
+		const t = api().run.outputOf(doc.uri) ?? '';
+		return t.slice(t.indexOf('\n') + 1);
+	};
+	const messages = (doc: vscode.TextDocument) => runLog().rows(doc.uri).map((r) => r.message);
+	const lastOf = <T extends LogsHostMessage['type']>(doc: vscode.TextDocument, type: T) =>
+		[...runLog().posted(doc.uri)].reverse().find((m) => m.type === type) as Extract<LogsHostMessage, { type: T }> | undefined;
+	const close = (doc: vscode.TextDocument) => runLog().panelOf(doc.uri)?.dispose();
+	/** Whether a row with `message` was posted to the tab (live in an `append`, or in a `show` when the page's `ready` came first). */
+	const postedRow = (doc: vscode.TextDocument, message: string) =>
+		runLog().posted(doc.uri).some((m) => (m.type === 'append' || m.type === 'show') && m.rows.some((r) => r.message === message));
+
+	suiteSetup(async () => {
+		await vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.activate();
+		const fixtures = fixtureBodies('4.112.0');
+		process.env.PATH = (originalPath ?? '').split(path.delimiter)
+			.filter((d) => d && !['rpk', 'redpanda-connect'].some((b) => fs.existsSync(path.join(d, b))))
+			.join(path.delimiter);
+		dir = makeTempDir('rpcn-run-log-');
+		const run = [
+			// The tools it uses (`cat`, `rm`, `sleep`) may sit beside an `rpk` the narrowed PATH leaves out.
+			`PATH='${(originalPath ?? '').replace(/'/g, `'\\''`)}'`,
+			`trap 'exit 0' INT`,
+			'if [ -f "$last.log" ]; then cat "$last.log"; fi',
+			'while :; do',
+			'  if [ -f "$last.more" ]; then cat "$last.more"; rm -f "$last.more"; fi',
+			'  if [ -f "$last.err" ]; then cat "$last.err" >&2; rm -f "$last.err"; fi',
+			'  sleep 0.05',
+			'done',
+		].join('\n');
+		const bin = writeFakeBinary(dir, 'redpanda-connect', connectScript({ version: '4.112.0', ...fixtures, run }));
+		await config().update('binaryPath', bin, vscode.ConfigurationTarget.Global);
+		assert.ok(await waitFor(() => api().redpandaConnect.state.kind === 'ok'
+			&& (api().redpandaConnect.state as { path: string }).path === bin, 30_000));
+		assert.ok(api().runLog, 'the test seam is there in test mode');
+	});
+
+	suiteTeardown(async () => {
+		await vscode.commands.executeCommand('workbench.action.closePanel');
+		await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		vscode.window.terminals.filter((t) => t.name.startsWith('Redpanda Connect: ')).forEach((t) => t.dispose());
+		process.env.PATH = originalPath;
+		await config().update('binaryPath', undefined, vscode.ConfigurationTarget.Global);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('LATE_OPEN / LIVE / CHUNKS / STOPPED: 30 lines before Show log are there; new ones appended live, plain ones raw; a split line and a partial one at exit are one row each; a stop keeps the rows', async () => {
+		const lines = Array.from({ length: 30 }, (_v, i) => (i % 3 === 0
+			? `time="2026-12-18T10:00:${String(i).padStart(2, '0')}Z" level=info msg="logfmt ${i}" path=root.input`
+			: i % 3 === 1 ? JSON.stringify({ level: 'warn', msg: `json ${i}`, label: 'j' }) : `plain ${i}`));
+		const log = `${lines.join('\n')}\n`;
+		const doc = await open('live.yaml', log);
+		await runAndWait(doc);
+		assert.ok(await waitFor(() => runLog().rows(doc.uri).length === 30, 10_000), `30 lines: ${runLog().rows(doc.uri).length}`);
+		assert.ok(!runLog().isOpen(doc.uri), 'a run does not open the tab');
+		await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND);
+		assert.ok(runLog().isOpen(doc.uri));
+		const show = lastOf(doc, 'show')!;
+		assert.strictEqual(show.title, 'Local run · live.yaml');
+		assert.deepStrictEqual(show.rows.map((r) => r.message), lines.map((l, i) => (i % 3 === 0 ? `logfmt ${i}` : i % 3 === 1 ? `json ${i}` : l)));
+		assert.deepStrictEqual(show.rows.slice(0, 3).map((r) => [r.level, r.instance, r.raw ?? false]), [['INFO', 'root.input', false], ['WARN', 'j', false], ['', '', true]]);
+		assert.strictEqual(show.rows[0].time, Date.parse('2026-12-18T10:00:00Z'));
+		assert.deepStrictEqual(show.state.counts.levels, { error: 0, warn: 10, info: 10, debug: 0, other: 10 });
+		// LIVE: a new line, from stderr too.
+		await emit(doc, 'level=error msg="fresh" path=root.output\n');
+		await emit(doc, 'on stderr\n', 'err');
+		assert.ok(await waitFor(() => messages(doc).slice(-2).join('|') === 'fresh|on stderr', 5_000), messages(doc).slice(-3).join('|'));
+		assert.ok(await waitFor(() => postedRow(doc, 'on stderr'), 5_000), 'posted live');
+		// CHUNKS: one line in two writes.
+		await emit(doc, 'level=debug msg="spl');
+		await emit(doc, 'it line"\n');
+		await emit(doc, 'no newline at exit');
+		assert.ok(await waitFor(() => messages(doc).at(-1) === 'split line', 5_000), messages(doc).slice(-2).join('|'));
+		await stop(doc);
+		assert.ok(await waitFor(() => messages(doc).at(-1) === 'no newline at exit', 5_000), messages(doc).slice(-2).join('|'));
+		assert.strictEqual(messages(doc).length, 34, 'the rows stay after the stop');
+		assert.ok(await waitFor(() => lastOf(doc, 'status')?.status === EXITED_STATUS, 5_000));
+		// The terminal got exactly what the binary wrote.
+		assert.strictEqual(written(doc), `${log}level=error msg="fresh" path=root.output\non stderr\nlevel=debug msg="split line"\nno newline at exit${STOPPED_LINE}`);
+
+		// RERUN: the rows start over.
+		fs.writeFileSync(`${doc.uri.fsPath}.log`, 'level=info msg="second run"\n');
+		await runAndWait(doc);
+		assert.ok(await waitFor(() => messages(doc).join('|') === 'second run', 10_000), messages(doc).slice(0, 3).join('|'));
+		assert.deepStrictEqual(lastOf(doc, 'show')!.rows.map((r) => r.message).filter((m) => m !== 'second run'), [], 'the new run\'s show holds none of the old rows');
+		await stop(doc);
+		close(doc);
+	});
+
+	test('CAP / FILTER: more than 64 KiB, 10,050 lines: the last 10,000 rows, 50 dropped; a level and a search keep only matching rows with per-level counts; the transcript as written', async () => {
+		const lines = Array.from({ length: RUN_LOG_CAP + 50 }, (_v, i) => (i % 3 === 0
+			? `level=info msg="logfmt line ${i}" path=root.pipeline.processors.0`
+			: i % 3 === 1 ? JSON.stringify({ level: 'warn', msg: `json line ${i}` }) : `plain line ${i}`));
+		const log = `${lines.join('\n')}\n`;
+		assert.ok(log.length > TRANSCRIPT_LIMIT);
+		const doc = await open('cap.yaml', log);
+		await runAndWait(doc);
+		assert.ok(await waitFor(() => runLog().droppedOf(doc.uri) === 50, 20_000), `dropped: ${runLog().droppedOf(doc.uri)}`);
+		await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+		const show = lastOf(doc, 'show')!;
+		assert.strictEqual(show.rows.length, RUN_LOG_CAP);
+		assert.strictEqual(show.dropped, 50);
+		const messageOf = (l: string) => (l.startsWith('{') ? (JSON.parse(l) as { msg: string }).msg : l.startsWith('level=') ? /msg="([^"]*)"/.exec(l)![1] : l);
+		assert.deepStrictEqual(show.rows.map((r) => r.message), lines.slice(50).map(messageOf), 'the newest 10,000, in order');
+		assert.strictEqual(show.state.counts.total, RUN_LOG_CAP);
+		// FILTER: warn only, searching "line 99".
+		await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['warn'], text: 'line 99' } });
+		const filtered = lastOf(doc, 'show')!;
+		const expected = lines.slice(50).filter((l) => l.startsWith('{') && l.includes('line 99')).map(messageOf);
+		assert.ok(expected.length > 0);
+		assert.deepStrictEqual(filtered.rows.map((r) => r.message), expected);
+		const kept = lines.slice(50);
+		assert.deepStrictEqual(filtered.state.counts, {
+			levels: { error: 0, warn: kept.filter((l) => l.startsWith('{')).length, info: kept.filter((l) => l.startsWith('level=')).length, debug: 0, other: kept.filter((l) => l.startsWith('plain')).length },
+			total: RUN_LOG_CAP, matched: expected.length,
+		});
+		await runLog().receive(doc.uri, { type: 'filterChanged', filter: NO_FILTER });
+		await stop(doc);
+		assert.strictEqual(api().run.outputOf(doc.uri), `${log}${STOPPED_LINE}`.slice(-TRANSCRIPT_LIMIT), 'the transcript is the last 64 KiB written');
+		close(doc);
+	});
+
+	test('NOT_RUN: Show log on a file that has not run: the not-run state with Run; Run starts it and its lines come', async () => {
+		const doc = await open('never.yaml', 'level=info msg="now it runs"\n');
+		await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND);
+		assert.deepStrictEqual(lastOf(doc, 'show')!.state.panelState, { kind: 'notRun', file: 'never.yaml' });
+		assert.deepStrictEqual(lastOf(doc, 'show')!.rows, []);
+		await runLog().receive(doc.uri, { type: 'runRequested' });
+		assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'running', 15_000), 'Run started it');
+		assert.ok(await waitFor(() => messages(doc).join('|') === 'now it runs', 10_000));
+		assert.deepStrictEqual(lastOf(doc, 'show')!.state.panelState, { kind: 'none' });
+		await stop(doc);
+		close(doc);
+	});
+
+	test('MASK: a secret value and the home folder are masked in the row, the search and the copy (a secret loaded later too)', async () => {
+		const secret = 'tok-75-run-log-secret';
+		const home = os.homedir();
+		const doc = await open('mask.yaml', `level=info msg="using ${secret}" file=${home}/project/x.yaml\n`);
+		const secrets = api().secrets!;
+		try {
+			await runAndWait(doc);
+			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+			assert.ok(await waitFor(() => messages(doc).length === 1, 10_000));
+			assert.deepStrictEqual(runLog().rows(doc.uri)[0].fields, [['file', '~/project/x.yaml']]);
+			assert.ok(await secrets.set(undefined, 'RUN_LOG_75', secret));
+			assert.ok(await waitFor(() => lastOf(doc, 'show')?.rows[0]?.message === 'using •••••', 10_000), JSON.stringify(lastOf(doc, 'show')?.rows[0]));
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, text: 'tok-75' } });
+			assert.deepStrictEqual(lastOf(doc, 'show')!.rows, [], 'the search does not find the masked value');
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: NO_FILTER });
+			await runLog().receive(doc.uri, { type: 'copyRequested', id: lastOf(doc, 'show')!.rows[0].id });
+			const copied = await vscode.env.clipboard.readText();
+			assert.strictEqual(copied, 'level=info msg="using •••••" file=~/project/x.yaml');
+			assert.ok(!written(doc).includes('•••••'), 'the terminal is not masked');
+			// Removed: the value stays masked in the row, the search and the copy.
+			const shows = runLog().posted(doc.uri).filter((m) => m.type === 'show').length;
+			assert.ok(await secrets.remove(undefined, 'RUN_LOG_75'));
+			assert.ok(await waitFor(() => runLog().posted(doc.uri).filter((m) => m.type === 'show').length > shows, 10_000), 'posted again after the removal');
+			assert.strictEqual(lastOf(doc, 'show')!.rows[0].message, 'using •••••');
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, text: 'tok-75' } });
+			assert.deepStrictEqual(lastOf(doc, 'show')!.rows, [], 'the search still does not find it');
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: NO_FILTER });
+			await vscode.env.clipboard.writeText('');
+			await runLog().receive(doc.uri, { type: 'copyRequested', id: lastOf(doc, 'show')!.rows[0].id });
+			assert.strictEqual(await vscode.env.clipboard.readText(), 'level=info msg="using •••••" file=~/project/x.yaml');
+			await stop(doc);
+		} finally {
+			await secrets.remove(undefined, 'RUN_LOG_75');
+			close(doc);
+		}
+	});
+
+	test('TWO_TABS / MENU: the run status bar menu offers Stop, Show pipeline metrics and Show log; Show log opens the tab; the Cloud Pipeline Logs tab opens beside it and both work', async () => {
+		const doc = await open('menu.yaml', 'level=info msg="first"\n');
+		await runAndWait(doc);
+		const original = api().run.ui;
+		const menus: (readonly string[])[] = [];
+		api().run.ui = { menu: async (_title, entries) => { menus.push(entries); return SHOW_LOG_ACTION; } };
+		try {
+			await vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri);
+		} finally {
+			api().run.ui = original;
+		}
+		assert.deepStrictEqual(menus, [[stopAction('menu.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]);
+		assert.ok(runLog().isOpen(doc.uri), 'Show log opened the tab');
+		assert.ok(await waitFor(() => messages(doc).includes('first'), 10_000));
+		// The Cloud tab, with no pipeline: it shows as before, and the local tab goes on.
+		const cloudTitle = api().logs!.title;
+		await vscode.commands.executeCommand(`${LOGS_VIEW_ID}.focus`);
+		assert.ok(await waitFor(() => api().logs!.visible, 10_000), 'the Cloud tab is visible');
+		assert.strictEqual(api().logs!.title, cloudTitle, 'the Cloud tab shows what it showed');
+		await emit(doc, 'level=info msg="with both open"\n');
+		assert.ok(await waitFor(() => postedRow(doc, 'with both open'), 5_000), JSON.stringify(runLog().posted(doc.uri).map((m) => m.type)));
+		assert.ok(runLog().isOpen(doc.uri));
+		await stop(doc);
+		await vscode.commands.executeCommand('workbench.action.closePanel');
+		close(doc);
+		const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as { contributes: { menus: { commandPalette: { command: string; when?: string }[] } } };
+		assert.ok(pkg.contributes.menus.commandPalette.filter((m) => m.command === SHOW_RUN_LOG_COMMAND).every((m) => m.when === undefined),
+			'no when hides it (its pick is for a closed editor)');
+	});
+});

@@ -6,6 +6,8 @@
 // (`src/adapters/vscode/logsPanel.ts`), the record shaping (`src/adapters/logs/records.ts`) and
 // `webview/src/logs` import it. Imports nothing but `logsText.ts`, the panel's shared texts, and `errorText.ts` (AD-15); it
 // re-exports `localMinute` and `shortTime` from there only for the existing test imports.
+// Story 75 (additive): the local run log's tab (`runLogsPanel.ts`, the webview's local mode) uses the same
+// messages: a `notRun` panel state, `runRequested`, an `append`'s `keep`, and the footer's dropped text.
 
 import { errorText } from './errorText';
 import { countText, localMinute, matchCountText, shortTime } from './logsText';
@@ -603,7 +605,9 @@ export type LogsPanelState =
 	| { readonly kind: 'noRecords'; readonly pipeline: string; readonly range: string; readonly hiddenLevels: readonly LogLevel[] }
 	| { readonly kind: 'reading'; readonly what: string; readonly count: number }
 	| { readonly kind: 'connectionLost'; readonly cluster: string; readonly live: boolean; readonly retryInS: number; readonly retryAt: number | null }
-	| { readonly kind: 'stopped'; readonly reason: string };
+	| { readonly kind: 'stopped'; readonly reason: string }
+	/** Story 75: a local run log's file has not run in this window (Run <file>). */
+	| { readonly kind: 'notRun'; readonly file: string };
 
 export const NO_PANEL_STATE: LogsPanelState = { kind: 'none' };
 
@@ -658,7 +662,27 @@ export function panelStateTexts(state: LogsPanelState, retrySeconds?: number | n
 		}
 		case 'stopped':
 			return { label: 'Stopped', title: state.reason, body: STOPPED_BODY };
+		case 'notRun':
+			return { label: 'Not run', title: notRunTitle(state.file), body: NOT_RUN_BODY };
 	}
+}
+
+/** Story 75: the not-run state's title. */
+export function notRunTitle(file: string): string {
+	return `${file} has not run in this window`;
+}
+export const NOT_RUN_BODY = 'Its log shows here, line by line, while it runs. The run terminal shows it too.';
+
+/** Story 75: the local footer's dropped part: "50 oldest dropped". */
+export function oldestDroppedText(count: number): string {
+	return `${count.toLocaleString('en-US')} oldest dropped`;
+}
+
+/** Story 75: the local footer: "10,000 lines kept (at most 10,000); 50 oldest dropped." */
+export function localFooterText(kept: number, dropped: number, cap: number): string {
+	return dropped > 0
+		? `${countText(kept, 'line')} kept (at most ${cap.toLocaleString('en-US')}); ${oldestDroppedText(dropped)}.`
+		: `${countText(kept, 'line')} kept.`;
 }
 
 /**
@@ -842,8 +866,12 @@ export type LogsHostMessage =
 	 * and the range and its reading.
 	 */
 	| { readonly type: 'show'; readonly title: string | null; readonly rows: readonly LogRow[]; readonly dropped: number; readonly cap: number; readonly status: string; readonly state: LogsViewState }
-	/** New rows for the shown pipeline, oldest first; `dropped`: how many older ones are left out now. */
-	| { readonly type: 'append'; readonly rows: readonly LogRow[]; readonly dropped: number }
+	/**
+	 * New rows for the shown pipeline, oldest first; `dropped`: how many older ones are left out now.
+	 * Story 75: `keep`, when given, is how many of the newest rows are kept after the append (the host's
+	 * buffer dropped its oldest lines).
+	 */
+	| { readonly type: 'append'; readonly rows: readonly LogRow[]; readonly dropped: number; readonly keep?: number }
 	/**
 	 * Older rows (Load older), oldest first, before the shown ones; then at most the cap are kept, the
 	 * newest dropped. `dropped`: how many older ones are left out now.
@@ -887,7 +915,9 @@ export type LogsWebviewMessage =
 	/** Ticket 6.7: a bar of the strip: its slot's times as drawn (inclusive), read as a custom range, the filter kept. */
 	| { readonly type: 'slotChosen'; readonly from: number; readonly to: number }
 	/** Ticket 6.8: Export…: the host saves the rows it shows (a snapshot) as JSON lines, through the save dialog. */
-	| { readonly type: 'exportRequested' };
+	| { readonly type: 'exportRequested' }
+	/** Story 75: the not-run state's Run <file>. */
+	| { readonly type: 'runRequested' };
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -949,6 +979,8 @@ function isPanelState(v: unknown): v is LogsPanelState {
 			return isText(v.cluster) && typeof v.live === 'boolean' && isCount(v.retryInS) && (v.retryAt === null || isTime(v.retryAt));
 		case 'stopped':
 			return isText(v.reason);
+		case 'notRun':
+			return isText(v.file);
 		default:
 			return false;
 	}
@@ -995,6 +1027,7 @@ export function parseLogsHostMessage(v: unknown): LogsHostMessage | undefined {
 				&& isCount(v.dropped) && isCount(v.cap) && v.cap > 0 && typeof v.status === 'string' && isState(v.state)
 				? v as LogsHostMessage : undefined;
 		case 'append':
+			return Array.isArray(v.rows) && v.rows.every(isRow) && isCount(v.dropped) && (v.keep === undefined || isCount(v.keep)) ? v as LogsHostMessage : undefined;
 		case 'prepend':
 			return Array.isArray(v.rows) && v.rows.every(isRow) && isCount(v.dropped) ? v as LogsHostMessage : undefined;
 		case 'status':
@@ -1022,6 +1055,7 @@ export function parseLogsWebviewMessage(v: unknown): LogsWebviewMessage | undefi
 		case 'everyLevelRequested':
 		case 'last24hRequested':
 		case 'exportRequested':
+		case 'runRequested':
 			return { type: v.type };
 		case 'liveToggled':
 			return typeof v.live === 'boolean' ? { type: 'liveToggled', live: v.live } : undefined;

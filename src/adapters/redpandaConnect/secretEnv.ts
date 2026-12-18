@@ -177,6 +177,11 @@ export class SecretValues {
 		return changed;
 	}
 
+	/** Story 75: the values held now. */
+	valuesNow(): string[] {
+		return [...this.values.values()];
+	}
+
 	/** The keys held now. */
 	keys(): string[] {
 		return [...this.values.keys()];

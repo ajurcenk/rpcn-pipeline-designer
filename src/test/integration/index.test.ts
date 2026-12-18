@@ -26,6 +26,7 @@ import './suites/95-environment-view';
 import './suites/96-cloud';
 import './suites/97-logs';
 import './suites/98-metrics';
+import './suites/98a-run-log';
 import './suites/99-metrics-access';
 import './suites/99b-cloud-metrics';
 import './suites/99c-assistant';

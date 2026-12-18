@@ -21,13 +21,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	customRangeError, gapsIn, localMinute, NO_COUNTS, NO_FILTER, NO_PANEL_STATE, panelStateTexts, parseLogsHostMessage, parseLocalDateTime, parseLogsWebviewMessage,
+	customRangeError, gapsIn, localFooterText, localMinute, NO_COUNTS, NO_FILTER, NO_PANEL_STATE, panelStateTexts, parseLogsHostMessage, parseLocalDateTime, parseLogsWebviewMessage,
 	MAX_MATCH_CHARS, searchError, searchPattern, shortTime, SLOW_PATTERN_ERROR, slotLabel, slotSize, STOPPED_BODY, stripLayout, type LogFilter, type LogStrip, type LogRow, type LogsHostMessage, type LogsPanelState, type LogsViewState, type LogsWebviewMessage,
 } from '../../../src/shared/logsProtocol';
 import { retryDelayMs } from '../../../src/shared/retry';
 import {
 	STRIP_HINT, stripAxis, stripTitle, chipText, footerText, highlightParts, LOADING_OLDER_TEXT, localTime, LogsView, matchText, NO_MATCH_TEXT, NO_OLDER_TEXT, NO_PIPELINE_TITLE, NO_RECORDS_TEXT,
-	ownTimeText, rangeButtonText, SEARCH_DEBOUNCE_MS, secondsLeft, STOPPED_EMPTY_TEXT, EXPORT_LABEL, EXPORT_TEXT,
+	ownTimeText, rangeButtonText, SEARCH_DEBOUNCE_MS, secondsLeft, STOPPED_EMPTY_TEXT, EXPORT_LABEL, EXPORT_TEXT, COPY_LINE_TEXT, NO_LINES_TEXT, NO_LINE_MATCH_TEXT,
 } from './LogsView';
 
 let host: HTMLDivElement;
@@ -884,5 +884,109 @@ describe('Pipeline Logs export (ticket 6.8)', () => {
 	it('the message\'s validation', () => {
 		expect(parseLogsWebviewMessage({ type: 'exportRequested' })).toEqual({ type: 'exportRequested' });
 		expect(parseLogsWebviewMessage({ type: 'exportRequested', path: '/etc/passwd' })).toEqual({ type: 'exportRequested' });
+	});
+});
+
+describe('Pipeline Logs view, local mode (story 75)', () => {
+	beforeEach(async () => {
+		await act(async () => root.unmount());
+		posted = [];
+		root = createRoot(host);
+		await act(async () => {
+			root.render(<LogsView post={(m) => posted.push(m)} mode="local" />);
+		});
+	});
+
+	const localShow = (rows: LogRow[], extra: Partial<LogsViewState> = {}, dropped = 0) => send({
+		type: 'show', title: 'Local run · a.yaml', rows, dropped, cap: 10_000, status: 'Running: new lines are added as they come.',
+		state: state({ range: { kind: 'live', from: T0, to: null }, older: 'none', ...extra }),
+	});
+
+	it('the header "Local run · <file>"; no Live, range menu, Export…, Load older or strip; the Component column; the level chips and search stay', async () => {
+		await localShow([row(1, { instance: 'root.input' }), row(2, { level: '', instance: '', message: 'panic: x', raw: true })], {
+			strip: { start: T0, from: T0, size: MIN, end: T0 + MIN, total: [1], errors: [0], warns: [0], matched: [1] },
+		});
+		expect(title()).toBe('Local run · a.yaml');
+		expect(host.querySelector('.rpcn-logs-live')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-range-button')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-export')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-older')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-strip')).toBeNull();
+		expect(host.querySelectorAll('.rpcn-logs-level-chip').length).toBe(5);
+		expect(host.querySelector('.rpcn-logs-search-input')).not.toBeNull();
+		expect([...host.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['Time', 'Level', 'Message', 'Component']);
+		expect(cells()).toEqual([
+			['2026-11-05 09:04:06.007', 'INFO', 'message 1', 'root.input'],
+			['2026-11-05 09:04:07.007', '', 'panic: x', ''],
+		]);
+	});
+
+	it('a row\'s detail: Copy line, no Show records around this one', async () => {
+		await localShow([row(1, { json: 'level=info msg="message 1"' })]);
+		await click(host.querySelector('.rpcn-logs-expand'));
+		expect(host.querySelector('.rpcn-logs-json')?.textContent).toBe('level=info msg="message 1"');
+		expect(host.querySelector('.rpcn-logs-copy')?.textContent).toBe(COPY_LINE_TEXT);
+		expect(host.querySelector('.rpcn-logs-around')).toBeNull();
+	});
+
+	it('CAP: the footer\'s kept and dropped counts (the host\'s); an append\'s `keep` trims the oldest rows', async () => {
+		await localShow([row(1), row(2), row(3)], { counts: { ...NO_COUNTS, total: 3, matched: 3 } }, 0);
+		expect(footer()).toBe('3 lines kept.');
+		await send({ type: 'append', rows: [row(4)], dropped: 50, keep: 2 });
+		await send({ type: 'state', state: state({ range: { kind: 'live', from: T0, to: null }, older: 'none', counts: { ...NO_COUNTS, total: 2, matched: 2 } }) });
+		expect(messages()).toEqual(['message 3', 'message 4']);
+		expect(footer()).toBe('2 lines kept (at most 10,000); 50 oldest dropped.');
+		expect(localFooterText(10_000, 50, 10_000)).toBe('10,000 lines kept (at most 10,000); 50 oldest dropped.');
+	});
+
+	it('FILTER: the footer counts every kept line, not only the matching rows shown', async () => {
+		await localShow([row(2)], { filter: { ...NO_FILTER, text: 'message 2' }, counts: { ...NO_COUNTS, total: 9_000, matched: 1 } }, 1_000);
+		expect(messages()).toEqual(['message 2']);
+		expect(footer()).toBe('9,000 lines kept (at most 10,000); 1,000 oldest dropped.');
+	});
+
+	it('no gap rows between lines 30 minutes or more apart (the Cloud tab has them)', async () => {
+		await localShow([row(1), row(2, { time: T0 + 60 * MIN })]);
+		expect(messages()).toEqual(['message 1', 'message 2']);
+		expect(host.querySelectorAll('.rpcn-logs-gap-row').length).toBe(0);
+	});
+
+	it('the empty texts, and "N of M lines match"', async () => {
+		await localShow([]);
+		expect(host.textContent).toContain(NO_LINES_TEXT);
+		await localShow([], { filter: { ...NO_FILTER, text: 'x' }, counts: { ...NO_COUNTS, total: 3, matched: 0 } });
+		expect(host.textContent).toContain(NO_LINE_MATCH_TEXT);
+		expect(host.querySelector('.rpcn-logs-match-count')?.textContent).toBe('0 of 3 lines match');
+	});
+
+	it('NOT_RUN: "<file> has not run in this window" with Run <file>, which posts runRequested', async () => {
+		await localShow([], { panelState: { kind: 'notRun', file: 'a.yaml' } });
+		expect(host.querySelector('.rpcn-logs-state-title')?.textContent).toBe('a.yaml has not run in this window');
+		const run = host.querySelector<HTMLButtonElement>('.rpcn-logs-state-actions button')!;
+		expect(run.textContent).toBe('Run a.yaml');
+		await click(run);
+		expect(posted.at(-1)).toEqual({ type: 'runRequested' });
+		expect(panelStateTexts({ kind: 'notRun', file: 'a.yaml' })?.label).toBe('Not run');
+	});
+
+	it('the messages\' validation: notRun, runRequested, an append\'s keep', () => {
+		expect(parseLogsWebviewMessage({ type: 'runRequested' })).toEqual({ type: 'runRequested' });
+		expect(parseLogsHostMessage({ type: 'append', rows: [], dropped: 0, keep: 3 })).toBeDefined();
+		expect(parseLogsHostMessage({ type: 'append', rows: [], dropped: 0, keep: -1 })).toBeUndefined();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ panelState: { kind: 'notRun', file: 'a.yaml' } }) })).toBeDefined();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ panelState: { kind: 'notRun' } as unknown as LogsPanelState }) })).toBeUndefined();
+	});
+});
+
+describe('Pipeline Logs view, the Cloud mode is unchanged by the local one (story 75)', () => {
+	it('the Instance column, Copy JSON and Show records around this one', async () => {
+		await send({ type: 'show', title: 'orders · rpc-vilnius', rows: [row(1)], dropped: 0, cap: 5000, status: '', state: STATE });
+		expect([...host.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['Time', 'Level', 'Message', 'Instance']);
+		await click(host.querySelector('.rpcn-logs-expand'));
+		expect(host.querySelector('.rpcn-logs-copy')?.textContent).toBe('Copy JSON');
+		expect(host.querySelector('.rpcn-logs-around')).not.toBeNull();
+		expect(host.querySelector('.rpcn-logs-live')).not.toBeNull();
+		await send({ type: 'show', title: 'orders · rpc-vilnius', rows: [row(1), row(2, { time: T0 + 60 * MIN })], dropped: 0, cap: 5000, status: '', state: STATE });
+		expect(host.querySelectorAll('.rpcn-logs-gap-row').length).toBe(1);
 	});
 });

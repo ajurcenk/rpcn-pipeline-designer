@@ -232,6 +232,21 @@ Added 2026-11-11 (epic 6 retrospective AI-3), describing the surface as built in
 
 The state fills the list area; the header, toolbar and filter bar stay. Every name and message shown is masked.
 
+### Local run log
+
+Added 2026-12-18 (story 75). A local run's output in the same list, as a second view beside the run terminal, which stays the default (a run never opens the tab).
+
+- **Where it opens:** an editor tab per file, "Log: <file>", its header "Local run · <file>"; a local tab and the Cloud Pipeline Logs tab can be open together. **Show log** in the run status bar menu (while it runs), or **Redpanda Connect: Show log** on the active config (also for a stopped run); with no config active, a pick of the files that ran in this window.
+- **The list:** each line of the run's stdout and stderr is one row, newest at the end, followed live. A logfmt or JSON line with a level shows its time (or when it arrived), level, message (`msg`, its `error` added) with its other fields, and its component path in the **Component** column (`path`, else `label`); anything else (a panic's stack, plain output) is a raw row with no level. The `$ …`, rebind and exit lines are not rows. A row's ▸ shows the line as written, with **Copy line**.
+- **What is kept:** the last 10,000 lines of the file's current run, whether or not the tab is open; the footer says how many of the oldest were dropped ("50 oldest dropped"). A stopped run keeps its rows; the next run of the file starts over (the automatic restart with another port does not).
+- **Filter and search:** the level chips (with counts of the kept lines) and the search, as above. No Live, range menu, Load older, Export…, strip or Show records around this one.
+- **Masking:** the run's secret values and the home folder (as `~`) in every row, in the search and in the copy, also for a secret loaded after the line came. The terminal is not masked.
+
+| State | Surface | Treatment |
+|---|---|---|
+| Not run | Local run log tab | "<file> has not run in this window"; **Run <file>** runs it. |
+| No lines yet | Local run log tab | "No lines from this run yet." With a filter that matches nothing: "No lines match". |
+
 ## Pipeline Metrics
 
 Added 2026-11-23 (epic 7 retrospective AI-6). It describes the surface as built in epic 7 (tickets 7.2–7.10) and as changed by bugs 58–60. Reading rules (the sources, intervals, the floor, figures and the share of time) are architecture AD-25.
@@ -241,7 +256,7 @@ Added 2026-11-23 (epic 7 retrospective AI-6). It describes the surface as built 
   - The Command Palette's **Show Pipeline Metrics** binds the active config. A running file shows its local run. A file that isn't running shows its mapped Cloud pipeline. If that can't start (signed out, the pipeline gone, no endpoint), the tab shows the file as Not running. With no active config, a pick titled "Show the metrics of" lists the running files and the Cloud pipelines.
   - The Cloud view's pipeline row has **Show metrics**, inline and in the row menu.
   - The graph toolbar has an **Open Pipeline Metrics** button, which works like the command.
-  - While a file runs, the status bar shows "Stop pipeline" (" · N/s" while the tab is live on that run). Its click opens a menu with **Stop <file>** and **Show pipeline metrics**.
+  - While a file runs, the status bar shows "Stop pipeline" (" · N/s" while the tab is live on that run). Its click opens a menu with **Stop <file>**, **Show pipeline metrics** and (story 75) **Show log**.
   - Opening the tab with nothing bound picks without asking: the active config's run, then its mapped pipeline, then the only running file. Otherwise it shows "No pipeline chosen".
   - The last choice wins: Show metrics binds a file's tab and graph to the Cloud, and Show Pipeline Metrics or a new local run binds them back to the run.
 - **Metrics access:**

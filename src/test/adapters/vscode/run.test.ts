@@ -5,7 +5,7 @@ import { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import { SpawnOptions, StreamingChild, StreamingExit, StreamingHandlers } from '../../../adapters/redpandaConnect/process';
 import {
 	ACTIVE_DETECTED_KEY, ACTIVE_RUNNING_KEY, DETECTED_PATHS_KEY, exitLine, NOT_DETECTED_MESSAGE, NOT_ON_DISK_MESSAGE, portTakenMessage, RunChange, RunController, RunHost,
-	RUN_MENU_COMMAND, SET_VARIABLES_ACTION, SHOW_METRICS_ACTION, STOP_GRACE_MS, statusText, stopAction, UNTITLED_MESSAGE, unsetVariablesMessage, unsetVariablesReminder,
+	RUN_MENU_COMMAND, RunOutput, SET_VARIABLES_ACTION, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, STOP_GRACE_MS, statusText, stopAction, UNTITLED_MESSAGE, unsetVariablesMessage, unsetVariablesReminder,
 } from '../../../adapters/vscode/run';
 
 const BIN = '/bin/redpanda-connect';
@@ -158,6 +158,7 @@ suite('adapters/vscode RunController', () => {
 			graceMs,
 			unsetVariables: (uri) => { unsetChecks.push(uri.toString()); return unset; },
 			showMetrics: (uri) => { metricsShown.push(uri.toString()); },
+			showLog: (uri) => { logsShown.push(uri.toString()); },
 		});
 		controller.onDidChangeRun((c) => changes.push(c));
 	}
@@ -165,6 +166,8 @@ suite('adapters/vscode RunController', () => {
 	let graceMs: number | undefined;
 	/** Ticket 9: the status bar menu's Show pipeline metrics, by URI. */
 	let metricsShown: string[];
+	/** Story 75: the menu's Show log, by URI. */
+	let logsShown: string[];
 
 	setup(() => {
 		docs = [fakeDoc('a.yaml'), fakeDoc('b.yaml')];
@@ -193,6 +196,7 @@ suite('adapters/vscode RunController', () => {
 		setAnswer = (n) => n;
 		unsetChecks = [];
 		metricsShown = [];
+		logsShown = [];
 		nextPort = 41001;
 		portFails = false;
 		changes = [];
@@ -641,7 +645,8 @@ suite('adapters/vscode RunController', () => {
 			controller.ui = { menu: async (title, entries) => { menus.push([title, entries]); return answer; } };
 			assert.deepStrictEqual(status.command?.arguments?.map(String), [docs[0].uri.toString()]);
 			await controller.menu(docs[0].uri);
-			assert.deepStrictEqual(menus, [['a.yaml is running', [stopAction('a.yaml'), SHOW_METRICS_ACTION]]]);
+			assert.deepStrictEqual(menus, [['a.yaml is running', [stopAction('a.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]]);
+			assert.strictEqual(status.tooltip, 'Stop a.yaml, or show its pipeline metrics or its log');
 			assert.deepStrictEqual(metricsShown, [docs[0].uri.toString()]);
 			assert.strictEqual(controller.phaseOf(docs[0].uri), 'running', 'Show pipeline metrics stops nothing');
 			answer = undefined;
@@ -653,6 +658,31 @@ suite('adapters/vscode RunController', () => {
 			assert.deepStrictEqual(children[0].stops, [50]);
 			assert.strictEqual(status.command?.command, 'redpandaConnect.revealRun', 'after exit it keeps Show terminal');
 			assert.deepStrictEqual(metricsShown, [docs[0].uri.toString()]);
+		});
+
+		test('story 75, MENU: Show log calls showLog on the file and stops nothing', async () => {
+			await controller.run();
+			controller.ui = { menu: async () => SHOW_LOG_ACTION };
+			await controller.menu(docs[0].uri);
+			assert.deepStrictEqual(logsShown, [docs[0].uri.toString()]);
+			assert.deepStrictEqual(metricsShown, []);
+			assert.strictEqual(controller.phaseOf(docs[0].uri), 'running');
+		});
+
+		test('story 75: onDidOutput gives each stdout and stderr chunk as written, with its stream; the $ line, the exit line are not in it; the terminal is unchanged', async () => {
+			const out: RunOutput[] = [];
+			controller.onDidOutput((o) => out.push(o));
+			await controller.run();
+			children[0].handlers.onStdout?.('level=info msg=a\nhalf');
+			children[0].handlers.onStderr?.(' line\n');
+			children[0].end({ kind: 'exited', exitCode: 0, signal: null });
+			await tick();
+			assert.deepStrictEqual(out, [
+				{ uri: docs[0].uri.toString(), chunk: 'level=info msg=a\nhalf', stream: 'stdout' },
+				{ uri: docs[0].uri.toString(), chunk: ' line\n', stream: 'stderr' },
+			]);
+			const transcript = controller.outputOf(docs[0].uri)!;
+			assert.ok(transcript.endsWith('level=info msg=a\nhalf line\nRedpanda Connect exited with code 0.\n'), transcript);
 		});
 
 		test('STOPPING: the item kills at once, with no menu', async () => {

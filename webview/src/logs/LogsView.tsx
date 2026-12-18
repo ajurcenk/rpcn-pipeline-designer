@@ -40,10 +40,15 @@
 //
 // Ticket 6.8 (board 3): **Export…** at the end of the toolbar asks the host to save the rows it shows
 // (`exportRequested`); disabled while no row is shown. The host has the save dialog and the messages.
+//
+// Story 75: `mode="local"` (the root's `data-mode`) is a local run's log ("Local run · <file>"): no Live,
+// range menu, Export…, Load older, strip or Show records around this one; the Instance column is the
+// Component; the footer says how many lines are kept (all the host holds, matching or not) and how many of the oldest were dropped; no gap rows; the
+// not-run state offers Run <file>. An `append` with `keep` keeps only that many of the newest rows.
 
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-	customRangeError, filterActive, gapsIn, leftOutHereText, LEVEL_LABELS, levelOfText, LOG_LEVELS, MAX_FIELD_FILTERS, MAX_LOG_ROWS, MAX_MATCH_CHARS, NO_COUNTS, NO_FILTER, NO_PANEL_STATE,
+	customRangeError, filterActive, gapsIn, leftOutHereText, LEVEL_LABELS, levelOfText, localFooterText, LOG_LEVELS, MAX_FIELD_FILTERS, MAX_LOG_ROWS, MAX_MATCH_CHARS, NO_COUNTS, NO_FILTER, NO_PANEL_STATE,
 	noRecordsText, panelStateTexts, parseLocalDateTime, parseLogsHostMessage, RANGE_KINDS, RANGE_LABELS, retryText, searchError, searchPattern, slotBounds,
 	slotLabel, slotSizeText, soFarText, type LogFilter, type LogLevel, type LogRow, type LogsPanelState, type LogStrip, type LogsViewState, type LogsWebviewMessage,
 	type RangeKind,
@@ -65,6 +70,12 @@ export const SEARCH_DEBOUNCE_MS = 300;
 /** Ticket 6.8: the toolbar's Export… button and its accessible name. */
 export const EXPORT_TEXT = 'Export…';
 export const EXPORT_LABEL = 'Export the shown records';
+/** Story 75: the local mode's empty texts and its copy button. */
+export const NO_LINES_TEXT = 'No lines from this run yet.';
+export const NO_LINE_MATCH_TEXT = 'No lines match';
+export const COPY_LINE_TEXT = 'Copy line';
+/** Story 75: which tab the view is: a Cloud pipeline's log, or a local run's. */
+export type LogsMode = 'cloud' | 'local';
 /** The field chip that stands for the instance column (as the host's `filter.ts`). */
 const INSTANCE_FIELD = 'instance_id';
 
@@ -103,9 +114,9 @@ export function rangeButtonText(state: LogsViewState): string {
 	return range.kind === 'deploy' ? `Since the last deploy (${localMinute(range.from)})` : RANGE_LABELS[range.kind];
 }
 
-/** "40 of 20,000 records match". */
-export function matchText(matched: number, total: number): string {
-	return `${matched.toLocaleString('en-US')} of ${countText(total, 'record matches', 'records match')}`;
+/** "40 of 20,000 records match" (story 75: "lines" in local mode). */
+export function matchText(matched: number, total: number, noun: 'record' | 'line' = 'record'): string {
+	return `${matched.toLocaleString('en-US')} of ${countText(total, `${noun} matches`, `${noun}s match`)}`;
 }
 
 /** A field chip's text: "instance …c1gjg", "path=/config/connect.yaml" (long values cut). */
@@ -181,10 +192,11 @@ function levelClass(level: string): string {
 }
 
 /** Board 4's bar: the level chips with their counts, the search box and its toggles, the field chips, "N of M records match". */
-function FilterBar({ draft, view, change }: {
+function FilterBar({ draft, view, change, noun }: {
 	readonly draft: LogFilter;
 	readonly view: LogsViewState;
 	readonly change: (filter: LogFilter, debounce?: boolean) => void;
+	readonly noun: 'record' | 'line';
 }) {
 	const error = searchError(draft);
 	const toggleLevel = (level: LogLevel) => {
@@ -216,7 +228,7 @@ function FilterBar({ draft, view, change }: {
 						onClick={() => change({ ...draft, fields: draft.fields.filter((_f, j) => j !== i) })}>×</button>
 				</span>
 			))}
-			{filterActive(view.filter) ? <span className="rpcn-logs-match-count">{matchText(view.counts.matched, view.counts.total)}</span> : null}
+			{filterActive(view.filter) ? <span className="rpcn-logs-match-count">{matchText(view.counts.matched, view.counts.total, noun)}</span> : null}
 			{error ? <p className="rpcn-logs-search-error" role="alert">{error}</p> : null}
 		</div>
 	);
@@ -248,6 +260,8 @@ export function stateActions(state: LogsPanelState): readonly { readonly label: 
 			return [{ label: 'Stop reading', message: { type: 'stopRequested' } }];
 		case 'connectionLost':
 			return [{ label: 'Retry now', message: { type: 'retryRequested' } }];
+		case 'notRun':
+			return [{ label: `Run ${state.file}`, message: { type: 'runRequested' }, primary: true }];
 		case 'stopped':
 		case 'none':
 			return [];
@@ -368,7 +382,7 @@ function Strip({ strip, filtered, post }: { readonly strip: LogStrip; readonly f
 }
 
 /** A record expanded in place: its whole JSON, Copy JSON, Show records around this one. */
-function RecordDetail({ row, post, collapse }: { readonly row: LogRow; readonly post: (m: LogsWebviewMessage) => void; readonly collapse: () => void }) {
+function RecordDetail({ row, post, collapse, local }: { readonly row: LogRow; readonly post: (m: LogsWebviewMessage) => void; readonly collapse: () => void; readonly local: boolean }) {
 	const [copied, setCopied] = useState(false);
 	const text = row.json ?? row.message;
 	const copy = () => {
@@ -388,10 +402,12 @@ function RecordDetail({ row, post, collapse }: { readonly row: LogRow; readonly 
 		<div className="rpcn-logs-detail-body">
 			<pre className="rpcn-logs-json">{text}</pre>
 			<div className="rpcn-logs-detail-actions">
-				<button type="button" className="rpcn-logs-button rpcn-logs-copy" onClick={copy}>Copy JSON</button>
-				<button type="button" className="rpcn-logs-button rpcn-logs-around" onClick={() => { collapse(); post({ type: 'aroundRequested', id: row.id }); }}>
-					Show records around this one
-				</button>
+				<button type="button" className="rpcn-logs-button rpcn-logs-copy" onClick={copy}>{local ? COPY_LINE_TEXT : 'Copy JSON'}</button>
+				{local ? null : (
+					<button type="button" className="rpcn-logs-button rpcn-logs-around" onClick={() => { collapse(); post({ type: 'aroundRequested', id: row.id }); }}>
+						Show records around this one
+					</button>
+				)}
 				{copied ? <span className="rpcn-logs-copied" role="status">Copied.</span> : null}
 			</div>
 		</div>
@@ -449,7 +465,8 @@ function RangeMenu({ state, post, close }: { readonly state: LogsViewState; read
 	);
 }
 
-export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage) => void }) {
+export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: LogsWebviewMessage) => void; readonly mode?: LogsMode }) {
+	const local = mode === 'local';
 	const [state, setState] = useState<State>(INITIAL);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const scroller = useRef<HTMLDivElement>(null);
@@ -497,7 +514,8 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 						return { title: m.title, rows: m.rows.slice(-m.cap), dropped: m.dropped, cap: m.cap, status: m.status, view: m.state };
 					case 'append': {
 						const rows = [...s.rows, ...m.rows];
-						return { ...s, rows: rows.length > s.cap ? rows.slice(rows.length - s.cap) : rows, dropped: m.dropped };
+						const keep = Math.min(s.cap, m.keep ?? s.cap);
+						return { ...s, rows: rows.length > keep ? rows.slice(rows.length - keep) : rows, dropped: m.dropped };
 					}
 					case 'prepend':
 						return { ...s, rows: [...m.rows, ...s.rows].slice(0, s.cap), dropped: m.dropped };
@@ -595,13 +613,15 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 
 	const { view } = state;
 	const shown = state.title !== null;
-	const gaps = new Map(gapsIn(state.rows).map((g) => [g.before, g]));
+	// Story 75: no quiet-stretch rows in local mode (its times mix arrival and parsed times).
+	const gaps = new Map(local ? [] : gapsIn(state.rows).map((g) => [g.before, g]));
 	const leftOutHere = new Map((state.view.leftOutHere ?? []).map((g) => [g.before, g.count]));
 	const panel = view.panelState;
 	// Bug 52: Stopped (the account went): Live and the range menu do nothing.
 	const stopped = panel.kind === 'stopped';
-	const emptyText = view.stoppedShort ? STOPPED_EMPTY_TEXT : filterActive(view.filter) && view.counts.total > 0 ? NO_MATCH_TEXT
-		: view.range.to !== null && view.done ? noRecordsText(view.range.from, view.range.to) : NO_RECORDS_TEXT;
+	const emptyText = local ? (filterActive(view.filter) && view.counts.total > 0 ? NO_LINE_MATCH_TEXT : NO_LINES_TEXT)
+		: view.stoppedShort ? STOPPED_EMPTY_TEXT : filterActive(view.filter) && view.counts.total > 0 ? NO_MATCH_TEXT
+			: view.range.to !== null && view.done ? noRecordsText(view.range.from, view.range.to) : NO_RECORDS_TEXT;
 	const oldest = view.olderBefore;
 	/** A bounded range still being read: Load older waits until it is read (the host refuses it too). */
 	const rangeReading = view.range.to !== null && !view.done;
@@ -611,7 +631,7 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 			<div className="rpcn-logs-header">
 				<h1 className="rpcn-logs-title">{state.title ?? NO_PIPELINE_TITLE}</h1>
 				<span className="rpcn-logs-status" role="status">{state.status}</span>
-				{shown ? (
+				{shown && !local ? (
 					<div className="rpcn-logs-tools">
 						<button type="button" className="rpcn-logs-button rpcn-logs-live" aria-pressed={view.live} disabled={stopped} onClick={() => post({ type: 'liveToggled', live: !view.live })}>
 							<span className={view.live ? 'rpcn-logs-dot rpcn-logs-dot-on' : 'rpcn-logs-dot'} aria-hidden="true" />Live
@@ -627,10 +647,10 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 					</div>
 				) : null}
 			</div>
-			{shown ? <FilterBar draft={draft} view={view} change={changeFilter} /> : null}
-			{shown && view.strip ? <Strip strip={view.strip} filtered={filterActive(view.filter)} post={post} /> : null}
-			<div className="rpcn-logs-scroll" ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Log records">
-				{shown && panel.kind !== 'noAccess' && panel.kind !== 'stopped' ? (
+			{shown ? <FilterBar draft={draft} view={view} change={changeFilter} noun={local ? 'line' : 'record'} /> : null}
+			{shown && !local && view.strip ? <Strip strip={view.strip} filtered={filterActive(view.filter)} post={post} /> : null}
+			<div className="rpcn-logs-scroll" ref={scroller} onScroll={onScroll} tabIndex={0} aria-label={local ? 'Log lines' : 'Log records'}>
+				{shown && !local && panel.kind !== 'noAccess' && panel.kind !== 'stopped' ? (
 					<div className="rpcn-logs-older">
 						{view.older === 'none'
 							? <span className="rpcn-logs-no-older">{NO_OLDER_TEXT}</span>
@@ -649,7 +669,7 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 				{state.rows.length > 0 ? (
 					<table className="rpcn-logs-table">
 						<thead>
-							<tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Message</th><th scope="col">Instance</th></tr>
+							<tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Message</th><th scope="col">{local ? 'Component' : 'Instance'}</th></tr>
 						</thead>
 						<tbody>
 							{state.rows.map((row, i) => {
@@ -679,14 +699,14 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 												<Highlighted text={row.message} re={marks} />
 												{row.fields.map(([key, value]) => (
 													<span key={key} className="rpcn-logs-field"> <span className="rpcn-logs-key"><Highlighted text={key} re={marks} /></span>=<button
-														type="button" className="rpcn-logs-value" title={`Show only records with ${key}=${value}`} onClick={() => addChip(key, value)}>
+														type="button" className="rpcn-logs-value" title={`Show only ${local ? 'lines' : 'records'} with ${key}=${value}`} onClick={() => addChip(key, value)}>
 														<Highlighted text={value} re={marks} />
 													</button></span>
 												))}
 											</td>
 											<td className="rpcn-logs-instance">
 												{row.instance ? (
-													<button type="button" className="rpcn-logs-value" title={`Show only records of instance ${row.instance}`} onClick={() => addChip(INSTANCE_FIELD, row.instance)}>
+													<button type="button" className="rpcn-logs-value" title={local ? `Show only lines of ${row.instance}` : `Show only records of instance ${row.instance}`} onClick={() => addChip(INSTANCE_FIELD, row.instance)}>
 														<Highlighted text={row.instance} re={marks} />
 													</button>
 												) : null}
@@ -694,7 +714,7 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 										</tr>
 										{open ? (
 											<tr className="rpcn-logs-detail">
-												<td colSpan={4}><RecordDetail row={row} post={post} collapse={() => toggleExpanded(row.id)} /></td>
+												<td colSpan={4}><RecordDetail row={row} post={post} collapse={() => toggleExpanded(row.id)} local={local} /></td>
 											</tr>
 										) : null}
 									</Fragment>
@@ -704,7 +724,11 @@ export function LogsView({ post }: { readonly post: (message: LogsWebviewMessage
 					</table>
 				) : null}
 			</div>
-			{shown ? <div className="rpcn-logs-footer">{footerText(state.rows.length, state.dropped, state.cap, view.newerDropped, [...leftOutHere.values()].reduce((a, b) => a + b, 0))}</div> : null}
+			{shown ? (
+				<div className="rpcn-logs-footer">
+					{local ? localFooterText(view.counts.total, state.dropped, state.cap) : footerText(state.rows.length, state.dropped, state.cap, view.newerDropped, [...leftOutHere.values()].reduce((a, b) => a + b, 0))}
+				</div>
+			) : null}
 		</div>
 	);
 }

@@ -188,13 +188,19 @@
         "icon": "$(pulse)"
       },
       {
+        "command": "redpandaConnect.showRunLog",
+        "title": "Show log",
+        "category": "Redpanda Connect",
+        "icon": "$(output)"
+      },
+      {
         "command": "redpandaConnect.tests.newTestFile",
         "title": "New test file",
         "category": "Redpanda Connect"
       },
       {
         "command": "redpandaConnect.runMenu",
-        "title": "Stop or show pipeline metrics",
+        "title": "Stop, or show pipeline metrics or log",
         "category": "Redpanda Connect"
       },
       {
