@@ -331,8 +331,8 @@ export const NO_PIPELINE_EDIT_TEXT = 'rpcn-test never changes the pipeline; its 
 export const NO_DESCRIBE_EDIT_TEXT = 'The pipeline is never changed in describe: only its design note is written.';
 /** Story 13: the deny of every write of an explain run. */
 export const EXPLAIN_NO_WRITE_TEXT = 'Explain writes nothing: answer from the files.';
-/** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). */
-export const EXPLAIN_NO_SHELL_TEXT = 'Explain runs no shell command but the skills\' rpcn_check.py; use the rpcn tools.';
+/** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). Bug 74: it says the command did not run, and names the tools that list and read files. */
+export const EXPLAIN_NO_SHELL_TEXT = 'Not run: Explain runs no shell command but the skills\' rpcn_check.py checks (never its run), so nothing is running. To list or read the workspace\'s files, use Read, Glob and Grep (no card), or the rpcn tools.';
 
 /** Bug 76 (review loop 1): the deny of an explain run's `rpcn_run` tool call. */
 export const EXPLAIN_NO_RUN_TEXT = 'Explain runs no pipeline: answer from the files.';

@@ -941,4 +941,18 @@ suite('assistant rules (story 8.1)', () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('bug 74: Explain\'s shell refusal says the command did not run and names the tools that list and read files', () => {
+		assert.ok(EXPLAIN_NO_SHELL_TEXT.startsWith('Not run:'), EXPLAIN_NO_SHELL_TEXT);
+		assert.ok(/nothing is running/.test(EXPLAIN_NO_SHELL_TEXT), EXPLAIN_NO_SHELL_TEXT);
+		// Review: a refused rpcn_check.py run gets the same text, so it says the run is not the allowed call.
+		assert.ok(EXPLAIN_NO_SHELL_TEXT.includes('never its run'), EXPLAIN_NO_SHELL_TEXT);
+		for (const tool of ['Read', 'Glob', 'Grep', 'rpcn tools', 'rpcn_check.py']) {
+			assert.ok(EXPLAIN_NO_SHELL_TEXT.includes(tool), tool);
+		}
+		// The rule itself is unchanged: a shell command is denied with it, the skills' rpcn_check call still runs.
+		const explainer = { workspace: ws, skillsDir: skills, mode: 'explain' as const };
+		assert.deepStrictEqual(decide('Bash', { command: 'ls -la' }, explainer), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT });
+		assert.strictEqual(decide('Bash', { command: `uv run ${script} lint ${path.join(ws, 'orders.yaml')}` }, explainer).kind, 'allow');
+	});
 });
