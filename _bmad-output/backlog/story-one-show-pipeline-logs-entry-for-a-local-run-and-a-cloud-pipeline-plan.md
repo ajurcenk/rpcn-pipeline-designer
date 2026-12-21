@@ -3,7 +3,7 @@ title: 'One Show pipeline logs entry for a local run and a Cloud pipeline'
 type: 'feature'
 ticket: '78'
 created: '2026-12-18'
-status: 'built'
+status: done
 baseline_revision: '6d11b65fae939769d47c1b3e7d819e919443aeb5'
 route: 'full'
 route_source: 'auto'
