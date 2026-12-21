@@ -179,6 +179,8 @@ export type WebviewMessage =
 	| { readonly type: 'focusEditorRequested' }
 	/** Ticket 9: the toolbar's Open Pipeline Metrics: the tab on the file's source (as Show Pipeline Metrics for it). */
 	| { readonly type: 'metricsRequested' }
+	/** Story 78: the toolbar's Open Pipeline Logs: Show pipeline logs for the file (the local run's log or a Cloud pipeline's). */
+	| { readonly type: 'logsRequested' }
 	/** Story 13: the toolbar's Ask RPCN Assistant: the assistant with the file attached (as the command for it). */
 	| { readonly type: 'askAssistantRequested' }
 	/** Story 69: a node's Open <file> action: the `.blobl` its processor loads, in the YAML's editor group. */
@@ -342,6 +344,7 @@ export function parseWebviewMessage(message: unknown): WebviewMessage | undefine
 			case 'retryRequested':
 			case 'focusEditorRequested':
 			case 'metricsRequested':
+			case 'logsRequested':
 			case 'askAssistantRequested':
 				return { type: message.type };
 			case 'openFileRequested':

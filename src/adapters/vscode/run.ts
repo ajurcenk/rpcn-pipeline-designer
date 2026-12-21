@@ -17,7 +17,7 @@
 // metrics (the latter through `options.showMetrics`, the tab's resolver), and shows " · N/s", the
 // output rate, only while the Pipeline Metrics tab already reads that run (`setOutputRate`; no read of
 // its own). `runningUris` lists the files whose run lives (the tab's resolver and pick).
-// Story 75: the menu's third entry, Show log (`options.showLog`), opens the run's log in a Pipeline Logs
+// Story 75: the menu's third entry, Show pipeline logs (story 78; `options.showLog`), opens the run's log in a Pipeline Logs
 // tab; `onDidOutput` gives each chunk of the run's stdout and stderr as it arrives, as written to the
 // terminal (the `$ …` line, the rebind notice and the exit line are the extension's own: not in it).
 
@@ -42,8 +42,8 @@ export const REVEAL_RUN_COMMAND = 'redpandaConnect.revealRun';
 export const RUN_MENU_COMMAND = 'redpandaConnect.runMenu';
 /** Ticket 9: the menu's second entry. */
 export const SHOW_METRICS_ACTION = 'Show pipeline metrics';
-/** Story 75: the menu's third entry. */
-export const SHOW_LOG_ACTION = 'Show log';
+/** Story 75: the menu's third entry (story 78: named as the one Show pipeline logs; it opens the local run's log). */
+export const SHOW_LOG_ACTION = 'Show pipeline logs';
 /** Ticket 9: the menu's first entry, "Stop <file>". */
 export const stopAction = (fileName: string) => `Stop ${fileName}`;
 export const ACTIVE_DETECTED_KEY = 'redpandaConnect.activeEditorDetected';
@@ -201,7 +201,7 @@ export interface RunOptions {
 	readonly unsetVariables?: (uri: vscode.Uri) => readonly string[];
 	/** Ticket 9: the status bar menu's Show pipeline metrics on `uri` (none: the entry does nothing). */
 	readonly showMetrics?: (uri: vscode.Uri) => Thenable<unknown> | void;
-	/** Story 75: the status bar menu's Show log on `uri` (none: the entry does nothing). */
+	/** Story 75: the status bar menu's Show pipeline logs (the local run's log) on `uri` (none: the entry does nothing). */
 	readonly showLog?: (uri: vscode.Uri) => Thenable<unknown> | void;
 }
 
@@ -371,7 +371,7 @@ export class RunController implements vscode.Disposable {
 	}
 
 	/**
-	 * Ticket 9: the running status bar item's click: Stop <file> / Show pipeline metrics / (story 75) Show log. Stopping (the
+	 * Ticket 9: the running status bar item's click: Stop <file> / Show pipeline metrics / (story 75) Show pipeline logs (the local run's log). Stopping (the
 	 * item kills at once) or not running, it acts as the item did before. Never throws.
 	 */
 	async menu(uri?: vscode.Uri): Promise<void> {
@@ -756,9 +756,9 @@ export class RunController implements vscode.Disposable {
 		this.status.text = `${statusText(session.phase, session.exit, session.stopRequested)}${rate}`;
 		const uri = vscode.Uri.parse(session.key);
 		if (session.phase === 'running') {
-			// Ticket 9: a menu, Stop <file> / Show pipeline metrics / (story 75) Show log.
-			this.status.tooltip = `Stop ${path.basename(session.fsPath)}, or show its pipeline metrics or its log`;
-			this.status.command = { title: 'Stop, show metrics or show log', command: RUN_MENU_COMMAND, arguments: [uri] };
+			// Ticket 9: a menu, Stop <file> / Show pipeline metrics / (story 75) Show pipeline logs (the local run's log).
+			this.status.tooltip = `Stop ${path.basename(session.fsPath)}, or show its pipeline metrics or its pipeline logs`;
+			this.status.command = { title: 'Stop, show metrics or show logs', command: RUN_MENU_COMMAND, arguments: [uri] };
 		} else if (running) {
 			this.status.tooltip = `Stopping ${path.basename(session.fsPath)}; click to kill it now`;
 			this.status.command = { title: 'Stop', command: STOP_COMMAND, arguments: [uri] };

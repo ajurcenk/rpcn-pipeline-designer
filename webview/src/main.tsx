@@ -11,7 +11,7 @@
 // (F3): the graph container, the no-binary empty state, or, with no model to draw (loading, no
 // schema, a first open on broken YAML), an empty canvas region.
 // Ticket 9: the graph's toolbar, Open Pipeline Metrics, posts `metricsRequested`. Story 13: its Ask RPCN
-// Assistant posts `askAssistantRequested`. Story 69: a node's Open <file> action posts `openFileRequested`.
+// Assistant posts `askAssistantRequested`. Story 78: its Open Pipeline Logs posts `logsRequested`. Story 69: a node's Open <file> action posts `openFileRequested`.
 
 import '@vscode/codicons/dist/codicon.css';
 import '@xyflow/react/dist/style.css';
@@ -153,6 +153,7 @@ export function App() {
 					onActivate={(nodeId, via) => post({ type: 'nodeActivated', nodeId, via })}
 					onFocusEditor={() => post({ type: 'focusEditorRequested' })}
 					onOpenMetrics={() => post({ type: 'metricsRequested' })}
+					onOpenLogs={() => post({ type: 'logsRequested' })}
 					onAskAssistant={() => post({ type: 'askAssistantRequested' })}
 					broken={view.parseError !== null}
 					focusReturn={graphFocus}

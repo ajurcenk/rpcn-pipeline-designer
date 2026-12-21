@@ -19,7 +19,7 @@ import { GapCompletionProvider } from './adapters/vscode/completion';
 import { BLOBLANG_LANGUAGE_ID, BloblangProvider } from './adapters/vscode/bloblang';
 import { SnippetCompletionProvider } from './adapters/vscode/snippets';
 import { forgetDocument } from './adapters/vscode/parseCache';
-import { RunController } from './adapters/vscode/run';
+import { RUN_COMMAND, RunController } from './adapters/vscode/run';
 import { PipelineTests } from './adapters/tests/pipelineTests';
 import { lintFile } from './adapters/redpandaConnect/lint';
 import { GraphPanels } from './adapters/graphPanel/panels';
@@ -39,6 +39,7 @@ import { CloudView, PRODUCTION_ENDPOINTS, UNREACHABLE_ENDPOINTS } from './adapte
 import { assistantFeatures } from './adapters/vscode/assistantFeatures';
 import { LogsPanel } from './adapters/vscode/logsPanel';
 import { RunLogPanels, SHOW_RUN_LOG_COMMAND } from './adapters/vscode/runLogsPanel';
+import { PipelineLogs } from './adapters/vscode/pipelineLogs';
 import { checkClient } from './adapters/logs/platformaticReader';
 import type { JsonObject } from './core/schema';
 import { catalogueOf } from './adapters/graphPanel/status';
@@ -149,7 +150,9 @@ export interface ExtensionApi {
 	readonly logs?: Pick<LogsPanel, 'title' | 'statusText' | 'reading' | 'readingOlder' | 'visible' | 'rows' | 'droppedCount' | 'viewState' | 'cap' | 'windowMs' | 'errorWindowMs' | 'posted' | 'onDidChange' | 'chooseRange' | 'loadOlder' | 'setLive' | 'requestRetention' | 'setFilter' | 'around' | 'copyJson' | 'panelState' | 'retryDelaysMs' | 'retry' | 'stopReading' | 'setUpAccess' | 'chooseSlot' | 'exportShown' | 'ui'>
 		& { checkClient: typeof checkClient };
 	/** Story 75: the local run log tabs' test seams. Only in `ExtensionMode.Test`. */
-	readonly runLog?: Pick<RunLogPanels, 'show' | 'isOpen' | 'posted' | 'rows' | 'viewStateOf' | 'droppedOf' | 'panelOf' | 'receive' | 'onDidChange' | 'ui'>;
+	readonly runLog?: Pick<RunLogPanels, 'show' | 'isOpen' | 'posted' | 'rows' | 'viewStateOf' | 'droppedOf' | 'panelOf' | 'receive' | 'onDidChange' | 'ui' | 'ran' | 'ranUris'>;
+	/** Story 78: the one Show pipeline logs' resolver (its pick's seam). Only in `ExtensionMode.Test`. */
+	readonly pipelineLogs?: Pick<PipelineLogs, 'show' | 'ui'>;
 	/**
 	 * The Pipeline Metrics tab's test seams (tickets 7.2–7.9). Only in `ExtensionMode.Test`.
 	 */
@@ -324,7 +327,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		binary: redpandaConnect, detection, log, unsetVariables: (uri) => unsetVariables?.forRun(uri) ?? [],
 		// Ticket 9: the running status bar item's Show pipeline metrics, through the tab's resolver.
 		showMetrics: (uri) => vscode.commands.executeCommand(SHOW_METRICS_COMMAND, uri),
-		// Story 75: the menu's Show log.
+		// Story 75: the menu's Show pipeline logs (story 78: still the local run's log).
 		showLog: (uri) => vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, uri),
 	});
 	context.subscriptions.push(run, ...run.registerCommands());
@@ -514,8 +517,29 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		logs: logsPanel,
 		// Ticket 7.5: Show metrics on a pipeline row opens the Pipeline Metrics tab on it.
 		metrics: { showCloud: (binding) => metricsPanel.showCloud(binding) },
+		// Story 78: Show pipeline logs with a file or nothing (the palette, the graph's button): the resolver.
+		resolveLogs: (uri): Promise<unknown> => pipelineLogs.show(uri),
 	});
 	context.subscriptions.push(cloud, ...cloud.register());
+	// Story 78: the one Show pipeline logs: the local run's log (story 75's tab) or a Cloud pipeline's.
+	const pipelineLogs: PipelineLogs = new PipelineLogs({
+		log,
+		activeConfig: () => {
+			const doc = vscode.window.activeTextEditor?.document;
+			return doc && !doc.isUntitled && doc.uri.scheme === 'file' && detection.isDetected(doc.uri) ? doc.uri : undefined;
+		},
+		ran: (uri) => runLog.ran(uri),
+		ranUris: () => runLog.ranUris(),
+		showLocal: (uri) => runLog.show(uri),
+		showCloud: (configOf) => cloud.showLogs(undefined, {}, configOf),
+		showCloudPipeline: (clusterId, id) => cloud.showLogs({ kind: 'pipeline', clusterId, id }),
+		loadedPipelines: () => cloud.loadedPipelines(),
+		// Run needs the document open (as the local tab's own Run).
+		run: async (uri) => {
+			await vscode.workspace.openTextDocument(uri);
+			await vscode.commands.executeCommand(RUN_COMMAND, uri);
+		},
+	});
 	loadedCloudPipelines = () => cloud.loadedPipelines();
 	cloudPipelineGone = (clusterId, pipelineId) => cloud.pipelineGone(clusterId, pipelineId);
 	context.subscriptions.push(cloud.onDidChangeTreeData(() => cloudChanged.fire()));
@@ -638,7 +662,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		}),
 		schemaContributor,
 		contributorRegistered,
-		...(testMode ? { secrets, environment, unsetVariables, cloud, runLog, logs: Object.assign(logsPanel, { checkClient }), metrics: Object.assign(metricsPanel, { feeds: metricsFeeds }),
+		...(testMode ? { secrets, environment, unsetVariables, cloud, runLog, pipelineLogs, logs: Object.assign(logsPanel, { checkClient }), metrics: Object.assign(metricsPanel, { feeds: metricsFeeds }),
 				assistant: {
 					view: assistantView,
 					access: assistantAccess,

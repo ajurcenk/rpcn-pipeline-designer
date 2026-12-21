@@ -76,6 +76,8 @@ const REFIT_DELAY = 150;
 export const FIT_TO_VIEW = 'Fit to view';
 /** Ticket 9 (board 5): the toolbar's button, the Pipeline Metrics tab on the file's source. */
 export const OPEN_METRICS = 'Open Pipeline Metrics';
+/** Story 78: the toolbar's button, Show pipeline logs for the file. */
+export const OPEN_LOGS = 'Open Pipeline Logs';
 /** Story 13: the toolbar's Ask RPCN Assistant (the assistant with this file attached). */
 export const ASK_ASSISTANT = ASK_ASSISTANT_LABEL;
 /** Ticket 9: the toolbar's name. */
@@ -95,7 +97,7 @@ function fitReadable(instance: ReactFlowInstance<ViewNode, Edge>, width: number)
 	});
 }
 
-export function Graph({ model, selection, nodeStatus, nodeFigures, nodeFiles, onOpenFile, onActivate, onFocusEditor, onOpenMetrics, onAskAssistant, describedBy, broken = false, focusReturn }: {
+export function Graph({ model, selection, nodeStatus, nodeFigures, nodeFiles, onOpenFile, onActivate, onFocusEditor, onOpenMetrics, onOpenLogs, onAskAssistant, describedBy, broken = false, focusReturn }: {
 	readonly model: PipelineModel;
 	/** The node under the cursor in the driving editor (`null`: none). */
 	readonly selection: string | null;
@@ -112,6 +114,8 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, nodeFiles, on
 	readonly onFocusEditor: () => void;
 	/** Ticket 9: the toolbar's Open Pipeline Metrics (absent: no toolbar). */
 	readonly onOpenMetrics?: () => void;
+	/** Story 78: the toolbar's Open Pipeline Logs (absent: no such button). */
+	readonly onOpenLogs?: () => void;
 	/** Story 13: the toolbar's Ask RPCN Assistant (absent: no such button). */
 	readonly onAskAssistant?: () => void;
 	/** The id of an element describing the container (the nothing-to-draw text). */
@@ -451,12 +455,18 @@ export function Graph({ model, selection, nodeStatus, nodeFigures, nodeFiles, on
 				</button>
 			)}
 			{/* Ticket 9: the toolbar, top right over the canvas, outside the graph region (after Fit to view in the Tab order). */}
-			{(onOpenMetrics || onAskAssistant) && (
+			{(onOpenMetrics || onOpenLogs || onAskAssistant) && (
 				<div className={broken ? 'rpcn-toolbar rpcn-toolbar-below-banner' : 'rpcn-toolbar'} role="toolbar" aria-label={GRAPH_TOOLBAR}>
 					{onOpenMetrics && (
 						<button type="button" className="rpcn-toolbar-button" title={OPEN_METRICS} onClick={onOpenMetrics}>
 							<span className="codicon codicon-pulse" aria-hidden="true" />
 							<span>{OPEN_METRICS}</span>
+						</button>
+					)}
+					{onOpenLogs && (
+						<button type="button" className="rpcn-toolbar-button" title={OPEN_LOGS} onClick={onOpenLogs}>
+							<span className="codicon codicon-output" aria-hidden="true" />
+							<span>{OPEN_LOGS}</span>
 						</button>
 					)}
 					{onAskAssistant && (

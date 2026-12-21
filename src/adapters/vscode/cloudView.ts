@@ -506,6 +506,11 @@ export interface CloudViewOptions {
 	readonly metrics?: {
 		showCloud(binding: CloudMetricsBinding): Promise<void>;
 	};
+	/**
+	 * Story 78: the one Show pipeline logs with no Cloud row (a file, or nothing): the resolver that picks
+	 * the local run's log or a Cloud pipeline's. None: today's Cloud flow on the active config.
+	 */
+	readonly resolveLogs?: (uri: vscode.Uri | undefined) => Promise<unknown>;
 }
 
 /** How Set up log access… ended (the command's result, for tests). */
@@ -730,8 +735,14 @@ export class CloudView implements vscode.TreeDataProvider<CloudNode>, vscode.Dis
 			// Ticket 7.4: from a cluster row; Forget also from the palette (no argument: a pick).
 			vscode.commands.registerCommand(SET_UP_METRICS_ACCESS_COMMAND, (node?: CloudNode) => this.setUpMetricsAccess(node)),
 			vscode.commands.registerCommand(FORGET_METRICS_ACCESS_COMMAND, (node?: CloudNode) => this.forgetMetricsAccess(node)),
-			// From the palette (ticket 6.5) it gets no argument: the mapped pipeline, else a pick.
-			vscode.commands.registerCommand(SHOW_LOGS_COMMAND, (node?: CloudNode) => this.showLogs(node)),
+			// From a row, that pipeline's log. Story 78: from the palette (no argument) or the graph (its file),
+			// the resolver (`resolveLogs`): the local run's log or a Cloud pipeline's.
+			vscode.commands.registerCommand(SHOW_LOGS_COMMAND, (arg?: unknown) => {
+				if (arg instanceof vscode.Uri || arg === undefined) {
+					return this.options.resolveLogs ? this.options.resolveLogs(arg) : this.showLogs(undefined, {}, arg ? () => arg : undefined);
+				}
+				return this.showLogs(arg as CloudNode);
+			}),
 			vscode.commands.registerCommand(SHOW_LOGS_AROUND_ERROR_COMMAND, (node?: CloudNode) => this.showLogsAroundError(node)),
 			// Ticket 7.5: a pipeline row's only (no palette entry).
 			vscode.commands.registerCommand(SHOW_CLOUD_METRICS_COMMAND, (node?: ShowMetricsNode) => this.showMetrics(node)),
@@ -1596,9 +1607,12 @@ export class CloudView implements vscode.TreeDataProvider<CloudNode>, vscode.Dis
 		return this.metricsAccess.showMetrics(node);
 	}
 
-	/** Show logs: a pipeline row's, or from the palette the mapped pipeline's, else a picked one's. Never throws. */
-	showLogs(node?: CloudNode, options: LogsShowOptions = {}): Promise<ShowLogsResult> {
-		return this.logAccess.showLogs(node, options);
+	/**
+	 * Show logs: a pipeline row's, or from the palette the mapped pipeline's, else a picked one's. Story 78:
+	 * `configOf` gives the config mapped (default: the active one). Never throws.
+	 */
+	showLogs(node?: CloudNode, options: LogsShowOptions = {}, configOf?: () => vscode.Uri | undefined): Promise<ShowLogsResult> {
+		return this.logAccess.showLogs(node, options, configOf);
 	}
 
 	/** Show logs around the error (ticket 6.5) on an Error pipeline's row. Never throws. */

@@ -77,6 +77,7 @@ const WEBVIEW_MESSAGES: readonly WebviewMessage[] = [
 	{ type: 'retryRequested' },
 	{ type: 'focusEditorRequested' },
 	{ type: 'metricsRequested' },
+	{ type: 'logsRequested' },
 	{ type: 'askAssistantRequested' },
 	{ type: 'openFileRequested', nodeId: 'label:clean' },
 ];

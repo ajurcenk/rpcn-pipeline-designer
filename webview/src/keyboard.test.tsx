@@ -10,7 +10,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HostMessage, NodeStatusById, PipelineModel } from '../../src/shared/protocol';
-import { ASK_ASSISTANT, GRAPH_TOOLBAR, OPEN_METRICS } from './Graph';
+import { ASK_ASSISTANT, GRAPH_TOOLBAR, OPEN_LOGS, OPEN_METRICS } from './Graph';
 import { App } from './main';
 import { BANNER_TEXT, GRAPH_NAME } from './state';
 
@@ -557,6 +557,24 @@ describe('ticket 9, GRAPH TOOLBAR', () => {
 			button.click();
 		});
 		expect(vscodeStub.posted).toEqual([{ type: 'metricsRequested' }]);
+		expect({ nodes: nodes().map((n) => [n.dataset.id, n.getAttribute('aria-label'), n.className]), collapsed: JSON.stringify((vscodeStub.state as { collapsed?: unknown } | undefined)?.collapsed) }).toEqual(before);
+	});
+	it('story 78: Open Pipeline Logs, after Open Pipeline Metrics, posts exactly one logsRequested and changes nothing else in the graph', async () => {
+		await showGraph();
+		const toolbar = host.querySelector<HTMLElement>('[role="toolbar"]')!;
+		const labels = [...toolbar.querySelectorAll('button')].map((b) => b.textContent);
+		expect(labels.indexOf(OPEN_LOGS)).toBe(labels.indexOf(OPEN_METRICS) + 1);
+		const button = [...toolbar.querySelectorAll('button')].find((b) => b.textContent === OPEN_LOGS)!;
+		expect(OPEN_LOGS).toBe('Open Pipeline Logs');
+		expect(button.title).toBe(OPEN_LOGS);
+		expect(button.querySelector('.codicon-output')).not.toBeNull();
+		expect(container().contains(button)).toBe(false);
+		const before = { nodes: nodes().map((n) => [n.dataset.id, n.getAttribute('aria-label'), n.className]), collapsed: JSON.stringify((vscodeStub.state as { collapsed?: unknown } | undefined)?.collapsed) };
+		vscodeStub.posted.length = 0;
+		await act(async () => {
+			button.click();
+		});
+		expect(vscodeStub.posted).toEqual([{ type: 'logsRequested' }]);
 		expect({ nodes: nodes().map((n) => [n.dataset.id, n.getAttribute('aria-label'), n.className]), collapsed: JSON.stringify((vscodeStub.state as { collapsed?: unknown } | undefined)?.collapsed) }).toEqual(before);
 	});
 	it('story 13: Ask RPCN Assistant posts exactly one askAssistantRequested', async () => {

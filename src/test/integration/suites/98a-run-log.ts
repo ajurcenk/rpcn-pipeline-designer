@@ -3,7 +3,7 @@
 // and `<config>.err` (stderr) the test drops, until it is stopped. The tab is read through its test seam
 // (`runLog`: its posted messages, its rows, `receive` as the webview posts). The matrix rows: LIVE,
 // LATE_OPEN, CHUNKS, STOPPED, CAP (more than 64 KiB, 10,050 lines), FILTER, RERUN, NOT_RUN, MASK, TWO_TABS
-// and MENU. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
+// and MENU. Story 78 (the one Show pipeline logs): BOTH, NEITHER, GRAPH and PALETTE. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
 // extension's own `$ …` and exit lines (as a run with no tab writes it). A rebind is covered by the unit tests.
 import * as assert from 'assert';
 import * as fs from 'fs';
@@ -13,6 +13,12 @@ import * as vscode from 'vscode';
 import { LOGS_VIEW_ID } from '../../../adapters/vscode/logsPanel';
 import { RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, stopAction } from '../../../adapters/vscode/run';
 import { EXITED_STATUS, RUN_LOG_CAP, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
+import { SHOW_LOGS_COMMAND } from '../../../adapters/vscode/cloudView';
+import {
+	A_CLOUD_PIPELINE, ANOTHER_CLOUD_PIPELINE, localRunLabel, mappedCloudLabel, PIPELINE_LOGS_PICK_TITLE, runAndShowLabel, type PipelineLogsPickItem, type PipelineLogsUi,
+} from '../../../adapters/vscode/pipelineLogs';
+import { serializeMapping } from '../../../adapters/cloud/sidecar';
+import { nodeSupported } from '../../../adapters/logs/runtime';
 import { NO_FILTER, type LogsHostMessage } from '../../../shared/logsProtocol';
 import { type ExtensionApi } from '../../../extension';
 import { connectScript, fixtureBodies, makeTempDir, writeFakeBinary } from '../../helpers/fakeBinary';
@@ -232,7 +238,7 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	});
 
-	test('TWO_TABS / MENU: the run status bar menu offers Stop, Show pipeline metrics and Show log; Show log opens the tab; the Cloud Pipeline Logs tab opens beside it and both work', async () => {
+	test('TWO_TABS / MENU: the run status bar menu offers Stop, Show pipeline metrics and Show pipeline logs (story 78); it opens the local tab; the Cloud Pipeline Logs tab opens beside it and both work', async () => {
 		const doc = await open('menu.yaml', 'level=info msg="first"\n');
 		await runAndWait(doc);
 		const original = api().run.ui;
@@ -244,7 +250,8 @@ suite('Local run log (integration, story 75)', function () {
 			api().run.ui = original;
 		}
 		assert.deepStrictEqual(menus, [[stopAction('menu.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]);
-		assert.ok(runLog().isOpen(doc.uri), 'Show log opened the tab');
+		assert.strictEqual(SHOW_LOG_ACTION, 'Show pipeline logs');
+		assert.ok(runLog().isOpen(doc.uri), 'Show pipeline logs opened the tab');
 		assert.ok(await waitFor(() => messages(doc).includes('first'), 10_000));
 		// The Cloud tab, with no pipeline: it shows as before, and the local tab goes on.
 		const cloudTitle = api().logs!.title;
@@ -258,7 +265,115 @@ suite('Local run log (integration, story 75)', function () {
 		await vscode.commands.executeCommand('workbench.action.closePanel');
 		close(doc);
 		const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as { contributes: { menus: { commandPalette: { command: string; when?: string }[] } } };
-		assert.ok(pkg.contributes.menus.commandPalette.filter((m) => m.command === SHOW_RUN_LOG_COMMAND).every((m) => m.when === undefined),
-			'no when hides it (its pick is for a closed editor)');
+		// Story 78: hidden from the palette (the one Show pipeline logs is there); the menu and the tests still use it.
+		assert.deepStrictEqual(pkg.contributes.menus.commandPalette.filter((m) => m.command === SHOW_RUN_LOG_COMMAND).map((m) => m.when), ['false']);
+	});
+
+	// --- story 78: the one Show pipeline logs ---
+
+	/** Runs `body` with the resolver's pick answering `answer` (a label; `undefined`: Escape), the picks recorded. */
+	async function withPick<T>(answer: string | undefined, body: (picks: (readonly PipelineLogsPickItem[])[]) => Promise<T>): Promise<T> {
+		const resolver = api().pipelineLogs!;
+		const original: PipelineLogsUi = resolver.ui;
+		const picks: (readonly PipelineLogsPickItem[])[] = [];
+		resolver.ui = {
+			pick: async (title, items) => {
+				assert.strictEqual(title, PIPELINE_LOGS_PICK_TITLE);
+				picks.push(items);
+				return items.find((i) => i.label === answer);
+			},
+		};
+		try {
+			return await body(picks);
+		} finally {
+			resolver.ui = original;
+		}
+	}
+
+	test('story 78, BOTH: a file that ran and has a .cloud.json: a pick of its local run, its Cloud pipeline and Another Cloud pipeline…; Local opens its tab, Cloud goes to the Cloud flow for it; Escape opens nothing', async () => {
+		const doc = await open('both.yaml', 'level=info msg="both ran"\n');
+		fs.writeFileSync(`${doc.uri.fsPath}.cloud.json`, serializeMapping({ clusterId: 'cboth', pipelineId: 'pboth', clusterName: 'rpc-vilnius', pipelineName: 'both-pipe' }));
+		const cloud = api().cloud!;
+		const originalUi = cloud.ui;
+		const infos: string[] = [];
+		try {
+			await runAndWait(doc);
+			assert.ok(runLog().ran(doc.uri));
+			await withPick(localRunLabel('both.yaml'), async (picks) => {
+				assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND), { kind: 'local', uri: doc.uri });
+				assert.deepStrictEqual(picks.map((p) => p.map((i) => i.label)), [[localRunLabel('both.yaml'), mappedCloudLabel('both-pipe', 'rpc-vilnius'), ANOTHER_CLOUD_PIPELINE]]);
+			});
+			assert.ok(runLog().isOpen(doc.uri), 'the local tab');
+			assert.ok(await waitFor(() => messages(doc).includes('both ran'), 10_000));
+			close(doc);
+			// The palette's file: the active editor (shown again after the tab).
+			await vscode.window.showTextDocument(doc);
+			await withPick(undefined, async () => {
+				assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND), { kind: 'notStarted' });
+			});
+			assert.ok(!runLog().isOpen(doc.uri), 'CANCEL: nothing opened');
+			// The Cloud entry: the Cloud flow for this file (no account here: Connect is offered; declined, nothing).
+			await vscode.window.showTextDocument(doc);
+			cloud.ui = { ...originalUi, info: async (m) => { infos.push(m); return undefined; }, error: async (m) => { infos.push(m); return undefined; } };
+			const result = await withPick(mappedCloudLabel('both-pipe', 'rpc-vilnius'), async () => vscode.commands.executeCommand<{ kind: string }>(SHOW_LOGS_COMMAND));
+			if (nodeSupported()) {
+				assert.deepStrictEqual(result, { kind: 'notStarted' });
+				assert.deepStrictEqual(infos, ['No Redpanda Cloud service account is connected.']);
+			} else {
+				assert.strictEqual(result?.kind, 'notSupported');
+			}
+			assert.ok(!runLog().isOpen(doc.uri));
+			await stop(doc);
+		} finally {
+			cloud.ui = originalUi;
+			fs.rmSync(`${doc.uri.fsPath}.cloud.json`, { force: true });
+			close(doc);
+		}
+	});
+
+	test('story 78, NEITHER: a file that has not run and has no .cloud.json: Run <file> and show its log runs it and opens its tab', async () => {
+		const doc = await open('neither-78.yaml', 'level=info msg="run from the pick"\n');
+		assert.ok(!runLog().ran(doc.uri));
+		await withPick(runAndShowLabel('neither-78.yaml'), async (picks) => {
+			assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND), { kind: 'local', uri: doc.uri });
+			assert.deepStrictEqual(picks.map((p) => p.map((i) => i.label)), [[runAndShowLabel('neither-78.yaml'), A_CLOUD_PIPELINE]]);
+		});
+		assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'running', 15_000), 'it runs');
+		assert.ok(runLog().isOpen(doc.uri), 'its tab');
+		assert.ok(await waitFor(() => messages(doc).includes('run from the pick'), 10_000));
+		await stop(doc);
+		close(doc);
+	});
+
+	test('story 78, GRAPH: Open Pipeline Logs in a graph goes by the graph\'s file (not the active editor): its local tab, as the palette for that file', async () => {
+		const doc = await open('graph-logs.yaml', 'level=info msg="from the graph"\n');
+		await runAndWait(doc);
+		await vscode.commands.executeCommand('redpandaConnect.showGraph', doc.uri);
+		const handle = api().graphPanels.panelFor(doc.uri)!;
+		assert.ok(handle, 'a graph panel');
+		const other = await open('graph-other.yaml');
+		try {
+			await withPick(undefined, async (picks) => {
+				await handle.receive({ type: 'logsRequested' });
+				assert.deepStrictEqual(picks, [], 'ran, not mapped: no pick');
+			});
+			assert.ok(await waitFor(() => runLog().isOpen(doc.uri), 10_000), 'the graph file\'s tab');
+			assert.ok(!runLog().isOpen(other.uri));
+			assert.ok(await waitFor(() => messages(doc).includes('from the graph'), 10_000));
+		} finally {
+			await stop(doc);
+			handle.panel.dispose();
+			close(doc);
+		}
+	});
+
+	test('story 78, PALETTE: one Show pipeline logs (and the log-access commands), no Show log', () => {
+		const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as {
+			contributes: { commands: { command: string; title: string }[]; menus: { commandPalette: { command: string; when?: string }[] } };
+		};
+		const hidden = new Set(pkg.contributes.menus.commandPalette.filter((m) => m.when === 'false').map((m) => m.command));
+		const titles = pkg.contributes.commands.filter((c) => !hidden.has(c.command) && /log/i.test(c.title)).map((c) => c.title);
+		assert.deepStrictEqual(titles.filter((t) => !/log access/i.test(t)), ['Show pipeline logs']);
+		assert.ok(!titles.includes('Show log'));
 	});
 });

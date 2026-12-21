@@ -13,6 +13,7 @@
 // is masked only in that attempt's messages. A password newly kept masks the tab's rows again.
 
 import * as path from 'path';
+import type * as vscode from 'vscode';
 import { errorText } from '../../shared/errorText';
 import type { CloudCluster } from '../cloud/controlPlane';
 import type { CloudPipeline } from '../cloud/dataPlane';
@@ -325,9 +326,10 @@ export class CloudLogs {
 	/**
 	 * Show logs: on a pipeline row, the Pipeline Logs tab on that pipeline; from the palette (no node,
 	 * ticket 6.5), the pipeline the active config maps to, else one picked from every cluster's. Read with
-	 * its cluster's log access (none: offered first). Never throws.
+	 * its cluster's log access (none: offered first). Story 78: `configOf` gives the config the palette's
+	 * flow maps (default: the active one; the graph's file, or none for "Another Cloud pipeline…"). Never throws.
 	 */
-	async showLogs(node?: CloudNode, options: LogsShowOptions = {}): Promise<ShowLogsResult> {
+	async showLogs(node?: CloudNode, options: LogsShowOptions = {}, configOf: () => vscode.Uri | undefined = () => this.ctx.activeConfig()): Promise<ShowLogsResult> {
 		try {
 			const unsupported = this.logsNotSupported();
 			if (unsupported) {
@@ -338,7 +340,7 @@ export class CloudLogs {
 					void this.ctx.showInfo('That pipeline is no longer in the Cloud view. Refresh the view to read the pipelines again.');
 					return LOGS_NOT_STARTED;
 				}
-				const target = await this.logsTarget();
+				const target = await this.logsTarget(configOf);
 				return target ? await this.openLogs(target.cluster, target.pipeline, options) : LOGS_NOT_STARTED;
 			}
 			if (node.kind !== 'pipeline') {
@@ -462,14 +464,15 @@ export class CloudLogs {
 
 	/**
 	 * Show pipeline logs from the palette (ticket 6.5): connected first (Connect offered); the pipeline
-	 * the active config's `.cloud.json` maps to (read now), else, or when it is gone, one picked from
-	 * every cluster's pipelines (sorted by cluster, then name). `undefined`: nothing to show (said so).
+	 * the config `configOf` gives (story 78; the active one by default) maps to by its `.cloud.json` (read
+	 * now), else, or when it is gone, one picked from every cluster's pipelines (sorted by cluster, then
+	 * name). `undefined`: nothing to show (said so).
 	 */
-	private async logsTarget(): Promise<{ readonly cluster: CloudCluster; readonly pipeline: CloudPipeline } | undefined> {
+	private async logsTarget(configOf: () => vscode.Uri | undefined): Promise<{ readonly cluster: CloudCluster; readonly pipeline: CloudPipeline } | undefined> {
 		if (!(await this.ctx.connectedFirst())) {
 			return undefined;
 		}
-		const target = await this.ctx.paletteTarget(() => this.ctx.activeConfig(), {
+		const target = await this.ctx.paletteTarget(configOf, {
 			pickAfterGone: 'Choose the pipeline whose logs to show.',
 			byName: true,
 			nothingTo: 'show the logs of',

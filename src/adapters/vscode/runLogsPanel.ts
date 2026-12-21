@@ -482,7 +482,7 @@ export class RunLogPanels implements vscode.Disposable {
 				this.open(target);
 				return;
 			}
-			const ran = [...this.stores.entries()].filter(([, s]) => s.run > 0).map(([key]) => vscode.Uri.parse(key));
+			const ran = this.ranUris();
 			if (ran.length === 0) {
 				(this.options.showInformationMessage ?? ((m: string) => { void vscode.window.showInformationMessage(m); }))(NO_RUN_LOG_MESSAGE);
 				return;
@@ -496,6 +496,16 @@ export class RunLogPanels implements vscode.Disposable {
 		} catch (err) {
 			this.options.log(`Show log failed: ${this.mask(errorText(err))}`);
 		}
+	}
+
+	/** Story 78: whether `uri` ran in this window (its store has a run). */
+	ran(uri: vscode.Uri): boolean {
+		return (this.stores.get(uri.toString())?.run ?? 0) > 0;
+	}
+
+	/** Story 78: the files that ran in this window, in the order they first ran. */
+	ranUris(): vscode.Uri[] {
+		return [...this.stores.entries()].filter(([, s]) => s.run > 0).map(([key]) => vscode.Uri.parse(key));
 	}
 
 	private activeConfig(): vscode.Uri | undefined {

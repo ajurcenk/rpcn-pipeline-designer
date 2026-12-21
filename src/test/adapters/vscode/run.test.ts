@@ -646,7 +646,7 @@ suite('adapters/vscode RunController', () => {
 			assert.deepStrictEqual(status.command?.arguments?.map(String), [docs[0].uri.toString()]);
 			await controller.menu(docs[0].uri);
 			assert.deepStrictEqual(menus, [['a.yaml is running', [stopAction('a.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]]);
-			assert.strictEqual(status.tooltip, 'Stop a.yaml, or show its pipeline metrics or its log');
+			assert.strictEqual(status.tooltip, 'Stop a.yaml, or show its pipeline metrics or its pipeline logs');
 			assert.deepStrictEqual(metricsShown, [docs[0].uri.toString()]);
 			assert.strictEqual(controller.phaseOf(docs[0].uri), 'running', 'Show pipeline metrics stops nothing');
 			answer = undefined;
@@ -660,7 +660,8 @@ suite('adapters/vscode RunController', () => {
 			assert.deepStrictEqual(metricsShown, [docs[0].uri.toString()]);
 		});
 
-		test('story 75, MENU: Show log calls showLog on the file and stops nothing', async () => {
+		test('story 75, MENU: Show pipeline logs (story 78\'s name) calls showLog on the file and stops nothing', async () => {
+			assert.strictEqual(SHOW_LOG_ACTION, 'Show pipeline logs');
 			await controller.run();
 			controller.ui = { menu: async () => SHOW_LOG_ACTION };
 			await controller.menu(docs[0].uri);

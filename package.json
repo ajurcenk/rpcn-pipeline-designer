@@ -200,7 +200,7 @@
       },
       {
         "command": "redpandaConnect.runMenu",
-        "title": "Stop, or show pipeline metrics or log",
+        "title": "Stop, or show pipeline metrics or logs",
         "category": "Redpanda Connect"
       },
       {
@@ -492,6 +492,10 @@
         },
         {
           "command": "redpandaConnect.runMenu",
+          "when": "false"
+        },
+        {
+          "command": "redpandaConnect.showRunLog",
           "when": "false"
         },
         {

@@ -55,6 +55,7 @@ import { FakeLogs } from '../../helpers/fakeLogs';
 import { makeTempDir } from '../../helpers/fakeBinary';
 import { newerVsCodeMessage, nodeSupported } from '../../../adapters/logs/runtime';
 import { EXTENSION_ID, waitFor } from '../helpers';
+import { A_CLOUD_PIPELINE, type PipelineLogsPickItem, type PipelineLogsUi } from '../../../adapters/vscode/pipelineLogs';
 
 const CLIENT_ID = 'fake-client-id-6-2';
 const CLIENT_SECRET = 'fake-client-secret-6-2-Wd3';
@@ -116,6 +117,12 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 	/** Every message, prompt and item of the suite, for NO_LEAK. */
 	const allShown: string[] = [];
 	const seenItems: CloudItem[] = [];
+	/**
+	 * Story 78: the one Show pipeline logs' own pick (no active config and files that ran in earlier
+	 * suites): answered with A Cloud pipeline…, today's Cloud flow, and recorded.
+	 */
+	let originalResolverUi: PipelineLogsUi;
+	const resolverPicks: (readonly PipelineLogsPickItem[])[] = [];
 
 	function script(next: { inputs?: Input[]; choices?: (string | undefined)[]; actions?: (string | undefined)[]; pipelinePicks?: (string | undefined)[] }): void {
 		pipelinePicks = next.pipelinePicks ?? [];
@@ -204,6 +211,13 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 		originalErrorWindow = logs().errorWindowMs;
 		originalRetryDelays = logs().retryDelaysMs;
 		originalPollMs = cloud().pollMs;
+		originalResolverUi = api().pipelineLogs!.ui;
+		api().pipelineLogs!.ui = {
+			pick: async (_title, offered) => {
+				resolverPicks.push(offered);
+				return offered.find((i) => i.label === A_CLOUD_PIPELINE);
+			},
+		};
 		cloud().endpoints = { authUrl: fake.url, controlPlaneUrl: fake.url, requireHttps: false };
 		cloud().ui = {
 			...originalUi,
@@ -291,6 +305,7 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 		await cloud().removeLogAccess(BYOC);
 		await cloud().disconnect();
 		cloud().ui = originalUi;
+		api().pipelineLogs!.ui = originalResolverUi;
 		cloud().logReader = originalReader;
 		logs().cap = originalCap;
 		logs().errorWindowMs = originalErrorWindow;
@@ -1130,6 +1145,24 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 		}
 	});
 
+	test('story 78, GRAPH_MAPPED: Show pipeline logs for a mapped file that is not the active editor (the graph\'s Open Pipeline Logs): that file\'s Cloud pipeline\'s log, no pick', async () => {
+		await setUpAccess();
+		topic.write(rec(ORDERS, 'o1', MINUTE), rec(CLICKS, 'c1', MINUTE));
+		try {
+			const mapped = await openConfig('graph-mapped', { clusterId: VILNIUS, pipelineId: ORDERS, pipelineName: 'orders' });
+			// Another config active, mapped elsewhere: the argument's file wins.
+			await openConfig('graph-active', { clusterId: VILNIUS, pipelineId: CLICKS, pipelineName: 'clicks' });
+			resolverPicks.length = 0;
+			assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND, mapped.uri), { kind: 'shown', pipelineId: ORDERS });
+			assert.deepStrictEqual(resolverPicks, [], 'mapped, not run: no resolver pick');
+			assert.deepStrictEqual(pipelinesOffered, [], 'no Cloud pick');
+			assert.strictEqual(logs().title, 'orders · rpc-vilnius');
+			assert.ok(await waitFor(() => messages(ORDERS).length === 1, 10_000), logs().statusText);
+		} finally {
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		}
+	});
+
 	test('ERROR_NOTIFICATION (AC1): a deploy (create) and an update that end in Error on a cluster with log access: Show logs opens the last 15 minutes, its ERROR records highlighted', async () => {
 		await setUpAccess();
 		cloud().pollMs = 20;
@@ -1193,7 +1226,16 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 		topic.write(rec(ORDERS, 'o1', MINUTE));
 		const readers = topic.targets.length;
 		script({ pipelinePicks: [undefined] });
+		resolverPicks.length = 0;
+		const ranBefore = api().runLog!.ranUris().length;
 		assert.deepStrictEqual(await palette(), { kind: 'notStarted' });
+		// Story 78: files that ran in earlier suites: the resolver's pick first, its A Cloud pipeline… chosen; none: no pick.
+		if (ranBefore > 0) {
+			assert.strictEqual(resolverPicks.length, 1, 'the resolver\'s pick');
+			assert.ok(resolverPicks[0].some((i) => i.label === A_CLOUD_PIPELINE), JSON.stringify(resolverPicks[0].map((i) => i.label)));
+		} else {
+			assert.deepStrictEqual(resolverPicks, [], 'nothing ran: no resolver pick');
+		}
 		assert.deepStrictEqual(pipelinesOffered[0].map((c) => [c.label, c.description]), [
 			['events', `byoc-eu · Running · ${NO_LOG_ACCESS_SET}`],
 			['alpha', 'rpc-vilnius · Running'],
