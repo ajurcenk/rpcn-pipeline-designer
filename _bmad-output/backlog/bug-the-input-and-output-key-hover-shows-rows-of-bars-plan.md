@@ -3,7 +3,7 @@ title: "The hover on a pipeline's input: and output: keys shows rows of || bars 
 type: 'bugfix'
 ticket: '66'
 created: '2026-12-22'
-status: 'built'
+status: done
 baseline_revision: '1ec9ad63f4827042c205c560744b1af3f80f0c5f'
 route: 'oneshot'
 route_source: 'auto'
