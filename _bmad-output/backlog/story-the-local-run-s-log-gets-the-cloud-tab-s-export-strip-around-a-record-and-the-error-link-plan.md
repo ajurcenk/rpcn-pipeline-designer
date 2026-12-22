@@ -3,7 +3,7 @@ title: "The local run's log gets the Cloud tab's export, strip, around-a-record 
 type: 'feature'
 ticket: '79'
 created: '2026-12-21'
-status: 'built'
+status: done
 baseline_revision: '55ea34e9f8b42426ea51680e396f649785e9b97f'
 route: 'full'
 route_source: 'auto'
