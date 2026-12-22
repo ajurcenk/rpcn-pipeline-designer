@@ -3,7 +3,7 @@ title: 'Fix a pipeline from its failed test report, one approved edit at a time'
 type: 'feature'
 ticket: '72'
 created: '2026-12-22'
-status: 'built'
+status: done
 baseline_revision: '1ac4fccae62169510aff2b1cac272519db5ad0b5'
 route: 'full'
 route_source: 'auto'
