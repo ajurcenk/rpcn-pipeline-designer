@@ -42,15 +42,18 @@
 // (`exportRequested`); disabled while no row is shown. The host has the save dialog and the messages.
 //
 // Story 75: `mode="local"` (the root's `data-mode`) is a local run's log ("Local run · <file>"): no Live,
-// range menu, Export…, Load older, strip or Show records around this one; the Instance column is the
-// Component; the footer says how many lines are kept (all the host holds, matching or not) and how many of the oldest were dropped; no gap rows; the
+// range menu or Load older; the Instance column is the Component; the footer says how many lines are kept
+// (all the host holds, matching or not) and how many of the oldest were dropped; no gap rows; the
 // not-run state offers Run <file>. An `append` with `keep` keeps only that many of the newest rows.
+// Story 79: local mode has Export… ("Export the shown lines"), the strip ("Lines per minute", its bars
+// narrowing the tab to their window) and Show records around this one. A narrowed tab (`window`) names
+// what it shows in the header beside **Show the whole run** (`wholeRunRequested`).
 
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
 	customRangeError, filterActive, gapsIn, leftOutHereText, LEVEL_LABELS, levelOfText, localFooterText, LOG_LEVELS, MAX_FIELD_FILTERS, MAX_LOG_ROWS, MAX_MATCH_CHARS, NO_COUNTS, NO_FILTER, NO_PANEL_STATE,
 	noRecordsText, panelStateTexts, parseLocalDateTime, parseLogsHostMessage, RANGE_KINDS, RANGE_LABELS, retryText, searchError, searchPattern, slotBounds,
-	slotLabel, slotSizeText, soFarText, type LogFilter, type LogLevel, type LogRow, type LogsPanelState, type LogStrip, type LogsViewState, type LogsWebviewMessage,
+	slotLabel, slotSizeText, soFarText, WHOLE_RUN_TEXT, type LogFilter, type LogLevel, type LogRow, type LogsPanelState, type LogStrip, type LogsViewState, type LogsWebviewMessage,
 	type RangeKind,
 } from '../../../src/shared/logsProtocol';
 import { countText, localMinute, localTime, shortTime } from '../../../src/shared/logsText';
@@ -70,6 +73,8 @@ export const SEARCH_DEBOUNCE_MS = 300;
 /** Ticket 6.8: the toolbar's Export… button and its accessible name. */
 export const EXPORT_TEXT = 'Export…';
 export const EXPORT_LABEL = 'Export the shown records';
+/** Story 79: the Export… button's accessible name in local mode. */
+export const LOCAL_EXPORT_LABEL = 'Export the shown lines';
 /** Story 75: the local mode's empty texts and its copy button. */
 export const NO_LINES_TEXT = 'No lines from this run yet.';
 export const NO_LINE_MATCH_TEXT = 'No lines match';
@@ -314,10 +319,12 @@ function StatePanel({ state, post, settingUp }: { readonly state: LogsPanelState
 
 /** The strip's hint beside its title (board 5). */
 export const STRIP_HINT = 'Click a bar to show its records';
+/** Story 79: the strip's hint in local mode. */
+export const LOCAL_STRIP_HINT = 'Click a bar to show its lines';
 
-/** "Records per 30 minutes". */
-export function stripTitle(size: number): string {
-	return `Records ${slotSizeText(size)}`;
+/** "Records per 30 minutes" (story 79: "Lines per minute" in local mode). */
+export function stripTitle(size: number, noun: 'record' | 'line' = 'record'): string {
+	return `${noun === 'line' ? 'Lines' : 'Records'} ${slotSizeText(size)}`;
 }
 
 /** The axis under the strip: four times, from its start to its end. */
@@ -330,13 +337,15 @@ export function stripAxis(strip: Pick<LogStrip, 'start' | 'end'>): string[] {
  * and warnings marked on top, the matching part darker with a filter on; each bar a button (its name the
  * slot and its counts) that reads its slot. One tab stop: the arrow keys, Home and End move between bars.
  */
-function Strip({ strip, filtered, post }: { readonly strip: LogStrip; readonly filtered: boolean; readonly post: (m: LogsWebviewMessage) => void }) {
+function Strip({ strip, filtered, post, noun }: {
+	readonly strip: LogStrip; readonly filtered: boolean; readonly post: (m: LogsWebviewMessage) => void; readonly noun: 'record' | 'line';
+}) {
 	const count = strip.total.length;
 	const [current, setCurrent] = useState(count - 1);
 	const bars = useRef<(HTMLButtonElement | null)[]>([]);
 	const at = Math.min(current, count - 1);
 	const max = Math.max(1, ...strip.total);
-	const title = stripTitle(strip.size);
+	const title = stripTitle(strip.size, noun);
 	const move = (to: number) => {
 		const next = Math.max(0, Math.min(count - 1, to));
 		setCurrent(next);
@@ -351,12 +360,12 @@ function Strip({ strip, filtered, post }: { readonly strip: LogStrip; readonly f
 	};
 	return (
 		<div className="rpcn-logs-strip">
-			<div className="rpcn-logs-strip-head"><span className="rpcn-logs-strip-title">{title}</span><span className="rpcn-logs-strip-hint">{STRIP_HINT}</span></div>
+			<div className="rpcn-logs-strip-head"><span className="rpcn-logs-strip-title">{title}</span><span className="rpcn-logs-strip-hint">{noun === 'line' ? LOCAL_STRIP_HINT : STRIP_HINT}</span></div>
 			<div className="rpcn-logs-strip-bars" role="group" aria-label={title}>
 				{strip.total.map((total, i) => {
 					const { from, to } = slotBounds(strip, count, i);
 					const counts = { total, errors: strip.errors[i], warns: strip.warns[i], matched: strip.matched[i] };
-					const label = slotLabel(from, to + 1, counts, filtered);
+					const label = slotLabel(from, to + 1, counts, filtered, noun);
 					return (
 						<button key={i} type="button" ref={(el) => { bars.current[i] = el; }} className="rpcn-logs-slot" data-slot={i} aria-label={label} title={label}
 							tabIndex={i === at ? 0 : -1} onFocus={() => setCurrent(i)} onKeyDown={(e) => onKeyDown(e, i)} onClick={() => post({ type: 'slotChosen', from, to })}>
@@ -403,11 +412,9 @@ function RecordDetail({ row, post, collapse, local }: { readonly row: LogRow; re
 			<pre className="rpcn-logs-json">{text}</pre>
 			<div className="rpcn-logs-detail-actions">
 				<button type="button" className="rpcn-logs-button rpcn-logs-copy" onClick={copy}>{local ? COPY_LINE_TEXT : 'Copy JSON'}</button>
-				{local ? null : (
-					<button type="button" className="rpcn-logs-button rpcn-logs-around" onClick={() => { collapse(); post({ type: 'aroundRequested', id: row.id }); }}>
-						Show records around this one
-					</button>
-				)}
+				<button type="button" className="rpcn-logs-button rpcn-logs-around" onClick={() => { collapse(); post({ type: 'aroundRequested', id: row.id }); }}>
+					Show records around this one
+				</button>
 				{copied ? <span className="rpcn-logs-copied" role="status">Copied.</span> : null}
 			</div>
 		</div>
@@ -631,6 +638,18 @@ export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: Lo
 			<div className="rpcn-logs-header">
 				<h1 className="rpcn-logs-title">{state.title ?? NO_PIPELINE_TITLE}</h1>
 				<span className="rpcn-logs-status" role="status">{state.status}</span>
+				{shown && local && view.window ? (
+					<div className="rpcn-logs-window">
+						<span className="rpcn-logs-window-label" role="status">{view.window.label}</span>
+						<button type="button" className="rpcn-logs-button rpcn-logs-whole-run" onClick={() => post({ type: 'wholeRunRequested' })}>{WHOLE_RUN_TEXT}</button>
+					</div>
+				) : null}
+				{shown && local ? (
+					<div className="rpcn-logs-tools">
+						<button type="button" className="rpcn-logs-button rpcn-logs-export" aria-label={LOCAL_EXPORT_LABEL} title={LOCAL_EXPORT_LABEL}
+							disabled={state.rows.length === 0} onClick={() => post({ type: 'exportRequested' })}>{EXPORT_TEXT}</button>
+					</div>
+				) : null}
 				{shown && !local ? (
 					<div className="rpcn-logs-tools">
 						<button type="button" className="rpcn-logs-button rpcn-logs-live" aria-pressed={view.live} disabled={stopped} onClick={() => post({ type: 'liveToggled', live: !view.live })}>
@@ -648,7 +667,7 @@ export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: Lo
 				) : null}
 			</div>
 			{shown ? <FilterBar draft={draft} view={view} change={changeFilter} noun={local ? 'line' : 'record'} /> : null}
-			{shown && !local && view.strip ? <Strip strip={view.strip} filtered={filterActive(view.filter)} post={post} /> : null}
+			{shown && view.strip ? <Strip strip={view.strip} filtered={filterActive(view.filter)} post={post} noun={local ? 'line' : 'record'} /> : null}
 			<div className="rpcn-logs-scroll" ref={scroller} onScroll={onScroll} tabIndex={0} aria-label={local ? 'Log lines' : 'Log records'}>
 				{shown && !local && panel.kind !== 'noAccess' && panel.kind !== 'stopped' ? (
 					<div className="rpcn-logs-older">

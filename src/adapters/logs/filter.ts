@@ -3,7 +3,8 @@
 // further fields' names or values (as shown: masked, `license_org` never there), and every field chip
 // holds (`instance_id` is the instance column). The search is compiled once per filter. The host
 // applies it to the records as a range is read, so the cap counts matches. Ticket 6.7: `SlotCounter`
-// keeps the strip's counts per minute beside the level counts. No `vscode` import.
+// keeps the strip's counts per minute beside the level counts. Story 79: `remove` takes a local run's
+// dropped line out again, `bounds` gives the minutes counted. No `vscode` import.
 
 import {
 	LOG_LEVELS, levelOfText, MAX_MATCH_CHARS, MINUTE_MS, type LogCounts, type LogFilter, type LogLevel, type LogRow, type LogStrip, searchPattern, slotOf, stripLayout,
@@ -106,6 +107,38 @@ export class SlotCounter {
 		if (m && m.matched > 0) {
 			m.matched--;
 		}
+	}
+
+	/** Story 79: a record counted by `add` is gone (a local run's oldest line dropped for the cap). */
+	remove(time: number, level: LogLevel, matching: boolean): void {
+		const minute = Math.floor(time / MINUTE_MS);
+		const m = this.minutes.get(minute);
+		if (!m || m.total === 0) {
+			return;
+		}
+		m.total--;
+		if (level === 'error' && m.errors > 0) {
+			m.errors--;
+		} else if (level === 'warn' && m.warns > 0) {
+			m.warns--;
+		}
+		if (matching && m.matched > 0) {
+			m.matched--;
+		}
+		if (m.total === 0) {
+			this.minutes.delete(minute);
+		}
+	}
+
+	/** Story 79: the first and last minute counted (their starts), or `undefined` with none. */
+	bounds(): { readonly first: number; readonly last: number } | undefined {
+		let first = Infinity;
+		let last = -Infinity;
+		for (const minute of this.minutes.keys()) {
+			first = Math.min(first, minute);
+			last = Math.max(last, minute);
+		}
+		return Number.isFinite(first) ? { first: first * MINUTE_MS, last: last * MINUTE_MS } : undefined;
 	}
 
 	/**

@@ -5,7 +5,7 @@ import { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import { SpawnOptions, StreamingChild, StreamingExit, StreamingHandlers } from '../../../adapters/redpandaConnect/process';
 import {
 	ACTIVE_DETECTED_KEY, ACTIVE_RUNNING_KEY, DETECTED_PATHS_KEY, exitLine, NOT_DETECTED_MESSAGE, NOT_ON_DISK_MESSAGE, portTakenMessage, RunChange, RunController, RunHost,
-	RUN_MENU_COMMAND, RunOutput, SET_VARIABLES_ACTION, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, STOP_GRACE_MS, statusText, stopAction, UNTITLED_MESSAGE, unsetVariablesMessage, unsetVariablesReminder,
+	endedMenuTitle, RUN_MENU_COMMAND, RunOutput, SET_VARIABLES_ACTION, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, SHOW_TERMINAL_ACTION, STOP_GRACE_MS, statusText, stopAction, UNTITLED_MESSAGE, unsetVariablesMessage, unsetVariablesReminder,
 } from '../../../adapters/vscode/run';
 
 const BIN = '/bin/redpanda-connect';
@@ -243,7 +243,7 @@ suite('adapters/vscode RunController', () => {
 		await tick();
 		assert.deepStrictEqual(children[0].stops, [50]);
 		assert.strictEqual(status.text, '$(circle-slash) Pipeline stopped', 'a stop the user asked for, though the exit code is 0');
-		assert.strictEqual(status.command?.command, 'redpandaConnect.revealRun');
+		assert.strictEqual(status.command?.command, RUN_MENU_COMMAND, 'story 79: the ended run\'s menu');
 		assert.ok(terminals[0].output.endsWith('Redpanda Connect stopped (exit code 0).\r\n'));
 		assert.strictEqual(terminals[0].disposed, false);
 		assert.strictEqual(contexts.get(ACTIVE_RUNNING_KEY), false);
@@ -656,8 +656,34 @@ suite('adapters/vscode RunController', () => {
 			await controller.menu(docs[0].uri);
 			await tick();
 			assert.deepStrictEqual(children[0].stops, [50]);
-			assert.strictEqual(status.command?.command, 'redpandaConnect.revealRun', 'after exit it keeps Show terminal');
+			assert.strictEqual(status.command?.command, RUN_MENU_COMMAND, 'story 79: after exit, the ended run\'s menu');
 			assert.deepStrictEqual(metricsShown, [docs[0].uri.toString()]);
+		});
+
+		test('story 79, EXITED: the ended run\'s item opens Show terminal / Show pipeline logs; Show terminal shows the terminal, Show pipeline logs calls showLog', async () => {
+			await controller.run();
+			controller.stop();
+			await tick();
+			assert.strictEqual(controller.phaseOf(docs[0].uri), 'exited');
+			assert.strictEqual(status.command?.command, RUN_MENU_COMMAND);
+			assert.deepStrictEqual(status.command?.arguments?.map(String), [docs[0].uri.toString()]);
+			assert.strictEqual(status.tooltip, 'Show the terminal or the pipeline logs of a.yaml');
+			const menus: [string, readonly string[]][] = [];
+			let answer: string | undefined = SHOW_TERMINAL_ACTION;
+			controller.ui = { menu: async (title, entries) => { menus.push([title, entries]); return answer; } };
+			const shown = terminals[0].shown;
+			await controller.menu(docs[0].uri);
+			assert.deepStrictEqual(menus, [[endedMenuTitle('a.yaml'), [SHOW_TERMINAL_ACTION, SHOW_LOG_ACTION]]]);
+			assert.strictEqual(terminals[0].shown, shown + 1, 'Show terminal does what the click did before');
+			assert.deepStrictEqual(logsShown, []);
+			answer = SHOW_LOG_ACTION;
+			await controller.menu(docs[0].uri);
+			assert.deepStrictEqual(logsShown, [docs[0].uri.toString()]);
+			assert.strictEqual(terminals[0].shown, shown + 1);
+			answer = undefined;
+			await controller.menu(docs[0].uri);
+			assert.deepStrictEqual(logsShown, [docs[0].uri.toString()], 'a dismissed menu does nothing');
+			assert.strictEqual(controller.phaseOf(docs[0].uri), 'exited', 'nothing runs again');
 		});
 
 		test('story 75, MENU: Show pipeline logs (story 78\'s name) calls showLog on the file and stops nothing', async () => {

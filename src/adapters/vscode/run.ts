@@ -20,6 +20,8 @@
 // Story 75: the menu's third entry, Show pipeline logs (story 78; `options.showLog`), opens the run's log in a Pipeline Logs
 // tab; `onDidOutput` gives each chunk of the run's stdout and stderr as it arrives, as written to the
 // terminal (the `$ …` line, the rebind notice and the exit line are the extension's own: not in it).
+// Story 79: after the run ends, the item opens a menu too, Show terminal / Show pipeline logs (the
+// latter opens the log at the run's newest error line, as the running menu's does).
 
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -44,6 +46,10 @@ export const RUN_MENU_COMMAND = 'redpandaConnect.runMenu';
 export const SHOW_METRICS_ACTION = 'Show pipeline metrics';
 /** Story 75: the menu's third entry (story 78: named as the one Show pipeline logs; it opens the local run's log). */
 export const SHOW_LOG_ACTION = 'Show pipeline logs';
+/** Story 79: the ended run's menu's first entry (what its item did before). */
+export const SHOW_TERMINAL_ACTION = 'Show terminal';
+/** Story 79: the ended run's menu's title. */
+export const endedMenuTitle = (fileName: string) => `${fileName} is not running`;
 /** Ticket 9: the menu's first entry, "Stop <file>". */
 export const stopAction = (fileName: string) => `Stop ${fileName}`;
 export const ACTIVE_DETECTED_KEY = 'redpandaConnect.activeEditorDetected';
@@ -372,7 +378,7 @@ export class RunController implements vscode.Disposable {
 
 	/**
 	 * Ticket 9: the running status bar item's click: Stop <file> / Show pipeline metrics / (story 75) Show pipeline logs (the local run's log). Stopping (the
-	 * item kills at once) or not running, it acts as the item did before. Never throws.
+	 * item kills at once), it acts as the item did before. Story 79: ended, Show terminal / Show pipeline logs. Never throws.
 	 */
 	async menu(uri?: vscode.Uri): Promise<void> {
 		try {
@@ -381,15 +387,20 @@ export class RunController implements vscode.Disposable {
 			if (!target || !session) {
 				return;
 			}
+			const name = path.basename(session.fsPath);
 			if (session.phase !== 'running') {
 				if (session.phase === 'stopping') {
 					this.stop(target);
-				} else {
+					return;
+				}
+				const ended = await this.ui.menu(endedMenuTitle(name), [SHOW_TERMINAL_ACTION, SHOW_LOG_ACTION]);
+				if (ended === SHOW_TERMINAL_ACTION) {
 					this.reveal(target);
+				} else if (ended === SHOW_LOG_ACTION) {
+					await this.options.showLog?.(target);
 				}
 				return;
 			}
-			const name = path.basename(session.fsPath);
 			const stop = stopAction(name);
 			const choice = await this.ui.menu(`${name} is running`, [stop, SHOW_METRICS_ACTION, SHOW_LOG_ACTION]);
 			if (choice === stop) {
@@ -763,8 +774,9 @@ export class RunController implements vscode.Disposable {
 			this.status.tooltip = `Stopping ${path.basename(session.fsPath)}; click to kill it now`;
 			this.status.command = { title: 'Stop', command: STOP_COMMAND, arguments: [uri] };
 		} else {
-			this.status.tooltip = `Show the terminal for ${path.basename(session.fsPath)}`;
-			this.status.command = { title: 'Show terminal', command: REVEAL_RUN_COMMAND, arguments: [uri] };
+			// Story 79: a menu, Show terminal / Show pipeline logs.
+			this.status.tooltip = `Show the terminal or the pipeline logs of ${path.basename(session.fsPath)}`;
+			this.status.command = { title: 'Show terminal or logs', command: RUN_MENU_COMMAND, arguments: [uri] };
 		}
 		this.status.show();
 		this.statusShown = true;

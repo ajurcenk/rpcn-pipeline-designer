@@ -35,7 +35,7 @@ Story 75's local log tab has the Cloud tab's rows, level chips and search, but n
 4. **The error link**
    **Given** a local run that writes an ERROR, FATAL or PANIC line
    **When** the user looks at the run
-   **Then** the run offers Show log at that line (in its status bar menu, and in a notification no more than once per run), and it opens the local tab with that row marked
+   **Then** the run's status bar menu offers Show pipeline logs at the newest such line (no notification), and it opens the local tab with that row marked
 5. **The Cloud tab is unchanged**
    **Given** a Cloud pipeline's log tab
    **When** this work is done
@@ -55,4 +55,4 @@ Story 75's local log tab has the Cloud tab's rows, level chips and search, but n
 
 - Decision (the user, 2026-12-18): parity with the Cloud tab, after story 78.
 - Assumption: the strip counts per minute (a local run covers minutes to hours, not days); bars are not clickable for history beyond the buffer.
-- Open question: whether an ERROR line's notification is wanted at all, or only the status bar menu's entry (a noisy pipeline can log many errors).
+- Decision (the user, 2026-12-21): the error link is the run status bar menu's entry only, at the newest ERROR, FATAL or PANIC line; no notification (a noisy pipeline can log many errors).

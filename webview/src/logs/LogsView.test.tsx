@@ -22,12 +22,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	customRangeError, gapsIn, localFooterText, localMinute, NO_COUNTS, NO_FILTER, NO_PANEL_STATE, panelStateTexts, parseLogsHostMessage, parseLocalDateTime, parseLogsWebviewMessage,
-	MAX_MATCH_CHARS, searchError, searchPattern, shortTime, SLOW_PATTERN_ERROR, slotLabel, slotSize, STOPPED_BODY, stripLayout, type LogFilter, type LogStrip, type LogRow, type LogsHostMessage, type LogsPanelState, type LogsViewState, type LogsWebviewMessage,
+	MAX_MATCH_CHARS, searchError, searchPattern, shortTime, SLOW_PATTERN_ERROR, slotLabel, slotSize, STOPPED_BODY, stripLayout, WHOLE_RUN_TEXT, type LogFilter, type LogStrip, type LogRow, type LogsHostMessage, type LogsPanelState, type LogsViewState, type LogsWebviewMessage,
 } from '../../../src/shared/logsProtocol';
 import { retryDelayMs } from '../../../src/shared/retry';
 import {
 	STRIP_HINT, stripAxis, stripTitle, chipText, footerText, highlightParts, LOADING_OLDER_TEXT, localTime, LogsView, matchText, NO_MATCH_TEXT, NO_OLDER_TEXT, NO_PIPELINE_TITLE, NO_RECORDS_TEXT,
 	ownTimeText, rangeButtonText, SEARCH_DEBOUNCE_MS, secondsLeft, STOPPED_EMPTY_TEXT, EXPORT_LABEL, EXPORT_TEXT, COPY_LINE_TEXT, NO_LINES_TEXT, NO_LINE_MATCH_TEXT,
+	LOCAL_EXPORT_LABEL, LOCAL_STRIP_HINT,
 } from './LogsView';
 
 let host: HTMLDivElement;
@@ -902,16 +903,16 @@ describe('Pipeline Logs view, local mode (story 75)', () => {
 		state: state({ range: { kind: 'live', from: T0, to: null }, older: 'none', ...extra }),
 	});
 
-	it('the header "Local run · <file>"; no Live, range menu, Export…, Load older or strip; the Component column; the level chips and search stay', async () => {
+	it('the header "Local run · <file>"; no Live, range menu or Load older; story 79: Export… and the strip; the Component column; the level chips and search stay', async () => {
 		await localShow([row(1, { instance: 'root.input' }), row(2, { level: '', instance: '', message: 'panic: x', raw: true })], {
 			strip: { start: T0, from: T0, size: MIN, end: T0 + MIN, total: [1], errors: [0], warns: [0], matched: [1] },
 		});
 		expect(title()).toBe('Local run · a.yaml');
 		expect(host.querySelector('.rpcn-logs-live')).toBeNull();
 		expect(host.querySelector('.rpcn-logs-range-button')).toBeNull();
-		expect(host.querySelector('.rpcn-logs-export')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-export')).not.toBeNull();
 		expect(host.querySelector('.rpcn-logs-older')).toBeNull();
-		expect(host.querySelector('.rpcn-logs-strip')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-strip')).not.toBeNull();
 		expect(host.querySelectorAll('.rpcn-logs-level-chip').length).toBe(5);
 		expect(host.querySelector('.rpcn-logs-search-input')).not.toBeNull();
 		expect([...host.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['Time', 'Level', 'Message', 'Component']);
@@ -921,12 +922,62 @@ describe('Pipeline Logs view, local mode (story 75)', () => {
 		]);
 	});
 
-	it('a row\'s detail: Copy line, no Show records around this one', async () => {
+	it('a row\'s detail: Copy line; story 79: Show records around this one posts aroundRequested', async () => {
 		await localShow([row(1, { json: 'level=info msg="message 1"' })]);
 		await click(host.querySelector('.rpcn-logs-expand'));
 		expect(host.querySelector('.rpcn-logs-json')?.textContent).toBe('level=info msg="message 1"');
 		expect(host.querySelector('.rpcn-logs-copy')?.textContent).toBe(COPY_LINE_TEXT);
-		expect(host.querySelector('.rpcn-logs-around')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-around')?.textContent).toBe('Show records around this one');
+		await click(host.querySelector('.rpcn-logs-around'));
+		expect(posted.at(-1)).toEqual({ type: 'aroundRequested', id: '0:1' });
+	});
+
+	it('story 79, EXPORT: Export… in local mode ("Export the shown lines"), disabled with no row, posts exportRequested; no Live or range', async () => {
+		await localShow([]);
+		const exportButton = () => host.querySelector<HTMLButtonElement>('.rpcn-logs-export')!;
+		expect(exportButton().disabled).toBe(true);
+		await localShow([row(1)]);
+		expect(exportButton().textContent).toBe(EXPORT_TEXT);
+		expect(exportButton().getAttribute('aria-label')).toBe(LOCAL_EXPORT_LABEL);
+		expect(exportButton().disabled).toBe(false);
+		await click(exportButton());
+		expect(posted.at(-1)).toEqual({ type: 'exportRequested' });
+		expect(host.querySelector('.rpcn-logs-live')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-range')).toBeNull();
+	});
+
+	it('story 79, STRIP: "Lines per minute", its hint and bar names in lines; a bar posts slotChosen; none without a strip', async () => {
+		await localShow([row(1)]);
+		expect(host.querySelector('.rpcn-logs-strip')).toBeNull();
+		const strip: LogStrip = { start: T0 - 5_007, from: T0, size: MIN, end: T0 + 3 * MIN - 1, total: [2, 0, 1], errors: [1, 0, 0], warns: [0, 0, 1], matched: [2, 0, 1] };
+		await localShow([row(1)], { strip });
+		expect(host.querySelector('.rpcn-logs-strip-title')?.textContent).toBe('Lines per minute');
+		expect(host.querySelector('.rpcn-logs-strip-hint')?.textContent).toBe(LOCAL_STRIP_HINT);
+		const bars = [...host.querySelectorAll<HTMLButtonElement>('.rpcn-logs-slot')];
+		expect(bars.length).toBe(3);
+		expect(bars[0].getAttribute('aria-label')).toContain('2 lines, 1 error');
+		expect(bars[1].getAttribute('aria-label')).toContain('no lines');
+		expect(host.querySelectorAll('.rpcn-logs-slot-error').length).toBe(1);
+		await click(bars[2]);
+		expect(posted.at(-1)?.type).toBe('slotChosen');
+	});
+
+	it('story 79, WINDOW: a narrowed tab names what it shows beside Show the whole run, which posts wholeRunRequested; the row around is marked', async () => {
+		await localShow([row(1)]);
+		expect(host.querySelector('.rpcn-logs-window')).toBeNull();
+		await localShow([row(1), row(2)], { window: { kind: 'around', label: 'Around line 2' }, focusId: '0:2' });
+		expect(host.querySelector('.rpcn-logs-window-label')?.textContent).toBe('Around line 2');
+		const back = host.querySelector<HTMLButtonElement>('.rpcn-logs-whole-run')!;
+		expect(back.textContent).toBe(WHOLE_RUN_TEXT);
+		expect(host.querySelector('tr[data-id="0:2"]')?.className).toContain('rpcn-logs-focus');
+		await click(back);
+		expect(posted.at(-1)).toEqual({ type: 'wholeRunRequested' });
+		expect(parseLogsWebviewMessage({ type: 'wholeRunRequested' })).toEqual({ type: 'wholeRunRequested' });
+		expect(parseLogsHostMessage({ type: 'state', state: state({ window: { kind: 'slot', label: 'Lines of x' } }) })).toBeDefined();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ window: null }) })).toBeDefined();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ window: { kind: 'range', label: 'x' } as unknown as LogsViewState['window'] }) })).toBeUndefined();
+		await localShow([row(1)], { window: null });
+		expect(host.querySelector('.rpcn-logs-window')).toBeNull();
 	});
 
 	it('CAP: the footer\'s kept and dropped counts (the host\'s); an append\'s `keep` trims the oldest rows', async () => {

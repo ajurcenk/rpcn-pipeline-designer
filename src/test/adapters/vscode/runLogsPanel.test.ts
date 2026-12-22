@@ -1,10 +1,14 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	EXITED_STATUS, NO_RUN_LOG_MESSAGE, RUN_LOG_PICK_TITLE, RunLogPanels, RunLogStore, runLogRow, runLogTitle, RUNNING_STATUS, type StoredLine,
+	AROUND_LINES, EXITED_STATUS, NO_RUN_LOG_MESSAGE, RUN_LOG_PICK_TITLE, RunLogPanels, RunLogStore, runLogRow, runLogTitle, RUNNING_STATUS, type StoredLine,
 } from '../../../adapters/vscode/runLogsPanel';
+import { OPEN_EXPORT_ACTION } from '../../../adapters/vscode/logsPanel';
 import { RUN_COMMAND, type RunChange, type RunOutput, type RunPhase } from '../../../adapters/vscode/run';
-import { NO_FILTER, type LogRow, type LogsHostMessage } from '../../../shared/logsProtocol';
+import { aroundWindowText, NO_FILTER, slotBounds, slotWindowText, type LogRow, type LogsHostMessage } from '../../../shared/logsProtocol';
 
 // Story 75: a local run's log in a Pipeline Logs tab: the store (lines split across chunks, the partial
 // last line at exit, the cap and its dropped count, a new run starting over), the rows (parsed or raw,
@@ -59,6 +63,24 @@ suite('adapters/vscode RunLogStore (story 75)', () => {
 		assert.strictEqual(store.line(3), undefined);
 		assert.deepStrictEqual(store.after(32).map((l) => l.n), [33, 34]);
 		assert.deepStrictEqual(store.after(1).map((l) => l.n).length, 10);
+	});
+
+	test('story 79, NEWEST_ERROR: the newest ERROR, FATAL or PANIC line (not CRITICAL, not WARN); cleared by a new run; gone once it drops', () => {
+		const store = new RunLogStore(5);
+		store.start();
+		store.write('level=error msg=a\nlevel=info msg=b\n{"level":"panic","msg":"c"}\nlevel=critical msg=d\nlevel=warn msg=e\n');
+		assert.strictEqual(store.newestError()?.n, 2);
+		store.write('level=FATAL msg=f\n');
+		assert.strictEqual(store.newestError()?.n, 5);
+		store.write('1\n2\n3\n4\n5\n');
+		assert.strictEqual(store.newestError(), undefined, 'dropped for the cap');
+		store.write('level=error msg=g\n');
+		assert.strictEqual(store.newestError()?.raw, 'level=error msg=g');
+		store.start();
+		assert.strictEqual(store.newestError(), undefined, 'a new run');
+		store.write('\x1b[31mlevel="Panic" msg=x\x1b[0m\nmsg="an error" level=info\n{"level":"info","msg":"fatal"}\n');
+		assert.strictEqual(store.newestError()?.n, 0, 'ANSI and quotes; error words elsewhere do not count');
+		assert.strictEqual(store.kept().every((l) => l.parsed === undefined), true, 'no line parsed on arrival');
 	});
 
 	test('RERUN: a new run starts over', () => {
@@ -167,7 +189,11 @@ suite('adapters/vscode RunLogPanels (story 75)', () => {
 		logs = [];
 		active = URI;
 		secrets = [];
-		logPanels = new RunLogPanels({
+		logPanels = make(10);
+	});
+
+	/** The panels over the fakes, keeping `cap` lines. */
+	const make = (cap: number, now?: () => number) => new RunLogPanels({
 			extensionUri: vscode.Uri.file('/ext'),
 			log: (l) => logs.push(l),
 			runs: { onDidChangeRun: runChanged.event, onDidOutput: output.event, phaseOf: (u) => phases.get(u.toString()) },
@@ -185,10 +211,11 @@ suite('adapters/vscode RunLogPanels (story 75)', () => {
 			openDocument: async (u) => { opened.push(u.toString()); },
 			writeClipboard: async (t) => { clipboard.push(t); },
 			showInformationMessage: (m) => infos.push(m),
-			cap: 10,
+			openExported: async (u) => { commands.push(['vscode.open', u.toString()]); },
+			cap,
 			postMs: 1,
+			...(now ? { now } : {}),
 		});
-	});
 
 	teardown(() => logPanels.dispose());
 
@@ -339,5 +366,212 @@ suite('adapters/vscode RunLogPanels (story 75)', () => {
 		await logPanels.show(URI);
 		assert.strictEqual(panels.length, 2);
 		assert.deepStrictEqual(last('show')!.rows.map((r) => r.message), ['while closed']);
+	});
+
+	// --- story 79: Export…, the strip, around a line, the whole run, the error link ---
+
+	const at = (minute: number, second = 0) => `2026-12-21T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}Z`;
+	const timed = (minute: number, second: number, level: string, msg: string) => `time="${at(minute, second)}" level=${level} msg="${msg}"\n`;
+	const view = () => logPanels.viewStateOf(URI)!;
+
+	test('story 79, STRIP: lines over 3 minutes, one ERROR: 3 bars with counts, the ERROR bar marked; a stopped run ends at its newest line', async () => {
+		start();
+		write(timed(0, 10, 'info', 'a') + timed(0, 50, 'info', 'b') + timed(1, 20, 'warn', 'c') + timed(2, 30, 'error', 'd'));
+		exit();
+		await logPanels.show(URI);
+		const strip = last('show')!.state.strip!;
+		assert.deepStrictEqual([strip.total, strip.errors, strip.warns], [[2, 1, 1], [0, 0, 1], [0, 1, 0]]);
+		assert.strictEqual(strip.start, Date.parse(at(0)));
+		assert.strictEqual(view().window, null);
+	});
+
+	test('story 79, STRIP_LONG / DROPPED: lines over 2 hours: at most 60 bars; dropped lines leave their bars', async () => {
+		logPanels.dispose();
+		logPanels = make(10);
+		start();
+		for (let i = 0; i <= 12; i++) {
+			write(`time="${new Date(Date.parse(at(0)) + i * 10 * 60_000).toISOString()}" level=info msg="m${i}"\n`);
+		}
+		exit();
+		await logPanels.show(URI);
+		const strip = view().strip!;
+		assert.ok(strip.total.length <= 60, `${strip.total.length} bars`);
+		assert.strictEqual(strip.total.reduce((a, b) => a + b, 0), 10, 'the 3 dropped lines are in no bar');
+		assert.strictEqual(strip.start, Date.parse(at(30)), 'the strip starts at the oldest kept line');
+		// While the tab is open, a dropped line leaves its bar at once.
+		start();
+		write(timed(0, 0, 'info', 'x0'));
+		await tick();
+		assert.strictEqual(view().strip!.start, Date.parse(at(0)));
+		for (let i = 1; i <= 10; i++) {
+			write(timed(i, 0, 'info', `x${i}`));
+		}
+		exit();
+		await tick();
+		const after = view().strip!;
+		assert.strictEqual(after.total.reduce((a, b) => a + b, 0), 10);
+		assert.strictEqual(after.start, Date.parse(at(1)));
+	});
+
+	test('story 79, RUNNING: the strip ends now while the run goes on', async () => {
+		const now = Date.parse(at(5));
+		logPanels.dispose();
+		logPanels = make(10, () => now);
+		start();
+		write(timed(0, 10, 'info', 'a'));
+		await logPanels.show(URI);
+		assert.strictEqual(view().strip!.total.length, 5, '10:00 to now, 10:05');
+	});
+
+	test('story 79, BAR / BACK: a bar shows only its window\'s rows, named in the header; new lines outside it are not appended; Show the whole run, a filter change and a new run return', async () => {
+		logPanels.dispose();
+		logPanels = make(10, () => Date.parse(at(3)));
+		start();
+		write(timed(0, 10, 'info', 'a') + timed(1, 20, 'info', 'b') + timed(1, 40, 'error', 'c') + timed(2, 30, 'info', 'd'));
+		await logPanels.show(URI);
+		await logPanels.receive(URI, { type: 'ready' });
+		const strip = view().strip!;
+		const bar = slotBounds(strip, strip.total.length, 1);
+		await logPanels.receive(URI, { type: 'slotChosen', from: bar.from, to: bar.to });
+		assert.deepStrictEqual(last('show')!.rows.map((r) => r.message), ['b', 'c']);
+		assert.deepStrictEqual(last('show')!.state.window, { kind: 'slot', label: slotWindowText(bar.from, bar.to + 1) });
+		assert.ok(slotWindowText(bar.from, bar.to + 1).startsWith('Lines of '));
+		assert.deepStrictEqual(last('show')!.state.counts.levels, { error: 1, warn: 0, info: 3, debug: 0, other: 0 }, 'the chips count the whole buffer');
+		write(timed(3, 0, 'info', 'outside') + timed(1, 50, 'info', 'inside'));
+		await tick();
+		assert.deepStrictEqual(last('append')!.rows.map((r) => r.message), ['inside']);
+		assert.deepStrictEqual(logPanels.rows(URI).map((r) => r.message), ['b', 'c', 'inside']);
+		// A secrets change keeps the window.
+		maskChanged.fire();
+		assert.deepStrictEqual(last('show')!.rows.map((r) => r.message), ['b', 'c', 'inside']);
+		await logPanels.receive(URI, { type: 'wholeRunRequested' });
+		assert.deepStrictEqual(last('show')!.rows.map((r) => r.message), ['a', 'b', 'c', 'd', 'outside', 'inside']);
+		assert.strictEqual(last('show')!.state.window, null);
+		// A filter change returns too, keeping the filter.
+		await logPanels.receive(URI, { type: 'slotChosen', from: bar.from, to: bar.to });
+		await logPanels.receive(URI, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['info'] } });
+		assert.deepStrictEqual(last('show')!.rows.map((r) => r.message), ['a', 'b', 'd', 'outside', 'inside']);
+		assert.strictEqual(last('show')!.state.window, null);
+		// A new run.
+		await logPanels.receive(URI, { type: 'slotChosen', from: bar.from, to: bar.to });
+		assert.notStrictEqual(view().window, null);
+		exit();
+		start();
+		assert.strictEqual(last('show')!.state.window, null);
+		await logPanels.receive(URI, { type: 'slotChosen', from: 5, to: 5 });
+		assert.strictEqual(view().window, null, 'times not in order are ignored');
+	});
+
+	test('story 79, AROUND: the 100 kept lines before and after the row, the filter cleared, the row marked; Show the whole run returns', async () => {
+		logPanels.dispose();
+		logPanels = make(1000);
+		start();
+		write(Array.from({ length: 700 }, (_v, i) => `level=${i % 2 === 0 ? 'info' : 'debug'} msg="line ${i}"\n`).join(''));
+		await logPanels.show(URI);
+		await logPanels.receive(URI, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['info'] } });
+		const id = last('show')!.rows.find((r) => r.message === 'line 500')!.id;
+		await logPanels.receive(URI, { type: 'aroundRequested', id });
+		const show = last('show')!;
+		assert.strictEqual(show.rows.length, 2 * AROUND_LINES + 1);
+		assert.deepStrictEqual([show.rows[0].message, show.rows.at(-1)!.message], ['line 400', 'line 600']);
+		assert.strictEqual(show.state.focusId, id);
+		assert.deepStrictEqual(show.state.filter, NO_FILTER);
+		assert.deepStrictEqual(show.state.window, { kind: 'around', label: aroundWindowText(501) });
+		assert.strictEqual(aroundWindowText(501), 'Around line 501');
+		write('level=info msg="after"\n');
+		await tick();
+		assert.strictEqual(logPanels.rows(URI).length, 2 * AROUND_LINES + 1, 'a new line past the window is not shown');
+		await logPanels.receive(URI, { type: 'wholeRunRequested' });
+		assert.strictEqual(last('show')!.rows.length, 701);
+		assert.strictEqual(last('show')!.state.focusId, null);
+		await logPanels.receive(URI, { type: 'aroundRequested', id: '99:1' });
+		assert.strictEqual(view().window, null, 'a row of another run is ignored');
+		// REPEAT: around the same row again: a state with no mark first, so the webview scrolls again.
+		await logPanels.receive(URI, { type: 'aroundRequested', id });
+		const before = logPanels.posted(URI).length;
+		await logPanels.receive(URI, { type: 'aroundRequested', id });
+		const repeat = logPanels.posted(URI).slice(before);
+		assert.deepStrictEqual(repeat.map((m) => [m.type, m.type === 'state' || m.type === 'show' ? m.state.focusId : undefined]), [['state', null], ['show', id]]);
+	});
+
+	test('story 79, AROUND_DROPPED: when the line it is around drops for the cap, the tab shows the whole run again', async () => {
+		start();
+		write(Array.from({ length: 10 }, (_v, i) => `level=info msg="l${i}"\n`).join(''));
+		await logPanels.show(URI);
+		await logPanels.receive(URI, { type: 'aroundRequested', id: '1:2' });
+		assert.deepStrictEqual(view().window, { kind: 'around', label: 'Around line 3' });
+		write('level=info msg="l10"\nlevel=info msg="l11"\n');
+		assert.notStrictEqual(view().window, null, 'line 2 is still kept');
+		write('level=info msg="l12"\n');
+		assert.strictEqual(view().window, null);
+		assert.strictEqual(view().focusId, null);
+		assert.strictEqual(last('show')!.state.window, null);
+	});
+
+	test('story 79, ERROR_LINK / NO_ERROR: show(uri, {atError}) opens around the newest ERROR, FATAL or PANIC line, marked; with none, as today', async () => {
+		start();
+		await logPanels.show(URI, { atError: true });
+		assert.strictEqual(view().window, null, 'no error line: the tab as today');
+		assert.strictEqual(view().focusId, null);
+		write(Array.from({ length: 10 }, (_v, i) => (i === 2 || i === 6 ? `level=error msg="bad ${i}"\n` : `level=info msg="ok ${i}"\n`)).join(''));
+		panels[0].dispose();
+		await logPanels.show(URI, { atError: true });
+		assert.strictEqual(view().focusId, '1:6');
+		assert.strictEqual(last('show')!.state.focusId, '1:6');
+		assert.deepStrictEqual(view().window, { kind: 'around', label: 'Around line 7' });
+		// The plain Show log (the palette's, the graph's) stays a plain open.
+		await logPanels.receive(URI, { type: 'wholeRunRequested' });
+		await logPanels.show(URI);
+		assert.strictEqual(view().window, null);
+		// EXITED: after a PANIC ends the run.
+		write('{"level":"panic","msg":"boom"}\n');
+		exit();
+		await logPanels.show(URI, { atError: true });
+		assert.strictEqual(view().focusId, '1:10');
+	});
+
+	test('story 79, EXPORT / EXPORT_FAIL: the shown rows, masked, oldest first, in the Cloud dialog; "Exported N lines …" with Open; a failed write is said', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-run-log-export-'));
+		try {
+			start();
+			write(`level=info msg="one"\nlevel=error msg="two abc123xyz" path=root.output\nplain three\n${Array.from({ length: 5 }, (_v, i) => `level=debug msg="d${i}"\n`).join('')}`);
+			secrets = ['abc123xyz'];
+			maskChanged.fire();
+			await logPanels.show(URI);
+			await logPanels.receive(URI, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error', 'info', 'other'] } });
+			const saves: vscode.SaveDialogOptions[] = [];
+			const said: string[] = [];
+			const target = vscode.Uri.file(path.join(dir, 'out.jsonl'));
+			logPanels.exportUi = {
+				save: async (o) => { saves.push(o); return target; },
+				info: async (m, ...actions) => { said.push(m); return actions[0]; },
+				error: async (m) => { said.push(`error: ${m}`); },
+			};
+			await logPanels.receive(URI, { type: 'exportRequested' });
+			assert.strictEqual(saves.length, 1);
+			assert.match(path.basename(saves[0].defaultUri!.path), /^a-\d{8}-\d{4}\.jsonl$/);
+			assert.strictEqual(saves[0].title, 'Export the shown lines');
+			const lines = fs.readFileSync(target.fsPath, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l) as Record<string, string>);
+			assert.deepStrictEqual(lines.map((l) => [l.level, l.message, l.path]), [['INFO', 'one', undefined], ['ERROR', 'two •••••', 'root.output'], [undefined, 'plain three', undefined]]);
+			assert.deepStrictEqual(said, ['Exported 3 lines matching the filter (levels Error, Info, Other) to out.jsonl.']);
+			assert.deepStrictEqual(commands.at(-1), ['vscode.open', target.toString()]);
+			// Narrowed: only the rows shown.
+			await logPanels.receive(URI, { type: 'aroundRequested', id: '1:0' });
+			await logPanels.receive(URI, { type: 'exportRequested' });
+			assert.strictEqual(fs.readFileSync(target.fsPath, 'utf8').trimEnd().split('\n').length, 8);
+			// EXPORT_FAIL.
+			logPanels.exportUi = { ...logPanels.exportUi, save: async () => vscode.Uri.parse('nope-79:/x.jsonl') };
+			said.length = 0;
+			await logPanels.receive(URI, { type: 'exportRequested' });
+			assert.strictEqual(said.length, 1);
+			assert.ok(said[0].startsWith('error: Could not export the lines: '), said[0]);
+			// Cancelled, and nothing shown: nothing written.
+			logPanels.exportUi = { ...logPanels.exportUi, save: async () => undefined };
+			assert.deepStrictEqual(await logPanels.exportShown(URI), { kind: 'cancelled' });
+			await logPanels.receive(URI, { type: 'filterChanged', filter: { ...NO_FILTER, text: 'nothing matches this' } });
+			assert.deepStrictEqual(await logPanels.exportShown(URI), { kind: 'nothing' });
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

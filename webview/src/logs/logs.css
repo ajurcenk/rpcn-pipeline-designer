@@ -582,3 +582,12 @@ button.rpcn-logs-value:hover {
 	min-height: 1px;
 	background: var(--vscode-charts-blue, var(--vscode-focusBorder));
 }
+/* Story 79: a narrowed local tab's name of what it shows, and Show the whole run. */
+.rpcn-logs-window {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+.rpcn-logs-window-label {
+	font-weight: 600;
+}

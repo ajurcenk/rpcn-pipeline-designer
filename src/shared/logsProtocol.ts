@@ -770,8 +770,11 @@ export function slotTimeText(from: number, end: number): string {
  * A bar's accessible name: "Nov 5 14:00–14:30: 120 records, 3 errors, 1 warning" (the errors and
  * warnings when there are some; with a filter on, how many match).
  */
-export function slotLabel(from: number, end: number, counts: { readonly total: number; readonly errors: number; readonly warns: number; readonly matched: number }, filtered: boolean): string {
-	const parts = [counts.total === 0 ? 'no records' : countText(counts.total, 'record')];
+export function slotLabel(
+	from: number, end: number, counts: { readonly total: number; readonly errors: number; readonly warns: number; readonly matched: number }, filtered: boolean,
+	noun: 'record' | 'line' = 'record',
+): string {
+	const parts = [counts.total === 0 ? `no ${noun}s` : countText(counts.total, noun)];
 	if (counts.errors > 0) {
 		parts.push(countText(counts.errors, 'error'));
 	}
@@ -852,7 +855,32 @@ export interface LogsViewState {
 	 * footer's left-out total. Absent or empty: none.
 	 */
 	readonly leftOutHere?: readonly { readonly before: string; readonly count: number }[];
+	/**
+	 * Story 79 (local mode): the tab shows part of the run, a bar's time window or the lines around one, and
+	 * the header names it beside Show the whole run. Absent or `null`: the whole run.
+	 */
+	readonly window?: LogsWindow | null;
 }
+
+/** Story 79: what a narrowed local tab shows: a strip bar's window, or the lines around one. */
+export interface LogsWindow {
+	readonly kind: 'slot' | 'around';
+	/** "Lines of Dec 21 10:01–10:02", "Around line 500". */
+	readonly label: string;
+}
+
+/** Story 79: the header of a local tab narrowed to a bar: "Lines of Dec 21 10:01–10:02" (`end` exclusive). */
+export function slotWindowText(from: number, end: number): string {
+	return `Lines of ${slotTimeText(from, end)}`;
+}
+
+/** Story 79: the header of a local tab narrowed around a line (its number in the run, counted from 1). */
+export function aroundWindowText(line: number): string {
+	return `Around line ${line.toLocaleString('en-US')}`;
+}
+
+/** Story 79: the narrowed local tab's button back to every kept line. */
+export const WHOLE_RUN_TEXT = 'Show the whole run';
 
 /** Bug 51: the marker row of records left out for the cap between two shown rows. */
 export function leftOutHereText(count: number): string {
@@ -917,7 +945,9 @@ export type LogsWebviewMessage =
 	/** Ticket 6.8: Export…: the host saves the rows it shows (a snapshot) as JSON lines, through the save dialog. */
 	| { readonly type: 'exportRequested' }
 	/** Story 75: the not-run state's Run <file>. */
-	| { readonly type: 'runRequested' };
+	| { readonly type: 'runRequested' }
+	/** Story 79: a narrowed local tab's Show the whole run. */
+	| { readonly type: 'wholeRunRequested' };
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -1013,6 +1043,7 @@ function isState(v: unknown): v is LogsViewState {
 		&& typeof v.highlightErrors === 'boolean' && (v.focusId === null || typeof v.focusId === 'string') && (v.note === null || typeof v.note === 'string')
 		&& isPanelState(v.panelState) && typeof v.stoppedShort === 'boolean' && typeof v.settingUp === 'boolean'
 		&& (v.strip === null || isStrip(v.strip))
+		&& (v.window === undefined || v.window === null || (isObject(v.window) && (v.window.kind === 'slot' || v.window.kind === 'around') && isText(v.window.label)))
 		&& (v.leftOutHere === undefined || (Array.isArray(v.leftOutHere) && v.leftOutHere.every((g) => isObject(g) && typeof g.before === 'string' && isCount(g.count) && g.count > 0)));
 }
 
@@ -1056,6 +1087,7 @@ export function parseLogsWebviewMessage(v: unknown): LogsWebviewMessage | undefi
 		case 'last24hRequested':
 		case 'exportRequested':
 		case 'runRequested':
+		case 'wholeRunRequested':
 			return { type: v.type };
 		case 'liveToggled':
 			return typeof v.live === 'boolean' ? { type: 'liveToggled', live: v.live } : undefined;

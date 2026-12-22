@@ -3,23 +3,24 @@
 // and `<config>.err` (stderr) the test drops, until it is stopped. The tab is read through its test seam
 // (`runLog`: its posted messages, its rows, `receive` as the webview posts). The matrix rows: LIVE,
 // LATE_OPEN, CHUNKS, STOPPED, CAP (more than 64 KiB, 10,050 lines), FILTER, RERUN, NOT_RUN, MASK, TWO_TABS
-// and MENU. Story 78 (the one Show pipeline logs): BOTH, NEITHER, GRAPH and PALETTE. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
+// and MENU. Story 78 (the one Show pipeline logs): BOTH, NEITHER, GRAPH and PALETTE. Story 79: EXPORT
+// (to a temp file, with Open), BAR, AROUND, ERROR_LINK and EXITED. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
 // extension's own `$ …` and exit lines (as a run with no tab writes it). A rebind is covered by the unit tests.
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { LOGS_VIEW_ID } from '../../../adapters/vscode/logsPanel';
-import { RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, stopAction } from '../../../adapters/vscode/run';
-import { EXITED_STATUS, RUN_LOG_CAP, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
+import { LOGS_VIEW_ID, OPEN_EXPORT_ACTION, type LogsExportUi } from '../../../adapters/vscode/logsPanel';
+import { endedMenuTitle, RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, SHOW_TERMINAL_ACTION, stopAction } from '../../../adapters/vscode/run';
+import { AROUND_LINES, EXITED_STATUS, RUN_LOG_CAP, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
 import { SHOW_LOGS_COMMAND } from '../../../adapters/vscode/cloudView';
 import {
 	A_CLOUD_PIPELINE, ANOTHER_CLOUD_PIPELINE, localRunLabel, mappedCloudLabel, PIPELINE_LOGS_PICK_TITLE, runAndShowLabel, type PipelineLogsPickItem, type PipelineLogsUi,
 } from '../../../adapters/vscode/pipelineLogs';
 import { serializeMapping } from '../../../adapters/cloud/sidecar';
 import { nodeSupported } from '../../../adapters/logs/runtime';
-import { NO_FILTER, type LogsHostMessage } from '../../../shared/logsProtocol';
+import { NO_FILTER, slotBounds, slotWindowText, type LogsHostMessage } from '../../../shared/logsProtocol';
 import { type ExtensionApi } from '../../../extension';
 import { connectScript, fixtureBodies, makeTempDir, writeFakeBinary } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, waitFor } from '../helpers';
@@ -375,5 +376,192 @@ suite('Local run log (integration, story 75)', function () {
 		const titles = pkg.contributes.commands.filter((c) => !hidden.has(c.command) && /log/i.test(c.title)).map((c) => c.title);
 		assert.deepStrictEqual(titles.filter((t) => !/log access/i.test(t)), ['Show pipeline logs']);
 		assert.ok(!titles.includes('Show log'));
+	});
+
+	// --- story 79: Export…, the strip, around a line, the error link, the ended run's menu ---
+
+	/** Runs `body` with the run status bar menu answering `answer`, the menus shown recorded. */
+	async function withRunMenu(answer: string | undefined, body: (menus: [string, readonly string[]][]) => Promise<void>): Promise<void> {
+		const original = api().run.ui;
+		const menus: [string, readonly string[]][] = [];
+		api().run.ui = { menu: async (title, entries) => { menus.push([title, entries]); return answer; } };
+		try {
+			await body(menus);
+		} finally {
+			api().run.ui = original;
+		}
+	}
+
+	test('story 79, EXPORT: a filter on, 3 of 40 lines shown, a secret in one: the .jsonl holds those 3, masked, oldest first; "Exported 3 lines …" with Open, which opens it', async () => {
+		const secret = 'tok-79-export-secret';
+		const lines = Array.from({ length: 40 }, (_v, i) => ([7, 21, 33].includes(i)
+			? `level=error msg="failed ${i}${i === 21 ? ` with ${secret}` : ''}" path=root.output`
+			: i % 2 === 0 ? `level=info msg="ok ${i}"` : `plain ${i}`));
+		const doc = await open('export-79.yaml', `${lines.join('\n')}\n`);
+		const secrets = api().secrets!;
+		const exportDir = makeTempDir('rpcn-run-log-export-');
+		const original = runLog().exportUi;
+		try {
+			assert.ok(await secrets.set(undefined, 'RUN_LOG_79', secret));
+			await runAndWait(doc);
+			assert.ok(await waitFor(() => runLog().rows(doc.uri).length === 40, 10_000));
+			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error'] } });
+			assert.deepStrictEqual(messages(doc), ['failed 7', 'failed 21 with •••••', 'failed 33']);
+			const file = vscode.Uri.file(path.join(exportDir, 'export-79.jsonl'));
+			const seen: { saves: vscode.SaveDialogOptions[]; infos: string[]; errors: string[] } = { saves: [], infos: [], errors: [] };
+			const ui: LogsExportUi = {
+				save: async (o) => { seen.saves.push(o); return file; },
+				info: async (m) => { seen.infos.push(m); return OPEN_EXPORT_ACTION; },
+				error: async (m) => { seen.errors.push(m); return undefined; },
+			};
+			runLog().exportUi = ui;
+			await runLog().receive(doc.uri, { type: 'exportRequested' });
+			const text = fs.readFileSync(file.fsPath, 'utf8');
+			assert.ok(!text.includes(secret), 'the secret is masked');
+			const written79 = text.trimEnd().split('\n').map((l) => JSON.parse(l) as { level: string; message: string; path: string; time: string });
+			assert.deepStrictEqual(written79.map((l) => [l.level, l.message, l.path]), [['ERROR', 'failed 7', 'root.output'], ['ERROR', 'failed 21 with •••••', 'root.output'], ['ERROR', 'failed 33', 'root.output']]);
+			assert.ok(written79.every((l) => Number.isFinite(Date.parse(l.time))));
+			assert.match(path.basename(seen.saves[0].defaultUri!.path), /^export-79-\d{8}-\d{4}\.jsonl$/);
+			assert.deepStrictEqual(seen.infos, ['Exported 3 lines matching the filter (levels Error) to export-79.jsonl.']);
+			assert.strictEqual(seen.errors.length, 0, seen.errors.join('|'));
+			assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === file.fsPath, 10_000), 'Open opened the file');
+			// EXPORT_RAW: the whole run, logfmt and plain lines, each a JSON object.
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: NO_FILTER });
+			await runLog().receive(doc.uri, { type: 'exportRequested' });
+			const all = fs.readFileSync(file.fsPath, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l) as { message: string });
+			assert.strictEqual(all.length, 40);
+			assert.strictEqual(all[1].message, 'plain 1');
+			// EXPORT_FAIL.
+			runLog().exportUi = { ...ui, save: async () => vscode.Uri.file(path.join(exportDir, 'missing-dir', 'x.jsonl')).with({ scheme: 'nope-79' }) };
+			await runLog().receive(doc.uri, { type: 'exportRequested' });
+			assert.strictEqual(seen.errors.length, 1);
+			assert.ok(seen.errors[0].startsWith('Could not export the lines: '), seen.errors[0]);
+			await stop(doc);
+		} finally {
+			runLog().exportUi = original;
+			await secrets.remove(undefined, 'RUN_LOG_79');
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			close(doc);
+			fs.rmSync(exportDir, { recursive: true, force: true });
+		}
+	});
+
+	test('story 79, BAR: the strip counts the lines per minute; a bar shows only its window, named, and a new line outside it is not appended; Show the whole run returns', async () => {
+		const base = Math.floor(Date.now() / 60_000) * 60_000 - 3 * 60_000;
+		const iso = (offset: number) => new Date(base + offset).toISOString();
+		const lines = [
+			`time="${iso(10_000)}" level=info msg="m0"`, `time="${iso(70_000)}" level=info msg="m1"`,
+			`time="${iso(100_000)}" level=error msg="m1 error"`, `time="${iso(130_000)}" level=info msg="m2"`,
+		];
+		const doc = await open('bar-79.yaml', `${lines.join('\n')}\n`);
+		try {
+			await runAndWait(doc);
+			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+			// Counted once the tab has posted them (the strip is the tab's).
+			assert.ok(await waitFor(() => runLog().viewStateOf(doc.uri)?.counts.total === 4, 10_000));
+			const strip = runLog().viewStateOf(doc.uri)!.strip!;
+			assert.ok(strip && strip.size === 60_000, `per minute: ${JSON.stringify(strip)}`);
+			assert.strictEqual(strip.start, base);
+			assert.deepStrictEqual(strip.total.slice(0, 3), [1, 2, 1]);
+			assert.deepStrictEqual(strip.errors.slice(0, 3), [0, 1, 0], 'the ERROR bar is marked');
+			const bar = slotBounds(strip, strip.total.length, 1);
+			await runLog().receive(doc.uri, { type: 'slotChosen', from: bar.from, to: bar.to });
+			assert.deepStrictEqual(messages(doc), ['m1', 'm1 error']);
+			assert.deepStrictEqual(lastOf(doc, 'show')!.state.window, { kind: 'slot', label: slotWindowText(bar.from, bar.to + 1) });
+			await emit(doc, `time="${iso(140_000)}" level=info msg="outside"\ntime="${iso(80_000)}" level=info msg="inside"\n`);
+			assert.ok(await waitFor(() => postedRow(doc, 'inside'), 5_000));
+			assert.ok(!postedRow(doc, 'outside'), 'not appended');
+			assert.deepStrictEqual(messages(doc), ['m1', 'm1 error', 'inside']);
+			await runLog().receive(doc.uri, { type: 'wholeRunRequested' });
+			assert.deepStrictEqual(messages(doc), ['m0', 'm1', 'm1 error', 'm2', 'outside', 'inside']);
+			assert.strictEqual(lastOf(doc, 'show')!.state.window, null);
+			await stop(doc);
+		} finally {
+			close(doc);
+		}
+	});
+
+	test('story 79, AROUND: Show records around this one on line 500, a filter on: lines 400–600, line 500 marked, the filter cleared', async () => {
+		const lines = Array.from({ length: 700 }, (_v, i) => `level=${i % 2 === 0 ? 'info' : 'debug'} msg="line ${i}"`);
+		const doc = await open('around-79.yaml', `${lines.join('\n')}\n`);
+		try {
+			await runAndWait(doc);
+			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+			assert.ok(await waitFor(() => messages(doc).length === 700, 10_000));
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['info'] } });
+			const id = runLog().rows(doc.uri).find((r) => r.message === 'line 500')!.id;
+			await runLog().receive(doc.uri, { type: 'aroundRequested', id });
+			const show = lastOf(doc, 'show')!;
+			assert.strictEqual(show.rows.length, 2 * AROUND_LINES + 1);
+			assert.deepStrictEqual([show.rows[0].message, show.rows.at(-1)!.message], ['line 400', 'line 600']);
+			assert.strictEqual(show.state.focusId, id);
+			assert.deepStrictEqual(show.state.filter, NO_FILTER);
+			assert.deepStrictEqual(show.state.window, { kind: 'around', label: 'Around line 501' });
+			// BACK: a filter change returns to the whole run.
+			await runLog().receive(doc.uri, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['debug'] } });
+			assert.strictEqual(messages(doc).length, 350);
+			assert.strictEqual(lastOf(doc, 'show')!.state.window, null);
+			await stop(doc);
+		} finally {
+			close(doc);
+		}
+	});
+
+	test('story 79, ERROR_LINK / NO_ERROR: running, errors on lines 12 and 30: the run menu\'s Show pipeline logs opens the tab around line 30, marked; with no error line, as today', async () => {
+		const quiet = await open('quiet-79.yaml', 'level=info msg="all fine"\n');
+		try {
+			await runAndWait(quiet);
+			assert.ok(await waitFor(() => runLog().rows(quiet.uri).length === 1, 10_000));
+			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, quiet.uri));
+			assert.ok(runLog().isOpen(quiet.uri));
+			assert.strictEqual(runLog().viewStateOf(quiet.uri)!.window, null, 'NO_ERROR: the tab as today');
+			assert.strictEqual(runLog().viewStateOf(quiet.uri)!.focusId, null);
+			await stop(quiet);
+		} finally {
+			close(quiet);
+		}
+		const lines = Array.from({ length: 40 }, (_v, i) => (i === 12 || i === 30 ? `level=error msg="bad ${i}"` : `level=info msg="ok ${i}"`));
+		const doc = await open('error-79.yaml', `${lines.join('\n')}\n`);
+		try {
+			await runAndWait(doc);
+			assert.ok(await waitFor(() => runLog().rows(doc.uri).length === 40, 10_000));
+			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri));
+			assert.ok(runLog().isOpen(doc.uri));
+			const state = runLog().viewStateOf(doc.uri)!;
+			const marked = runLog().rows(doc.uri).find((r) => r.id === state.focusId);
+			assert.strictEqual(marked?.message, 'bad 30');
+			assert.deepStrictEqual(state.window, { kind: 'around', label: 'Around line 31' });
+			// The palette's Show pipeline logs (story 78) stays a plain open: no new narrowing.
+			await runLog().receive(doc.uri, { type: 'wholeRunRequested' });
+			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
+			assert.strictEqual(runLog().viewStateOf(doc.uri)!.window, null);
+			await stop(doc);
+		} finally {
+			close(doc);
+		}
+	});
+
+	test('story 79, EXITED: a run ended after a PANIC: its status bar item opens Show terminal / Show pipeline logs; the latter opens around the PANIC line', async () => {
+		const doc = await open('exited-79.yaml', 'level=info msg="starting"\n');
+		try {
+			await runAndWait(doc);
+			await emit(doc, '{"level":"panic","msg":"boom"}\n', 'err');
+			await emit(doc, 'level=info msg="after"\n');
+			assert.ok(await waitFor(() => runLog().rows(doc.uri).length === 3, 10_000));
+			await stop(doc);
+			await withRunMenu(SHOW_TERMINAL_ACTION, async (menus) => {
+				await vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri);
+				assert.deepStrictEqual(menus, [[endedMenuTitle('exited-79.yaml'), [SHOW_TERMINAL_ACTION, SHOW_LOG_ACTION]]]);
+			});
+			assert.ok(!runLog().isOpen(doc.uri), 'Show terminal opens no tab');
+			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri));
+			assert.ok(runLog().isOpen(doc.uri));
+			const state = runLog().viewStateOf(doc.uri)!;
+			assert.strictEqual(runLog().rows(doc.uri).find((r) => r.id === state.focusId)?.message, 'boom');
+			assert.strictEqual(api().run.phaseOf(doc.uri), 'exited', 'nothing ran again');
+		} finally {
+			close(doc);
+		}
 	});
 });
