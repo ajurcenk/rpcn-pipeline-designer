@@ -282,8 +282,34 @@ suite('core/schema transformSchema completion fixes (ticket 2.13)', () => {
 		return (branch.properties as JsonObject).file as JsonObject;
 	};
 
-	test('VERSION: the transform version is 6 (2.21)', () => {
-		assert.strictEqual(TRANSFORM_VERSION, 6);
+	test('VERSION: the transform version is 7 (bug 66: the hover guard branch)', () => {
+		assert.strictEqual(TRANSFORM_VERSION, 7);
+	});
+
+	test('HOVER_GUARD (bug 66): every category\'s components list ends with one never-matching branch; the components are unchanged', () => {
+		const raw = loadRaw('4.112.0');
+		const out = transformSchema(raw, loadDocs('4.112.0'));
+		const listOf = (schema: JsonObject, cat: string): JsonObject[] | undefined => {
+			const c = (schema.definitions as JsonObject)[cat];
+			const first = isJsonObject(c) && Array.isArray(c.allOf) ? c.allOf[0] : undefined;
+			return isJsonObject(first) && Array.isArray(first.anyOf) ? first.anyOf as JsonObject[] : undefined;
+		};
+		let guarded = 0;
+		for (const cat of Object.keys(raw.definitions as JsonObject)) {
+			const before = listOf(raw, cat);
+			const after = listOf(out, cat);
+			if (!before || before.length === 0) {
+				continue;
+			}
+			assert.ok(after, cat);
+			assert.strictEqual(after.length, before.length + 1, cat);
+			assert.deepStrictEqual(after[after.length - 1], { properties: {}, not: {} }, cat);
+			const names = (list: JsonObject[]) => list.flatMap((b) => (isJsonObject(b.properties) ? Object.keys(b.properties) : []));
+			assert.deepStrictEqual(names(after), names(before), `${cat}: the component names are unchanged`);
+			guarded++;
+		}
+		assert.ok(['input', 'output', 'buffer', 'metrics', 'tracer'].every((cat) => listOf(out, cat) !== undefined), 'the hovered categories have a list');
+		assert.ok(guarded >= 5, `guarded ${guarded} categories`);
 	});
 
 	test('TRANSFORM (2.17): required lists move to x-rpcn-required (socket: network, address)', () => {

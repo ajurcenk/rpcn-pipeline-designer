@@ -278,3 +278,6 @@
 - source_plan: `_bmad-output/backlog/bug-allow-for-this-session-lets-a-pipeline-file-be-edited-with-no-card-plan.md`
   summary: Bug 77's "never remember a pipeline edit" detects a pipeline YAML by content only, so a file the user marks as Redpanda Connect through `redpandaConnect.filePatterns` (or a template with no detection key) keeps the rememberable Edit/Write key.
   evidence: `isExistingPipelineFile` (`rules.ts`) uses `isRedpandaConnectConfig`, while `detect()` (`core/detection.ts`) also counts a file-pattern match; the rules have no settings access. Fix by passing the matched patterns in the boundary context.
+- source_plan: `_bmad-output/backlog/bug-the-input-and-output-key-hover-shows-rows-of-bars-plan.md`
+  summary: Architecture AD-10 (the one versioned schema transform) does not list bug 66's guard branch (`{properties: {}, not: {}}` appended to each category's `anyOf`, `TRANSFORM_VERSION` 7).
+  evidence: `architecture-rpcn-vscode-designer.md` AD-10 lists `$schema`, interpolation, the `required` move, the doc merge and the Bloblang catalog; the guard is only in `src/core/schema.ts`'s header. Add an "Amended" note with the next architecture reconciliation (bmad-architecture).

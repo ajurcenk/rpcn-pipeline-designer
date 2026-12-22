@@ -95,6 +95,25 @@ suite('Schema contributor (integration)', function () {
 		}, 30_000), text);
 	});
 
+	test('bug 66: hovering the top-level input: and output: keys shows their description, not rows of || bars', async () => {
+		await schemaFrom(h.fakeBinary, '4.112.0');
+		const doc = await openYaml('hover-input-output.yaml', 'input:\n  stdin: {}\noutput:\n  stdout: {}\n');
+		let input = '';
+		let output = '';
+		assert.ok(await waitForAsync(async () => {
+			input = await hoverText(doc, new vscode.Position(0, 2));
+			output = await hoverText(doc, new vscode.Position(2, 2));
+			return input.includes('An input to source messages from.') && output.includes('An output to sink messages to.');
+		}, 30_000), `input: ${JSON.stringify(input)} / output: ${JSON.stringify(output)}`);
+		assert.ok(!/\|\|/.test(input) && !/\|\|/.test(output), `no || rows: ${JSON.stringify(input)} / ${JSON.stringify(output)}`);
+		// Completion under input: is unchanged: component names, each once.
+		const names = await completionOffers(doc, new vscode.Position(1, 2), ['stdin', 'generate']);
+		// No new schema warning on the valid pipeline (the guard branch never shows).
+		const schemaDiagnostics = vscode.languages.getDiagnostics(doc.uri).filter((d) => (d.source ?? '').toLowerCase().includes('yaml'));
+		assert.deepStrictEqual(schemaDiagnostics.map((d) => d.message), [], 'no schema diagnostics');
+		assert.strictEqual(new Set(names).size, names.length, 'no duplicate completion items');
+	});
+
 	test('BECOMES_DETECTED: typing pipeline: into a new YAML file brings completion without reopening', async () => {
 		const doc = await openYaml('becomes.yaml', '');
 		assert.strictEqual(api().detection.isDetected(doc.uri), false);

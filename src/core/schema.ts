@@ -24,13 +24,20 @@
 //      `x-rpcn-bloblang` (completion and hover inside Bloblang; ticket 2.19).
 // A field or component missing on either side is skipped, never an error.
 //
+// Bug 66: every category's `definitions.<cat>.allOf[0].anyOf` gets one last branch that never matches,
+// `{properties: {}, not: {}}`. Red Hat YAML's hover replaces a key's description with the branches'
+// titles joined by " || " when as many matching entries as branches are found; the branches have no
+// title or `required`, so all matched and `input:`/`output:` showed rows of bars. The guard's own empty
+// `properties` keeps that count below the branch count; completion, diagnostics and the readers
+// (`catalogue.ts`, `schemaFields.ts`) are unchanged by it (it adds no component name and no field).
+//
 // Bump TRANSFORM_VERSION whenever the output for the same input changes: it is part of the
 // schema cache key, so a new extension version never serves a schema cached by an old one.
 
 import { createHash } from 'crypto';
 import { BLOBLANG_KEY, bloblangCatalogFromDocs } from './bloblangCatalog';
 
-export const TRANSFORM_VERSION = 6;
+export const TRANSFORM_VERSION = 7;
 
 export const DRAFT_07 = 'http://json-schema.org/draft-07/schema#';
 
@@ -126,6 +133,7 @@ export function transformSchema(raw: JsonObject, docs?: JsonObject): JsonObject 
 			body[BLOBLANG_KEY] = catalog;
 		}
 	}
+	guardHoverJoin(body);
 	return { $schema: DRAFT_07, ...body };
 }
 
@@ -210,6 +218,26 @@ function dropRequired(node: JsonObject): void {
 		}
 	}
 	delete node.required;
+}
+
+/**
+ * Bug 66: appends the never-matching guard branch `{properties: {}, not: {}}` to each category's
+ * components list (`definitions.<cat>.allOf[0].anyOf`), so Red Hat YAML's hover keeps the key's own
+ * description instead of joining every branch with " || " (see the header).
+ */
+function guardHoverJoin(body: JsonObject): void {
+	const definitions = body.definitions;
+	if (!isJsonObject(definitions)) {
+		return;
+	}
+	for (const category of Object.values(definitions)) {
+		const allOf = isJsonObject(category) ? category.allOf : undefined;
+		const first = Array.isArray(allOf) ? allOf[0] : undefined;
+		const anyOf = isJsonObject(first) ? first.anyOf : undefined;
+		if (Array.isArray(anyOf) && anyOf.length > 0) {
+			anyOf.push({ properties: {}, not: {} });
+		}
+	}
 }
 
 // ---- json-full doc merge -------------------------------------------------------------
