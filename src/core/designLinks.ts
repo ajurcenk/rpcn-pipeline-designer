@@ -2,10 +2,12 @@
 // (its design note, test report and change proposal), turned into the editor's lenses, hovers,
 // diagnostics and the "In line with the design" verdict, exactly as rpcn-skills' integration doc
 // (`docs/integrations/vscode-links-visualization.md`, pinned to 3b66fdb) maps them. The data shape is
-// SCHEMA.md's `## links`. Nothing here reads or parses a hand-off file: everything comes from `data`.
+// SCHEMA.md's `## links`. Nothing here reads or parses a hand-off file: everything comes from `data` (story 72: and
+// Fix from the report's state, on with its items' count or off with why, which the adapter reads from the report).
 // No `vscode` import.
 
 import { countOf } from './textLines';
+import { FIX_FROM_REPORT_LABEL } from '../shared/assistantProtocol';
 
 export type LinkState = 'missing' | 'ready' | 'not_ready' | 'malformed';
 
@@ -127,9 +129,9 @@ const isOpen = (d: Deviation): boolean => d.resolved.trim().toLowerCase() === 'n
 
 export type LinkKind = 'design' | 'test' | 'change';
 
-/** One line-1 lens: its title, and the file it opens (at a 1-based line, for a malformed file). */
+/** One line-1 lens: its title, and the file it opens (at a 1-based line, for a malformed file). Story 72: `fix`, Fix from the report on the pipeline (`file`). */
 export interface LinkLens {
-	readonly kind: LinkKind | 'inLine';
+	readonly kind: LinkKind | 'inLine' | 'fix';
 	readonly title: string;
 	/** The hand-off file it opens (`undefined`: the summary lens, which opens nothing). */
 	readonly file?: string;
@@ -206,12 +208,27 @@ const lensOf = (kind: LinkKind, e: LinkEntry, title: string | undefined): LinkLe
 	...(e.state === 'malformed' && typeof e.error?.line === 'number' ? { line: e.error.line } : {}),
 }]);
 
-/** The line-1 lenses, in the order Design, Test, Change, then the summary (when in line). */
-export function lensesOf(data: LinksData): LinkLens[] {
+/**
+ * Story 72: Fix from the report on the pipeline's report, as the adapter decides it from the report on disk (the one
+ * definition the assistant's card uses too; this module reads no file): on with its items' count, or off with why.
+ */
+export type LinkFix = { readonly kind: 'on'; readonly items: number } | { readonly kind: 'off'; readonly hint: string };
+
+/** Story 72: the status pick's entry while the fix is off: "Fix from the report — <reason>". */
+export function fixOffLabel(hint: string): string {
+	return `${FIX_FROM_REPORT_LABEL} — ${hint}`;
+}
+
+/**
+ * The line-1 lenses, in the order Design, Test, Change, then the summary (when in line). Story 72: with the fix on,
+ * Fix from the report right after the Test lens (off: no lens).
+ */
+export function lensesOf(data: LinksData, fix?: LinkFix): LinkLens[] {
 	const inLine = inLineOf(data);
 	return [
 		...lensOf('design', data.design, designTitle(data.design)),
 		...lensOf('test', data.test_report, testTitle(data.test_report)),
+		...(fix?.kind === 'on' ? [{ kind: 'fix' as const, title: FIX_FROM_REPORT_LABEL, file: data.pipeline }] : []),
 		...lensOf('change', data.change, changeTitle(data.change)),
 		...(inLine ? [{ kind: 'inLine' as const, title: inLine.title }] : []),
 	];
@@ -360,24 +377,38 @@ export function statusOf(data: LinksData): LinkStatus | undefined {
 	};
 }
 
-/** One quick pick entry: a hand-off file that is there, with its state. */
+/** One quick pick entry: a hand-off file that is there, with its state. Story 72: or (`fix`) Fix from the report on the pipeline (`file`). */
 export interface LinkPick {
 	readonly label: string;
 	readonly description: string;
 	readonly file: string;
 	/** A malformed file's `error.line`. */
 	readonly line?: number;
+	/** Story 72: the entry runs Fix from the report on `file`, the pipeline, instead of opening it. */
+	readonly fix?: true;
+	/** Story 72: the entry of a fix that is off: choosing it shows this reason. */
+	readonly fixOff?: string;
 }
 
-/** The quick pick's entries: the note, the report and the proposal that are there, in that order. */
-export function pickItemsOf(data: LinksData): LinkPick[] {
+/**
+ * The quick pick's entries: the note, the report and the proposal that are there, in that order. Story 72: with the
+ * fix on, Fix from the report right after the report; off, "Fix from the report — <reason>" there instead.
+ */
+export function pickItemsOf(data: LinksData, fix?: LinkFix): LinkPick[] {
 	const items: [string, LinkEntry][] = [['Design note', data.design], ['Test report', data.test_report], ['Change proposal', data.change]];
-	return items.filter(([, e]) => e.state !== 'missing').map(([label, e]) => ({
+	const files = items.filter(([, e]) => e.state !== 'missing').map(([label, e]): LinkPick => ({
 		label,
 		description: stateLabel(e.state),
 		file: e.file,
 		...(e.state === 'malformed' && typeof e.error?.line === 'number' ? { line: e.error.line } : {}),
 	}));
+	if (fix) {
+		const at = files.findIndex((p) => p.label === 'Test report') + 1;
+		files.splice(at, 0, fix.kind === 'on'
+			? { label: FIX_FROM_REPORT_LABEL, description: countOf(fix.items, 'proposed change', 'proposed changes'), file: data.pipeline, fix: true }
+			: { label: fixOffLabel(fix.hint), description: 'off', file: data.pipeline, fixOff: fix.hint });
+	}
+	return files;
 }
 
 /** The hand-off suffixes, in `links`'s order. */

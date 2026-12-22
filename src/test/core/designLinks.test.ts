@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import {
-	CHANGE_STALE_LINE, diagnosticsOf, markOf, pickItemsOf, statusOf, handoffStem, hoverOf, inLineOf, lensesOf, linksDataOf, READY_HOVER_LINE, TEST_CHANGED_DIAGNOSTIC, TEST_CHANGED_LINE, type LinksData,
+	CHANGE_STALE_LINE, diagnosticsOf, fixOffLabel, markOf, pickItemsOf, statusOf, handoffStem, hoverOf, inLineOf, lensesOf, linksDataOf, READY_HOVER_LINE, TEST_CHANGED_DIAGNOSTIC, TEST_CHANGED_LINE, type LinksData,
 } from '../../core/designLinks';
 
 // Story 15: `rpcn_check.py links`'s `data` (SCHEMA.md `## links`) as lenses, hovers, diagnostics and the
@@ -229,6 +229,26 @@ suite('core design links (story 15)', () => {
 		d.change = { ...missing('orders.change.md'), pipeline_current: false };
 		d.test_report = { ...missing('orders.test-report.md'), state: 'malformed', error: { message: 'x', line: 7 }, verdict: null, pipeline_current: false, design_check: null, design_check_summary: null };
 		assert.deepStrictEqual(pickItemsOf(data(d)).slice(1), [{ label: 'Test report', description: 'malformed', file: 'orders.test-report.md', line: 7 }]);
+	});
+
+	test('story 72 LENS_PICK: the fix on: Fix from the report after the Test lens and after the report in the pick; off: no lens, a pick entry with its reason; none: nothing', () => {
+		const failed = inLine();
+		failed.test_report = { ...failed.test_report, verdict: 'fail' };
+		const d = data(failed);
+		assert.deepStrictEqual(lensesOf(d, { kind: 'on', items: 2 }).map((l) => [l.kind, l.title, l.file]), [
+			['design', 'Design: ready · 1 open deviation', 'orders.design.md'], ['test', 'Test: fail · current', 'orders.test-report.md'],
+			['fix', 'Fix from the report', 'orders.yaml'], ['change', 'Change: proposal ready', 'orders.change.md'],
+		]);
+		assert.deepStrictEqual(pickItemsOf(d, { kind: 'on', items: 2 }).map((p) => [p.label, p.description, p.file, p.fix]), [
+			['Design note', 'ready', 'orders.design.md', undefined], ['Test report', 'ready', 'orders.test-report.md', undefined],
+			['Fix from the report', '2 proposed changes', 'orders.yaml', true], ['Change proposal', 'ready', 'orders.change.md', undefined],
+		]);
+		assert.strictEqual(pickItemsOf(d, { kind: 'on', items: 1 })[2].description, '1 proposed change');
+		const off = { kind: 'off' as const, hint: 'The report has no proposed changes to apply' };
+		assert.strictEqual(lensesOf(d, off).length, 3, 'off: no lens');
+		assert.deepStrictEqual(pickItemsOf(d, off)[2], { label: 'Fix from the report — The report has no proposed changes to apply', description: 'off', file: 'orders.yaml', fixOff: off.hint });
+		assert.strictEqual(fixOffLabel('x'), 'Fix from the report — x');
+		assert.deepStrictEqual([lensesOf(d).length, pickItemsOf(d).length], [3, 3], 'none: nothing new');
 	});
 
 	test('anything but a links envelope gives no data', () => {

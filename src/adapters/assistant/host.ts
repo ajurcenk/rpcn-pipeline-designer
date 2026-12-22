@@ -157,6 +157,13 @@ export interface AssistantRequest {
 	 */
 	readonly unitTests?: boolean;
 	/**
+	 * Story 72: a change run (`mode: 'change'`) that applies this test report's Proposed changes (Fix from the report;
+	 * workspace-relative, `/`-separated) to `pipeline`; absent: a change as the request asks.
+	 */
+	readonly report?: string;
+	/** Story 72: with `report`, the one item to apply (its number and title); absent: every item. */
+	readonly reportItem?: { readonly number: number; readonly title: string };
+	/**
 	 * Story 6: the conversation's session (a `session` event's id) to resume: a follow-up. Absent: the
 	 * conversation's first request, a new session.
 	 */

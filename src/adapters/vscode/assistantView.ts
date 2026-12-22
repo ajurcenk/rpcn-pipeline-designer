@@ -68,8 +68,8 @@
 // `.yml` beside the stage's note, inside the folder the assistant works in (otherwise it is off, with the
 // state's `testHint`); the prompt names it. A test turn that wrote `<name>.test-report.md` shows its report
 // card (`testReportOf`, the one parser): the file (a click opens it), the verdict, the status, how many
-// changes it proposes (not those it already applied to its own files; on a fail with some, "Apply them with /build"). The proposed diffs are never
-// applied from the view. The stage strip's Test ✓ is the report's verdict `pass`. The stage is looked up again
+// changes it proposes (not those it already applied to its own files). The proposed diffs are never
+// applied from the view (story 72: Fix from the report hands them to rpcn-author's change mode, below). The stage strip's Test ✓ is the report's verdict `pass`. The stage is looked up again
 // 300 ms after the active editor changes, while the view shows.
 //
 // Story 10: `redpandaConnect.assistant.skillsSource` picks the copy: `bundled` (the default), `latest` (the copy
@@ -105,6 +105,15 @@
 // `/unittests` turn whose test file is there offers Show in Testing view (the Testing view, running that file through
 // the tests adapter's `runFile`; never by itself).
 //
+// Story 72 (fix from the report): a Test turn's report card offers Fix from the report while its report is `ready`,
+// `fail`, has Proposed changes items rpcn-author would apply and is current (every header input's sha256 matches:
+// `reportFix.ts`); otherwise off with why, and nothing on a pass. A click (or the editor's design-links lens and status
+// pick, `redpandaConnect.assistant.fixFromReport`, which first attaches the pipeline) asks with a quick pick: "All N
+// items", then each "<number>. <title>" (Escape: nothing runs). The run is a `change` turn on the report's pipeline
+// whose request names the report and the item: each hunk is its diff card, then its lint rounds, files, Keep / Undo and
+// Deviations rows as in story 14; its `/test` chip reads Test again (rpcn-test, only on its click). `/build` never
+// applies a report: on a note whose pipeline exists it always says `/change` (story 9's REPORT_APPLY is gone).
+//
 // Every text posted or logged is masked: the key (and any credential-looking value) and the home folder.
 // As the metrics tab: the webview posts `ready` each time it loads and gets the whole state; `receive`
 // is the integration tests' seam; `posted` keeps the last messages (capped).
@@ -121,6 +130,7 @@ import {
 	existingTestsText, SHOW_IN_TESTING_ACTION, SHOW_IN_TESTING_LABEL, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
 	NO_PIPELINE_TEST_HINT, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, PIPELINE_OUTSIDE_HINT, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL,
 	type AssistantActionView, type AssistantReportPreviewView,
+	FIX_BUSY_TEXT, fixOffText, NO_FIX_REPORT_HINT, FIX_FROM_REPORT_ACTION, FIX_FROM_REPORT_LABEL, fixAllItemsLabel, fixItemLabel, fixTurnText, TEST_AGAIN_LABEL,
 	type AssistantAccess as AccessState, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantChipView, type AssistantCommand, type AssistantFileView, type AssistantOutcome, type AssistantReview, type AssistantStepView, type AssistantStepApproval,
 	type AssistantTurnView, type SkillsPathProblem, type AssistantHostMessage, type AssistantNoteView, type AssistantNotePreviewView, type AssistantStageView, type AssistantQuestionsView, type AssistantStateMessage, type AssistantStatus,
 } from '../../shared/assistantProtocol';
@@ -128,7 +138,8 @@ import { lineDiff } from '../../shared/lineDiff';
 import { errorText } from '../../shared/errorText';
 import { addedDeviations, designNoteStatus, hasBlockingDecision, isDesignNote, openDecisions, type DeviationRow, type OpenDecision } from '../../core/designNote';
 import { isRedpandaConnectConfig } from '../../core/detection';
-import { testReportOf, type TestReportSummary } from '../../core/testReport';
+import { testReportOf, type ProposedChangeItem, type TestReportSummary } from '../../core/testReport';
+import { reportFixOf } from './reportFix';
 import { testFileOf } from '../../core/testCases';
 import { legacySamplesFileName, parseTestSamples } from '../../core/samples';
 import { deleteSession, recordSession, removeStaleAgentTmps, staleSessions } from '../assistant/env';
@@ -160,8 +171,10 @@ export type AssistantAskOutcome = 'attached' | 'queued' | 'notPipeline' | 'unsav
 
 /** Story 13: a run's kind on the attached pipeline, and the prompt the host gets (`''`: the lead alone, a start chip). */
 export interface AssistantRunStart {
-	readonly mode: AssistantMode;
+	readonly mode?: AssistantMode;
 	readonly prompt?: string;
+	/** Story 72: a change run that applies this report (Fix from the report), on its pipeline rather than the attachment's. */
+	readonly fix?: FixTarget;
 }
 
 /** Story 8.12: how an Undo ended. */
@@ -395,18 +408,31 @@ export function hasTestSamples(pipeline: string | undefined): boolean {
 }
 
 /**
- * Story 14 (BUILD_EXISTING, REPORT_APPLY): whether `/build` on a note whose pipeline is `pipeline` is turned away
- * for `/change`: the pipeline exists, and its test report beside it is not a `fail` with Proposed changes (which
- * `/build` applies, story 9's "Apply them with /build").
+ * Story 14 (BUILD_EXISTING): whether `/build` on a note whose pipeline is `pipeline` is turned away for `/change`: the
+ * pipeline exists. Story 72: always, whatever its test report says (a failed report is fixed with Fix from the
+ * report, never by `/build`: story 9's REPORT_APPLY is gone).
  */
 export function pipelineExistsForBuild(pipeline: string | undefined): boolean {
-	if (!pipeline) {
-		return false;
-	}
-	const report = readText(reportOfPipeline(pipeline));
-	const summary = report === null ? null : testReportOf(report);
-	return !(summary !== null && summary.verdict === 'fail' && summary.proposedChanges > 0);
+	return pipeline !== undefined && fs.existsSync(pipeline);
 }
+
+/** Story 72: one entry of Fix from the report's pick: every item (`item` absent), or one. */
+export interface FixPickItem extends vscode.QuickPickItem {
+	readonly item?: ProposedChangeItem;
+}
+
+/** Story 72: Fix from the report's target: the report and its pipeline (absolute), and the item picked (absent: all). */
+interface FixTarget {
+	readonly report: string;
+	readonly pipeline: string;
+	readonly item?: ProposedChangeItem;
+}
+
+/** Story 72: how Fix from the report ended: the run's outcome, the pick cancelled, or off (nothing to fix). */
+export type FixOutcome = AssistantRunOutcome | 'cancelled';
+
+/** Story 72: the command the editor's Fix from the report lens and status pick item run (a pipeline's URI). */
+export const FIX_FROM_REPORT_COMMAND = 'redpandaConnect.assistant.fixFromReport';
 
 /** Story 9: the pipeline beside a note (`<name>.yaml`, else `<name>.yml`), when one exists. */
 export function pipelineOfNote(note: string): string | undefined {
@@ -503,6 +529,8 @@ interface Turn {
 	/** Story 9: the test report a test turn wrote (absolute), and what it says, read from disk (`null`: none, or gone). */
 	reportFile: string | undefined;
 	report: TestReportSummary | null;
+	/** Story 72: a change turn that applied this test report (absolute; Fix from the report): its `/test` chip is Test again. */
+	fixReport: string | undefined;
 	outcome: AssistantOutcome;
 	notice: string | null;
 	/** The masked view (without its times), until the turn changes. */
@@ -751,6 +779,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			}),
 			// Story 13: Ask RPCN Assistant (the editor title and the Explorer pass the file; the graph its own).
 			vscode.commands.registerCommand(ASK_ASSISTANT_COMMAND, (target?: unknown) => this.askAbout(target)),
+			// Story 72: the editor's Fix from the report (design links' lens and status pick item pass the pipeline).
+			vscode.commands.registerCommand(FIX_FROM_REPORT_COMMAND, (pipeline?: unknown) => this.fixFromReportOf(pipeline)),
 			// Story 8.12: the left side of a file row's diff (the copy from before the turn; empty for a new file).
 			vscode.workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, {
 				onDidChange: this.beforeChanged.event,
@@ -1147,7 +1177,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				chips.push({ label: UPDATE_NOTE_LABEL, command: 'design', enabled: true, hint: null, request: this.mask(updateNoteRequest(note.file)) });
 			}
 			const testHint = this.testHintOf(t.pipelineFile);
-			chips.push({ label: '/test', command: 'test', enabled: testHint === null, hint: testHint === null ? null : this.mask(testHint) });
+			// Story 72: after Fix from the report, Test again (rpcn-test on the pipeline, only on its click).
+			chips.push({ label: t.fixReport ? TEST_AGAIN_LABEL : '/test', command: 'test', enabled: testHint === null, hint: testHint === null ? null : this.mask(testHint) });
 			// Epic 9, story 2: Write unit tests beside /test (with a test file there: on, and saying rpcn-test only runs it).
 			const words = testHint ?? existingTestsHint(t.pipelineFile);
 			chips.push({ label: WRITE_UNIT_TESTS_LABEL, command: 'unittests', enabled: testHint === null, hint: words === null ? null : this.mask(words) });
@@ -1199,6 +1230,11 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		} : null;
 		if (ended && reportPreview) {
 			actions.push({ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null });
+			// Story 72: a failed, current report with Proposed changes: Fix from the report (off, it says why; a pass: none).
+			const fix = t.command === 'test' ? this.fixOf(t.reportFile) : { kind: 'none' as const };
+			if (fix.kind !== 'none') {
+				actions.push({ id: FIX_FROM_REPORT_ACTION, label: FIX_FROM_REPORT_LABEL, enabled: fix.kind === 'on', hint: fix.kind === 'on' ? null : this.mask(fix.hint) });
+			}
 			// Epic 9, story 2: a Test turn whose unit tests did not run, on a pipeline with no test file: Write unit tests.
 			if (t.command === 'test' && report?.unitTests === 'not run' && !testFile) {
 				actions.push({ id: WRITE_UNIT_TESTS_ACTION, label: WRITE_UNIT_TESTS_LABEL, enabled: true, hint: null });
@@ -1640,8 +1676,15 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const text = request.trim();
 		const parsed = parseCommand(text);
 		const cmd = parsed.command ?? command;
+		const fix = cmd === 'change' ? start?.fix : undefined;
+		// Story 72: a fix runs on its report's pipeline, which must be in the folder.
+		if (fix && this.testHintOf(fix.pipeline) !== null) {
+			this.options.log(`Assistant: Fix from the report has no pipeline in the workspace folder (${this.testHintOf(fix.pipeline)})`);
+			this.post();
+			return Promise.resolve('disabled');
+		}
 		// Story 14: `/change` needs an attached pipeline in the folder (NO_PIPELINE: the hint, no run).
-		if (cmd === 'change' && this.changeHint() !== null) {
+		if (cmd === 'change' && !fix && this.changeHint() !== null) {
 			this.options.log(`Assistant: /change has no attached pipeline in the workspace folder (${this.changeHint()})`);
 			this.post();
 			return Promise.resolve('disabled');
@@ -1695,7 +1738,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			return Promise.resolve('busy');
 		}
 		this.claimed = true;
-		const going = this.runClaimed(text, cmd, mode !== undefined && start?.prompt !== undefined ? start.prompt : parsed.rest, fromTurn, mode).finally(() => {
+		const prompt = fix ? '' : mode !== undefined && start?.prompt !== undefined ? start.prompt : parsed.rest;
+		const going = this.runClaimed(text, cmd, prompt, fromTurn, mode, fix).finally(() => {
 			this.claimed = false;
 			if (this.going === going) {
 				this.going = undefined;
@@ -1709,7 +1753,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		return going;
 	}
 
-	private async runClaimed(text: string, command: AssistantCommand, prompt: string, fromTurn?: string, mode?: AssistantMode): Promise<AssistantRunOutcome> {
+	private async runClaimed(text: string, command: AssistantCommand, prompt: string, fromTurn?: string, mode?: AssistantMode, fix?: FixTarget): Promise<AssistantRunOutcome> {
 		await this.options.access.ready;
 		const apiKey = await this.options.access.apiKey();
 		// Review 1, 3: looked up again, and the skills path checked against the workspace, at each run's start.
@@ -1735,7 +1779,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		// Epic 9, story 2: `/unittests` takes its pipeline as `/test` does.
 		const changing = command === 'change';
 		const testing = isTestCommand(command);
-		const pipeline = testing ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : mode !== undefined || changing ? this.attachment : undefined;
+		// Story 72: a fix changes its report's pipeline (not the attachment's).
+		const pipeline = testing ? (fromTurn !== undefined ? this.turnPipeline(fromTurn) : this.stagePipeline()) : fix ? fix.pipeline : mode !== undefined || changing ? this.attachment : undefined;
 		if ((testing || mode !== undefined || changing) && (!pipeline || !isInside(workspace, pipeline) || this.testHintOf(pipeline) !== null)) {
 			this.options.log(mode !== undefined || changing ? `Assistant: ${mode ?? 'change'} has no attached pipeline in the workspace folder.` : `Assistant: /${command} has no pipeline in the workspace folder to test.`);
 			this.post();
@@ -1763,6 +1808,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		// Story 14: a change turn's pipeline and its note (the Deviations rows it adds, its Open graph and /test).
 		if (changing && pipeline) {
 			turn.pipelineFile = pipeline;
+			turn.fixReport = fix?.report;
 			const own = noteOfFile(pipeline);
 			if (own && isInside(workspace, own)) {
 				turn.noteFile = own;
@@ -1825,11 +1871,13 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 		const started = `Assistant: ${kind === 'explain' ? 'an' : 'a'} ${kind} run started (${skill ?? 'no skill'}, ${settings.model}, ${copyName}).`;
 		const noteRel = note ? relativePosix(workspace, note) : undefined;
 		const pipelineRel = pipeline ? relativePosix(workspace, pipeline) : undefined;
+		// Story 72: a fix's change run names the report, and the item picked (none: every item).
+		const fixRequest = fix ? { report: relativePosix(workspace, fix.report), ...(fix.item ? { reportItem: { number: fix.item.number, title: fix.item.title } } : {}) } : {};
 		try {
 			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
 				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : changing ? { mode: 'change' as const } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
-				...(command === 'unittests' ? { unitTests: true } : {}),
+				...(command === 'unittests' ? { unitTests: true } : {}), ...fixRequest,
 			}, (event) => {
 				if (this.host === host) {
 					if (!accepted && !(event.type === 'error' && event.runtimeMissing)) {
@@ -1879,7 +1927,7 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			droppedSteps: 0, startedAt: this.now(), endedAt: undefined, waitedMs: 0, waitingSince: undefined, stepStarts: new Map(),
 			files: [], review: 'none', noteFile: undefined, note: null, noteDecisions: [], noteBlocking: false, copiesKept: false, outcome: 'running', notice: null, view: undefined,
 			lintRounds: [], deviations: null, pipelineFile: undefined, lintFailing: null, graphHidden: false, lintClean: false, testPipeline: undefined, testFileExisted: false, reportFile: undefined, report: null,
-			editCards: 0, skippedEdits: 0,
+			editCards: 0, skippedEdits: 0, fixReport: undefined,
 		};
 		this.turns.push(turn);
 		if (this.turns.length > MAX_TURNS) {
@@ -2631,11 +2679,95 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 				await vscode.commands.executeCommand('workbench.view.testing.focus');
 				await this.options.unitTests.runFile(vscode.Uri.file(file));
 			}
+		} else if (action === FIX_FROM_REPORT_ACTION && turn.command === 'test' && turn.reportFile) {
+			// Story 72: the pick, then the change run on the report's pipeline (never by itself).
+			await this.fixFromReport(turn.reportFile, turn.id);
 		} else if (action === ADD_TEST_SAMPLES_ACTION && isTestCommand(turn.command) && turn.testPipeline && this.options.addTestSamples) {
 			// Story 73: never automatic; the samples' own messages say what was added.
 			await this.options.addTestSamples(vscode.Uri.file(turn.testPipeline));
 		}
 	}
+
+	/** Story 72: Fix from the report on `report` (absolute): `reportFixOf`, and off when its pipeline is not in the folder. */
+	private fixOf(report: string | undefined): ReturnType<typeof reportFixOf> {
+		const fix = reportFixOf(report);
+		if (fix.kind !== 'on') {
+			return fix;
+		}
+		const hint = this.testHintOf(fix.pipeline);
+		return hint === null ? fix : { kind: 'off', hint };
+	}
+
+	/**
+	 * Story 72: Fix from the report on `report` (absolute): while it is on, the pick ("All N items", then each item as
+	 * "<number>. <title>"; Escape: nothing runs), then a change run on the report's pipeline that applies the report
+	 * (the picked item only, or every one), each hunk its diff card. Off (checked again after the pick) or busy: a
+	 * message says why, nothing runs; `turnId`, the card it was clicked on, is shown again (off, with its hint).
+	 */
+	async fixFromReport(report: string, turnId?: string): Promise<FixOutcome> {
+		const off = (fix: ReturnType<typeof reportFixOf>): FixOutcome => {
+			const hint = fix.kind === 'off' ? fix.hint : NO_FIX_REPORT_HINT;
+			this.options.log(`Assistant: Fix from the report is off (${this.mask(hint)}).`);
+			void this.ui.info(this.mask(fixOffText(hint)));
+			const t = turnId !== undefined ? this.turn(turnId) : undefined;
+			if (t) {
+				t.view = undefined;
+			}
+			this.post();
+			return 'disabled';
+		};
+		const busy = (): FixOutcome => {
+			void this.ui.info(FIX_BUSY_TEXT);
+			return 'busy';
+		};
+		const fix = this.fixOf(report);
+		if (fix.kind !== 'on') {
+			return off(fix);
+		}
+		if (this.claimed) {
+			return busy();
+		}
+		const picks: FixPickItem[] = [
+			{ label: fixAllItemsLabel(fix.items.length) },
+			...fix.items.map((item) => ({ label: this.mask(fixItemLabel(item)), item })),
+		];
+		const chosen = await this.pickFixItem(picks);
+		if (!chosen) {
+			this.options.log('Assistant: Fix from the report cancelled.');
+			return 'cancelled';
+		}
+		// The report or the pipeline may have changed while the pick was open.
+		const again = this.fixOf(report);
+		if (again.kind !== 'on') {
+			return off(again);
+		}
+		if (this.claimed) {
+			return busy();
+		}
+		const workspace = this.workspaceFolder();
+		const shown = workspace && isInside(workspace, report) ? relativePosix(workspace, report) : path.basename(report);
+		return this.run(fixTurnText(shown, chosen.item), 'change', undefined, { fix: { report, pipeline: again.pipeline, ...(chosen.item ? { item: chosen.item } : {}) } });
+	}
+
+	/**
+	 * Story 72: the editor's Fix from the report on a pipeline (its URI; absent: the active editor's): Ask RPCN Assistant
+	 * on it (attached, the view focused), then the pick and the run on its `<name>.test-report.md`.
+	 */
+	async fixFromReportOf(target?: unknown): Promise<FixOutcome | AssistantAskOutcome> {
+		const uri = target instanceof vscode.Uri ? target : vscode.window.activeTextEditor?.document.uri;
+		const asked = await this.askAbout(uri);
+		if (asked === 'queued') {
+			void this.ui.info(FIX_BUSY_TEXT);
+		}
+		if (asked !== 'attached' || !uri) {
+			return asked;
+		}
+		return this.fixFromReport(reportOfPipeline(uri.fsPath));
+	}
+
+	/** Story 72: Fix from the report's pick (a test may replace it): the entry chosen, `undefined` on Escape. */
+	pickFixItem: (items: FixPickItem[]) => Thenable<FixPickItem | undefined> = (items) =>
+		vscode.window.showQuickPick(items, { title: FIX_FROM_REPORT_LABEL, placeHolder: 'Apply all of the report\'s proposed changes, or one' });
 
 	/** Story 8.12: a reply's link: an http(s) page in the browser, a workspace file in the editor; anything else nothing. */
 	async openLink(href: string): Promise<LinkTarget> {

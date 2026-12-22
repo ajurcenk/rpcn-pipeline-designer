@@ -443,6 +443,11 @@
         "icon": "$(sparkle)"
       },
       {
+        "command": "redpandaConnect.assistant.fixFromReport",
+        "title": "Fix from the report…",
+        "category": "Redpanda Connect"
+      },
+      {
         "command": "redpandaConnect.assistant.installRuntime",
         "title": "Install assistant runtime…",
         "category": "Redpanda Connect"
@@ -638,6 +643,10 @@
         {
           "command": "redpandaConnect.assistant.askAbout",
           "when": "redpandaConnect.activeEditorDetected && resourceScheme == file"
+        },
+        {
+          "command": "redpandaConnect.assistant.fixFromReport",
+          "when": "false"
         }
       ],
       "editor/title": [

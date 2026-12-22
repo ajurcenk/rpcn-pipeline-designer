@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { isTestReport, testReportOf } from '../../core/testReport';
+import { isTestReport, proposedChangeItems, reportInputs, testReportOf } from '../../core/testReport';
 import { testReport as report } from '../helpers/fakeAssistantHost';
 
 // Story 9 (the Test hand-off): the report card's and Test ✓'s one parser of `<name>.test-report.md`.
@@ -50,5 +50,37 @@ suite('assistant test report (story 9)', () => {
 		assert.ok(isTestReport('orders.test-report.md'));
 		assert.ok(!isTestReport('.test-report.md'));
 		assert.ok(!isTestReport('orders.design.md'));
+	});
+	test('story 72: the Proposed changes items, numbered and titled (wrapped titles joined), without those applied by rpcn-test', () => {
+		const text = report('fail', ['Fix the total in x.shape.blobl (Bloblang samples).', 'Fix the samples (applied by rpcn-test).', 'Key DLQ messages\n   by customer_id (Design check).']);
+		assert.deepStrictEqual(proposedChangeItems(text), [
+			{ number: 1, title: 'Fix the total in x.shape.blobl (Bloblang samples).' },
+			{ number: 3, title: 'Key DLQ messages by customer_id (Design check).' },
+		]);
+		assert.deepStrictEqual(proposedChangeItems(report('fail')), [], 'None.');
+		assert.deepStrictEqual(proposedChangeItems(''), []);
+		assert.deepStrictEqual(proposedChangeItems('## Proposed changes\n\n1. One\n\n```diff\n2. not an item\n```\n\n## Next\n\n3. Not this\n'), [{ number: 1, title: 'One' }]);
+	});
+
+	test('story 72: the header\'s inputs: each file and sha256, quoted or not, relative paths kept as written', () => {
+		const a = 'a'.repeat(64);
+		const b = 'b'.repeat(64);
+		const text = `---\nartifact: test-report\npipeline: x\ninputs:\n  - file: x.yaml\n    sha256: ${a}\n  - file: "../shared.resources.yaml"\n    sha256: '${b}'\nupdated: 2026-12-01\n---\n\n## Summary\n\n  - file: not.yaml\n    sha256: ${a}\n`;
+		assert.deepStrictEqual(reportInputs(text), [{ file: 'x.yaml', sha256: a }, { file: '../shared.resources.yaml', sha256: b }]);
+		assert.deepStrictEqual(reportInputs('---\ninputs: []\n---\n'), []);
+		assert.deepStrictEqual(reportInputs('no frontmatter\n'), []);
+		assert.deepStrictEqual(reportInputs('---\ninputs:\n  - file: x.yaml\n---\n'), [], 'no sha256 line');
+		assert.deepStrictEqual(reportInputs(report('fail')), [{ file: 'x.yaml', sha256: '0000' }]);
+		// Any indentation, either key order; an item without its sha256 left out.
+		assert.deepStrictEqual(reportInputs(`---\ninputs:\n- file: x.yaml\n  sha256: ${a}\n    -   sha256: ${b}\n        file: y.blobl\n  - file: lone.yaml\nupdated: x\n---\n`),
+			[{ file: 'x.yaml', sha256: a }, { file: 'y.blobl', sha256: b }]);
+		// The header as the bundled skill's test-report-format.md documents it.
+		const documented = '---\nartifact: test-report\nformat: test-report@2\npipeline: orders\nstatus: ready\nproduced_by: rpcn-test@0.1.0\nrpcn_version: 4.115.0\ninputs:\n'
+			+ '  - file: orders.yaml\n    sha256: 77c752d3d897336753043dd647d081da3caae2669b3c6bc7169fa80b44729e56\n'
+			+ '  - file: orders.design.md\n    sha256: 7be7ffdd17c1b56532c029f0298782c1ff43eb3be2ea32b5d9348d7279a1fa3b\nupdated: 2026-10-23\n---\n\n# orders: test report\n';
+		assert.deepStrictEqual(reportInputs(documented), [
+			{ file: 'orders.yaml', sha256: '77c752d3d897336753043dd647d081da3caae2669b3c6bc7169fa80b44729e56' },
+			{ file: 'orders.design.md', sha256: '7be7ffdd17c1b56532c029f0298782c1ff43eb3be2ea32b5d9348d7279a1fa3b' },
+		]);
 	});
 });

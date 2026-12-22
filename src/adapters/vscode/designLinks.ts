@@ -19,16 +19,23 @@
 //     with the detail as its tooltip and a pick of the hand-off files, and the reverse lens on each hand-off file,
 //     from the naming rule alone (its sibling `<name>.yaml`/`.yml` exists): no run for the sibling;
 //   - `redpandaConnect.designLinks.enabled: false`: no runs, no lenses, no diagnostics.
-// Nothing here writes or parses a hand-off file, or annotates the YAML.
+// Story 72: a failed, current, ready report with Proposed changes items left for rpcn-author also gets a "Fix from the
+// report" lens after the Test lens and an entry in the status pick, each running `redpandaConnect.assistant.fixFromReport`
+// on the pipeline (the assistant's pick, then its change run). Whether it is on is the assistant card's own answer
+// (`reportFixOf`, from the report on disk); off, the lens is hidden and the pick has "Fix from the report — <reason>",
+// which shows the reason when chosen.
+// Nothing here writes a hand-off file, or annotates the YAML.
 
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { diagnosticsOf, handoffStem, lensesOf, linksDataOf, markOf, pickItemsOf, statusOf, type LinkMark, type LinkPick, type LinksData } from '../../core/designLinks';
+import { diagnosticsOf, handoffStem, lensesOf, linksDataOf, markOf, pickItemsOf, statusOf, type LinkFix, type LinkMark, type LinkPick, type LinksData } from '../../core/designLinks';
 import { rpcnCheckScript, runRpcnCheck } from '../assistant/rpcnTools';
 import { findOnPath } from '../redpandaConnect/process';
-import { isPipelineFileName } from './assistantView';
+import { FIX_FROM_REPORT_COMMAND, isPipelineFileName } from './assistantView';
+import { fixOffText } from '../../shared/assistantProtocol';
+import { reportFixOf } from './reportFix';
 import { workingDirectoryFor } from './workingDirectory';
 
 export const DESIGN_LINKS_COLLECTION = 'redpanda-connect-links';
@@ -460,6 +467,16 @@ export class DesignLinks implements vscode.Disposable {
 
 const FIRST_LINE = new vscode.Range(0, 0, 0, 0);
 
+/** Story 72: Fix from the report on `data`'s report, as the assistant's card decides it (`reportFixOf`); none: no report, or a pass. */
+export function fixOfLinks(pipeline: string, data: LinksData): LinkFix | undefined {
+	if (data.test_report.state === 'missing') {
+		return undefined;
+	}
+	const file = data.test_report.file;
+	const fix = reportFixOf(path.isAbsolute(file) ? file : path.resolve(path.dirname(pipeline), file));
+	return fix.kind === 'on' ? { kind: 'on', items: fix.items.length } : fix.kind === 'off' ? { kind: 'off', hint: fix.hint } : undefined;
+}
+
 /** The command a lens runs: opens `file` (at a 1-based `line`). */
 export async function openLink(file: string, line?: number): Promise<void> {
 	const at = typeof line === 'number' && line >= 1 ? new vscode.Position(line - 1, 0) : undefined;
@@ -484,9 +501,11 @@ export class DesignLinksLensProvider implements vscode.CodeLensProvider {
 			this.links.ensure(pipeline);
 			return [];
 		}
-		return lensesOf(data).map((lens) => new vscode.CodeLens(FIRST_LINE, lens.file === undefined
-			? { title: `$(check) ${lens.title}`, command: '' }
-			: { title: lens.title, command: OPEN_LINK_COMMAND, arguments: lens.line !== undefined ? [lens.file, lens.line] : [lens.file] }));
+		return lensesOf(data, fixOfLinks(pipeline, data)).map((lens) => new vscode.CodeLens(FIRST_LINE, lens.kind === 'fix'
+			? { title: lens.title, command: FIX_FROM_REPORT_COMMAND, arguments: [vscode.Uri.file(pipeline)] }
+			: lens.file === undefined
+				? { title: `$(check) ${lens.title}`, command: '' }
+				: { title: lens.title, command: OPEN_LINK_COMMAND, arguments: lens.line !== undefined ? [lens.file, lens.line] : [lens.file] }));
 	}
 }
 
@@ -568,7 +587,8 @@ export interface DesignLinksStatusView {
 /**
  * 8.15's manual check: a status bar item while the active editor is a detected pipeline whose links have a
  * mark: `$(link) Design: in line`, `stale`, `mismatch`, `malformed`, … (`statusOf`); its tooltip has the
- * detail; a click picks one of the hand-off files there and opens it (a malformed one at its line). Hidden
+ * detail; a click picks one of the hand-off files there and opens it (a malformed one at its line; story 72: or
+ * Fix from the report, which runs the assistant's fix on the pipeline). Hidden
  * for anything else, with no data, or with the feature off.
  */
 export class DesignLinksStatus implements vscode.Disposable {
@@ -578,6 +598,8 @@ export class DesignLinksStatus implements vscode.Disposable {
 	/** The quick pick (a test may replace it). */
 	pick: (items: (vscode.QuickPickItem & LinkPick)[]) => Thenable<(vscode.QuickPickItem & LinkPick) | undefined> = (items) =>
 		vscode.window.showQuickPick(items, { title: 'Design links', placeHolder: 'Open a hand-off file' });
+	/** Story 72: an information message (a test may replace it): why Fix from the report is off. */
+	info: (message: string) => Thenable<unknown> = (message) => vscode.window.showInformationMessage(message);
 
 	constructor(private readonly links: DesignLinks) {
 		this.item.name = 'Redpanda Connect design links';
@@ -592,9 +614,15 @@ export class DesignLinksStatus implements vscode.Disposable {
 	}
 
 	private activeData(): LinksData | undefined {
+		return this.active()?.data;
+	}
+
+	/** The active editor's pipeline and its data. */
+	private active(): { readonly pipeline: string; readonly data: LinksData } | undefined {
 		const doc = vscode.window.activeTextEditor?.document;
 		const pipeline = doc ? this.links.pipelineOf(doc) : undefined;
-		return pipeline ? this.links.dataFor(pipeline) : undefined;
+		const data = pipeline ? this.links.dataFor(pipeline) : undefined;
+		return pipeline && data ? { pipeline, data } : undefined;
 	}
 
 	/** The test seam: what the item shows now. */
@@ -604,8 +632,9 @@ export class DesignLinksStatus implements vscode.Disposable {
 
 	/** The test seam: the quick pick's entries for the active pipeline. */
 	pickItems(): LinkPick[] {
-		const data = this.activeData();
-		return data ? pickItemsOf(data) : [];
+		const active = this.active();
+		// Story 72: the pick's Fix from the report runs on the active pipeline itself.
+		return active ? pickItemsOf(active.data, fixOfLinks(active.pipeline, active.data)).map((p) => (p.fix || p.fixOff !== undefined ? { ...p, file: active.pipeline } : p)) : [];
 	}
 
 	private update(): void {
@@ -623,12 +652,18 @@ export class DesignLinksStatus implements vscode.Disposable {
 	}
 
 	private async choose(): Promise<void> {
-		const items = this.pickItems().map((p) => ({ ...p, detail: path.basename(p.file) }));
+		const items = this.pickItems().map((p) => ({ ...p, detail: p.fix || p.fixOff !== undefined ? undefined : path.basename(p.file) }));
 		if (items.length === 0) {
 			return;
 		}
 		const chosen = await this.pick(items);
-		if (chosen) {
+		if (chosen?.fixOff !== undefined) {
+			// Story 72: the fix is off: why, in a message.
+			await this.info(fixOffText(chosen.fixOff));
+		} else if (chosen?.fix) {
+			// Story 72: the assistant's Fix from the report on the pipeline.
+			await vscode.commands.executeCommand(FIX_FROM_REPORT_COMMAND, vscode.Uri.file(chosen.file));
+		} else if (chosen) {
 			await vscode.commands.executeCommand(OPEN_LINK_COMMAND, chosen.file, ...(chosen.line !== undefined ? [chosen.line] : []));
 		}
 	}

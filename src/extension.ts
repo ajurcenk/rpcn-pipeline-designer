@@ -109,7 +109,8 @@ export interface ExtensionApi {
 	/** Story 9.5: the New test file CodeLens; tests hear its refreshes and replace its messages. */
 	readonly testFileLens: Pick<TestFileLensProvider, 'onDidChangeCodeLenses' | 'ui'>;
 	/** The design links (story 15): a pipeline's last `links` data, the runs started and going, and each update. */
-	readonly designLinks: Pick<DesignLinks, 'dataFor' | 'runCount' | 'inFlight' | 'onDidUpdate'> & Pick<DesignLinksMarks, 'markFor'> & Pick<DesignLinksStatus, 'statusFor' | 'pickItems'>;
+	readonly designLinks: Pick<DesignLinks, 'dataFor' | 'runCount' | 'inFlight' | 'onDidUpdate'> & Pick<DesignLinksMarks, 'markFor'> & Pick<DesignLinksStatus, 'statusFor' | 'pickItems'>
+		& { readonly status: Pick<DesignLinksStatus, 'pick' | 'info'> };
 	/** The Red Hat YAML schema contributor's callbacks (AD-11). */
 	readonly schemaContributor: SchemaContributor;
 	/** Resolves with whether the `rpcn-schema` contributor was registered with Red Hat YAML. Never rejects. */
@@ -168,7 +169,7 @@ export interface ExtensionApi {
 	readonly assistant?: {
 		readonly view: Pick<AssistantView, 'state' | 'posted' | 'receive' | 'run' | 'stop' | 'running' | 'runsStarted' | 'visible' | 'onDidChange' | 'ui' | 'accessState' | 'idleTimeoutMs'
 			| 'keep' | 'undo' | 'openFileDiff' | 'openLink' | 'newConversation' | 'sessionKeys' | 'forgetSessionForTest' | 'conversationSession' | 'deleteStaleSessions' | 'refreshStage' | 'compareNotePrevious' | 'keptCopyBytes' | 'turnAction'
-			| 'askAbout' | 'detach' | 'attached' | 'startChip' | 'openEditDiff' | 'pendingContent'>;
+			| 'askAbout' | 'detach' | 'attached' | 'startChip' | 'openEditDiff' | 'pendingContent' | 'pickFixItem' | 'fixFromReport'>;
 		readonly access: Pick<AssistantAccess, 'ui' | 'setUpAccess' | 'mask' | 'hasKey' | 'storedSecret' | 'testConnection' | 'forget' | 'chooseModel' | 'models' | 'modelPickItems'
 			| 'failure' | 'settings' | 'endpoint' | 'endpointTimeoutMs' | 'now' | 'cachedModels'>;
 		setHostFactory: AssistantView['setHostFactory'];
@@ -659,6 +660,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 			markFor: (uri: vscode.Uri) => designLinkMarks.markFor(uri),
 			statusFor: () => designLinkStatus.statusFor(),
 			pickItems: () => designLinkStatus.pickItems(),
+			// Story 72: the status pick's seams (its quick pick, its message).
+			status: designLinkStatus,
 		}),
 		schemaContributor,
 		contributorRegistered,

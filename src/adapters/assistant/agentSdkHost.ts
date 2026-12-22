@@ -163,6 +163,21 @@ export function changePipelineText(pipeline: string): string {
 		+ 'Write no .change.md proposal.';
 }
 
+/**
+ * Story 72: the lead of Fix from the report's change run: rpcn-author applies the test report (its Step 7,
+ * `references/apply-report.md`) interactively, one hunk per Edit, each applied or skipped by the user; the report is
+ * never edited, no `.change.md` is written. With `item`: only that item, every other one left untouched.
+ */
+export function fixFromReportText(pipeline: string, report: string, item?: { readonly number: number; readonly title: string }): string {
+	// The title is the report's (model-written) text: quoted as a JSON string, the item named by its number.
+	const which = item
+		? ` Apply only item ${item.number} (titled ${JSON.stringify(item.title)}) of its Proposed changes, and leave every other item untouched.`
+		: ' Apply each item of its Proposed changes, in the report\'s order.';
+	return `Apply the test report \`${report}\` to the pipeline \`${pipeline}\` (Step 7, interactively).${which} `
+		+ 'Apply each diff with Edit, one hunk per Edit; the user applies or skips each one. Never Write an existing file nor replace a whole file; '
+		+ 'a skipped Edit is reported, never retried another way. Never edit the report. Write no .change.md proposal.';
+}
+
 /** Story 13: the line of an explain run's prompt (no skill: an answer from the files, nothing written). */
 export function explainPipelineText(pipeline: string): string {
 	return `Explain the pipeline \`${pipeline}\`: answer from its files (the pipeline, its resources, .blobl and .env.example files, its design note and test report when they exist) `
@@ -175,7 +190,8 @@ export function explainPipelineText(pipeline: string): string {
  * pipeline (`/test`), "Test the pipeline `<file>`." first, and (`tmpDir`) the temporary files rule.
  * Story 13: `mode` first: `describe` leads with "Describe the pipeline `<file>`: …" (rpcn-design named);
  * `explain` names no skill, and leads with "Explain the pipeline `<file>`: …". A describe follow-up (`sessionId`) has no lead.
- * Story 14: `change` leads with "Change the pipeline `<file>` …" (rpcn-author named), on every request.
+ * Story 14: `change` leads with "Change the pipeline `<file>` …" (rpcn-author named), on every request (story 72: with
+ * `report`, "Apply the test report `<report>` …", `fixFromReportText`).
  * Epic 9, story 2: `unitTests` (`/unittests`) leads with "Write and run the `rpk connect test` unit tests of the pipeline `<file>` …"
  * in place of the Test line, with the same temporary files rule.
  */
@@ -184,7 +200,7 @@ export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	// Story 13: a describe follow-up (a resumed session) sends the user's text after the skill line, with no lead again.
 	const lead = request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
 		: request.mode === 'explain' ? explainPipelineText(pipeline)
-			: request.mode === 'change' ? changePipelineText(pipeline)
+			: request.mode === 'change' ? (request.report !== undefined ? fixFromReportText(pipeline, request.report, request.reportItem) : changePipelineText(pipeline))
 			: request.pipeline !== undefined ? (request.unitTests === true ? unitTestsPipelineText(request.pipeline) : testPipelineText(request.pipeline)) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
 	const text = lead !== undefined ? [lead, request.prompt.trim()].filter((x) => x !== '').join('\n\n') : request.prompt;
 	if (request.mode === 'explain' || request.skill === undefined) {
@@ -254,6 +270,8 @@ export class AgentSdkHost implements AssistantHost {
 			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(), agentTmpDir: agentTmpDir(this.config.storageDir),
 			...(request.mode ? { mode: request.mode } : {}),
 			...(request.mode && request.pipeline !== undefined ? { pipelineFile: path.resolve(this.config.workspace, request.pipeline) } : {}),
+			// Story 72: a fix's report, never written by the run.
+			...(request.mode === 'change' && request.report !== undefined ? { report: path.resolve(this.config.workspace, request.report) } : {}),
 		};
 		const idleMs = this.config.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
 		this.onIdle = () => {

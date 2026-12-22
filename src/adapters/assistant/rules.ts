@@ -35,7 +35,10 @@
 //     whose `old_string` is the whole file, are denied (`NO_CHANGE_OVERWRITE_TEXT`); a Write over the pipeline's
 //     own note (and its MultiEdit or NotebookEdit) is denied (`NO_NOTE_REWRITE_TEXT`); an Edit of that note that only adds Deviations rows (after the table's separator), or only
 //     changes its `updated:` line, needs no card; every other write of an existing file asks with no session
-//     key (an Edit: its diff card); a new file's Write asks with the normal card (`Write`).
+//     key (an Edit: its diff card); a new file's Write asks with the normal card (`Write`). Story 72: any write of the
+//     pipeline's `<name>.test-report.md`, and of a fix run's own report (its path, `report`), is denied
+//     (`NO_REPORT_EDIT_TEXT`): Fix from the report never edits it; a fix run's shell command naming the report is denied
+//     too (`NO_REPORT_SHELL_TEXT`), but for the skills' own rpcn_check call (Step 7's `hash --check`).
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
@@ -87,6 +90,8 @@ export interface BoundaryContext {
 	readonly mode?: 'describe' | 'explain' | 'change';
 	/** Story 13: the attached pipeline (absolute), with `mode`. */
 	readonly pipelineFile?: string;
+	/** Story 72: a fix's test report (absolute), with `mode: 'change'`: never written, nor named by a shell command. */
+	readonly report?: string;
 }
 
 /** Shell metacharacters: with any of these a command can chain, substitute, expand or redirect. */
@@ -343,6 +348,10 @@ const RPCN_RUN_TOOL = `${OWN_TOOL_PREFIX}rpcn_run`;
 export const NO_CHANGE_OVERWRITE_TEXT = 'rpcn-author never writes over an existing pipeline: a change is one Edit per hunk, never a Write or a whole-file Edit.';
 /** Story 14: the deny of a change run's Write over the pipeline's design note. */
 export const NO_NOTE_REWRITE_TEXT = 'A change never rewrites the design note: only its Deviations rows and its updated: line, each by one Edit.';
+/** Story 72: the deny of a change run's write of the pipeline's test report (Fix from the report never edits it). */
+export const NO_REPORT_EDIT_TEXT = 'A change never edits the test report: rpcn-test is its only writer.';
+/** Story 72: the deny of a fix run's shell command that names its report (other than the skills' own rpcn_check call). */
+export const NO_REPORT_SHELL_TEXT = 'Not run: a fix runs no shell command on the test report (read it with Read; rpcn_check.py hash --check may check it).';
 /** Story 14: what the model gets for a diff card the user skipped (change.md §6: reported, never retried). */
 export const SKIPPED_EDIT_TEXT = 'The user skipped this edit.';
 
@@ -363,6 +372,17 @@ function isDescribeNote(ctx: BoundaryContext, p: string): boolean {
 		return false;
 	}
 	return realish(path.dirname(p)) === realish(path.dirname(ctx.pipelineFile));
+}
+
+/** Story 72: whether `p` (absolute) is the fix's report, or `<name>.test-report.md` beside the run's pipeline. */
+function isOwnTestReport(ctx: BoundaryContext, p: string): boolean {
+	if (ctx.report !== undefined && realish(ctx.report) === realish(p)) {
+		return true;
+	}
+	if (!nameMatches(TEST_REPORT_NAME, path.basename(p), ctx.pipeline)) {
+		return false;
+	}
+	return ctx.pipelineFile === undefined || realish(path.dirname(p)) === realish(path.dirname(ctx.pipelineFile));
 }
 
 /** Story 13: the describe run's note name (the function form: for the attached pipeline only). */
@@ -459,6 +479,10 @@ function isNoteOwnEdit(file: string, input: Record<string, unknown>): boolean {
  * see the header. `abs` is the write's file, absolute.
  */
 function decideChange(tool: string, input: Record<string, unknown>, ctx: BoundaryContext, abs: string): ToolDecision {
+	// Story 72 (REPORT_SAFE): the pipeline's own test report is never written, in any change run (no card).
+	if (isOwnTestReport(ctx, abs)) {
+		return { kind: 'deny', message: NO_REPORT_EDIT_TEXT };
+	}
 	const exists = fs.existsSync(abs);
 	if (exists && isDescribeNote(ctx, abs)) {
 		if (tool !== 'Edit') {
@@ -588,6 +612,10 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		}
 		if (sub !== undefined) {
 			return { kind: 'allow', reason: 'the skills\' own rpcn_check call' };
+		}
+		// Story 72: a fix run's shell command that names its report (a write by redirect, sed -i, …): denied.
+		if (ctx.mode === 'change' && ctx.report !== undefined && typeof input.command === 'string' && input.command.includes(path.basename(ctx.report))) {
+			return { kind: 'deny', message: NO_REPORT_SHELL_TEXT };
 		}
 		// Story 13: an explain run runs no other shell command (denied, not asked).
 		if (ctx.mode === 'explain') {

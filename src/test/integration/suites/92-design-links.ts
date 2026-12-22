@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DESIGN_LINKS_SOURCE, NO_UV_LINE } from '../../../adapters/vscode/designLinks';
+import { FIX_FROM_REPORT_COMMAND } from '../../../adapters/vscode/assistantView';
+import { REPORT_STALE_HINT } from '../../../adapters/vscode/reportFix';
 import { type ExtensionApi } from '../../../extension';
 import { makeTempDir, REPO_ROOT } from '../../helpers/fakeBinary';
 import { EXTENSION_ID, waitFor, waitForAsync } from '../helpers';
@@ -150,6 +152,68 @@ suite('Editor design links (integration, story 15)', function () {
 		await runLens(malformed);
 		assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === report, 5_000), 'the report opens');
 		assert.strictEqual(vscode.window.activeTextEditor!.selection.active.line, 6, 'at line 7');
+	});
+
+	test('story 72 LENS_PICK: a failed, current report with a proposed change: a "Fix from the report" lens next to the test lens and a status pick entry, each running the assistant\'s fix on the pipeline; the test lens still opens the report', async () => {
+		const report = path.join(dir, 'orders.test-report.md');
+		fs.writeFileSync(report, `${fs.readFileSync(report, 'utf8').replace('**Verdict:** pass\n\n## Summary\n', '## Summary\n\n**Verdict:** fail\n')}\n## Proposed changes\n\n1. Retry the API on a 503\n   Cause: the dry run failed.\n\n\`\`\`diff\n--- a/orders.yaml\n+++ b/orders.yaml\n@@ -8,1 +8,2 @@\n     max_in_flight: 8\n+    retries: 3\n\`\`\`\n`);
+		const doc = await open(pipeline);
+		assert.ok(await untilTitles(doc.uri, ['Design: ready · 1 open deviation', 'Test: fail · current', 'Change: proposal ready']), `lenses: ${JSON.stringify(await titles(doc.uri))}`);
+		const fix = async () => (await lenses(doc.uri)).find((l) => l.command?.command === FIX_FROM_REPORT_COMMAND);
+		assert.ok(await waitForAsync(async () => (await fix()) !== undefined, 10_000), 'the fix lens');
+		const lens = (await fix())!;
+		assert.strictEqual(lens.command!.title, 'Fix from the report');
+		assert.strictEqual(lens.range.start.line, 0);
+		assert.deepStrictEqual((lens.command!.arguments ?? []).map((a: { fsPath?: string; path?: string }) => a.fsPath ?? a.path), [pipeline]);
+		// Next to the test lens: after it, in VS Code's order of the provider's lenses.
+		const order = (await lenses(doc.uri)).map((l) => l.command?.title ?? '');
+		assert.strictEqual(order.indexOf('Fix from the report'), order.indexOf('Test: fail · current') + 1, JSON.stringify(order));
+		assert.ok(await waitFor(() => api().designLinks.statusFor().text === '$(link) Design: test failed', 10_000), JSON.stringify(api().designLinks.statusFor()));
+		assert.deepStrictEqual(api().designLinks.pickItems().map((p) => [p.label, p.description, path.basename(p.file), p.fix]), [
+			['Design note', 'ready', 'orders.design.md', undefined], ['Test report', 'ready', 'orders.test-report.md', undefined],
+			['Fix from the report', '1 proposed change', 'orders.yaml', true], ['Change proposal', 'ready', 'orders.change.md', undefined],
+		]);
+		// Choosing the pick's entry runs the assistant's Fix from the report on the pipeline: its own pick shows.
+		const status = api().designLinks.status;
+		const assistantView = api().assistant!.view;
+		const originals = { pick: status.pick, info: status.info, fixPick: assistantView.pickFixItem };
+		const fixPicks: string[][] = [];
+		const messages: string[] = [];
+		let choose = 'Fix from the report';
+		status.pick = async (items) => items.find((i) => i.label.startsWith(choose));
+		status.info = async (m) => messages.push(m);
+		assistantView.pickFixItem = async (items) => {
+			fixPicks.push(items.map((i) => i.label));
+			return undefined;
+		};
+		await api().assistant!.setAccessForTest({ workspace: dir });
+		try {
+			await vscode.commands.executeCommand('redpandaConnect.designLinks.pick');
+			assert.ok(await waitFor(() => fixPicks.length === 1, 10_000), 'the fix command ran');
+			assert.deepStrictEqual(fixPicks, [['All 1 item', '1. Retry the API on a 503']]);
+			assert.strictEqual(assistantView.attached, pipeline, 'on the pipeline');
+			assert.ok(assistantView.detach());
+			const [, testLens] = await ourLenses(doc.uri);
+			await runLens(testLens);
+			assert.ok(await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === report, 5_000), 'the test lens opens the report');
+			// The pipeline changed: no fix lens; the pick's entry says why, in a message when chosen.
+			await open(pipeline);
+			fs.appendFileSync(pipeline, '# edited\n');
+			assert.ok(await untilTitles(doc.uri, ['Design: ready · 1 open deviation', 'Test: fail · changed since tested', 'Change: proposal stale']), `lenses: ${JSON.stringify(await titles(doc.uri))}`);
+			assert.strictEqual(await fix(), undefined);
+			assert.ok(!api().designLinks.pickItems().some((p) => p.fix));
+			const offEntry = api().designLinks.pickItems().find((p) => p.fixOff !== undefined);
+			assert.strictEqual(offEntry?.label, `Fix from the report — ${REPORT_STALE_HINT}`);
+			choose = 'Fix from the report —';
+			await vscode.commands.executeCommand('redpandaConnect.designLinks.pick');
+			assert.deepStrictEqual(messages, [`Fix from the report is off: ${REPORT_STALE_HINT}.`]);
+			assert.strictEqual(fixPicks.length, 1, 'nothing ran');
+		} finally {
+			Object.assign(status, { pick: originals.pick, info: originals.info });
+			assistantView.pickFixItem = originals.fixPick;
+			assistantView.detach();
+			await api().assistant!.setAccessForTest({ workspace: null });
+		}
 	});
 
 	test('IN_LINE with no proposal: the two lenses and the summary', async () => {

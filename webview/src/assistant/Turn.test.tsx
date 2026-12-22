@@ -8,7 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	existingTestsText, SHOW_IN_TESTING_ACTION, SHOW_IN_TESTING_LABEL, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
-	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, APPLY_WITH_BUILD_TEXT, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, FIX_FROM_REPORT_ACTION, FIX_FROM_REPORT_LABEL, NO_PROPOSED_CHANGES_HINT, TEST_AGAIN_LABEL, KEEP_LABEL, lintStillFailsText, OPEN_NOTE_LABEL, OPEN_REPORT_ACTION, OPEN_REPORT_LABEL, proposedChangesText, TEST_PIPELINE_ACTION, TEST_PIPELINE_LABEL, OPEN_PIPELINE_LABEL, SHOW_PROBLEMS_LABEL, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { CopyContext } from './CopyButton';
 import { COPY_REPLY_LABEL, SETTLE_ARM_MS, splitCommand, Turn, TURN_MODEL_TITLE } from './Turn';
@@ -236,7 +236,7 @@ describe('Turn', () => {
 		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'testPipeline' }]);
 	});
 
-	it('story 9 PASS, FAIL, NO_VERDICT: a test turn\'s report card: the file opens the report; the verdict badge; the count; on a fail, Apply them with /build', async () => {
+	it('story 9 PASS, FAIL, NO_VERDICT: a test turn\'s report card: the file opens the report; the verdict badge; the count; on a fail, Fix from the report (story 72)', async () => {
 		const tested: AssistantTurnView = {
 			...DONE_TURN, command: 'test', text: '/test', skill: 'rpcn-test', chips: [], note: null, notePreview: null,
 			files: [{ path: 'x.test-report.md', added: 20, removed: 0, created: true, tooLarge: false, viewable: true }],
@@ -257,17 +257,50 @@ describe('Turn', () => {
 		// The card sits under the reply, before the file rows.
 		const order = ['.rpcn-assistant-reply', '.rpcn-assistant-report-card', '.rpcn-assistant-files'].map((sel) => host.querySelector(sel));
 		expect(order.every((el, i) => i === 0 || (order[i - 1]!.compareDocumentPosition(el!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)).toBe(true);
-		await render({ ...tested, reportPreview: { file: 'x.test-report.md', verdict: 'fail', status: 'ready', proposedChanges: 2 } });
+		await render({
+			...tested, reportPreview: { file: 'x.test-report.md', verdict: 'fail', status: 'ready', proposedChanges: 2 },
+			actions: [...tested.actions, { id: FIX_FROM_REPORT_ACTION, label: FIX_FROM_REPORT_LABEL, enabled: true, hint: null }],
+		});
 		expect(host.querySelector('.rpcn-assistant-verdict-fail')?.textContent).toBe('fail');
 		expect(host.querySelector('.rpcn-assistant-report-changes')?.textContent).toBe('2 proposed changes in the report');
-		expect(host.querySelector('.rpcn-assistant-report-apply')?.textContent).toBe(APPLY_WITH_BUILD_TEXT);
-		expect(APPLY_WITH_BUILD_TEXT).toBe('Apply them with /build');
+		expect(host.querySelector('.rpcn-assistant-report-apply')?.textContent).toBe(FIX_FROM_REPORT_LABEL);
+		expect(FIX_FROM_REPORT_LABEL).toBe('Fix from the report');
 		expect(proposedChangesText(1)).toBe('1 proposed change in the report');
 		await render({ ...tested, reportPreview: { file: 'x.test-report.md', verdict: null, status: null, proposedChanges: 0 } });
 		expect(host.querySelector('.rpcn-assistant-verdict-unknown')?.textContent).toBe('Verdict unknown');
 		expect(host.querySelector('.rpcn-assistant-report-status')).toBeNull();
 		// No diff-apply button anywhere on the card.
 		expect([...host.querySelectorAll('.rpcn-assistant-report-card button')].map((b) => b.textContent)).toEqual(['x.test-report.md']);
+	});
+
+	it('story 72 OFFER, NONE, STALE: the report card\'s Fix from the report posts its action (on the card, not with the other buttons); off: its hint as tooltip and line, no post', async () => {
+		const failed: AssistantTurnView = {
+			...DONE_TURN, command: 'test', text: '/test', skill: 'rpcn-test', chips: [], note: null, notePreview: null,
+			actions: [{ id: OPEN_REPORT_ACTION, label: OPEN_REPORT_LABEL, enabled: true, hint: null }, { id: FIX_FROM_REPORT_ACTION, label: FIX_FROM_REPORT_LABEL, enabled: true, hint: null }],
+			reportPreview: { file: 'x.test-report.md', verdict: 'fail', status: 'ready', proposedChanges: 2 },
+		};
+		await render(failed);
+		const fix = host.querySelector<HTMLButtonElement>('.rpcn-assistant-report-card .rpcn-assistant-report-fix')!;
+		expect(fix.textContent).toBe(FIX_FROM_REPORT_LABEL);
+		expect([...host.querySelectorAll('.rpcn-assistant-actions button')].map((b) => b.textContent)).toEqual([KEEP_LABEL, UNDO_LABEL, OPEN_REPORT_LABEL]);
+		await click(fix);
+		expect(posted).toEqual([{ type: 'turnAction', turn: 't1', action: 'fixFromReport' }]);
+		await render({ ...failed, reportPreview: { ...failed.reportPreview!, proposedChanges: 0 }, actions: [failed.actions[0], { ...failed.actions[1], enabled: false, hint: NO_PROPOSED_CHANGES_HINT }] });
+		const off = host.querySelector<HTMLButtonElement>('.rpcn-assistant-report-fix')!;
+		expect([off.disabled, off.title]).toEqual([true, NO_PROPOSED_CHANGES_HINT]);
+		expect(host.querySelector('.rpcn-assistant-report-fix-hint')?.textContent).toBe(NO_PROPOSED_CHANGES_HINT);
+		await click(off);
+		expect(posted).toHaveLength(1);
+	});
+
+	it('story 72 TEST_AGAIN: a fix\'s change turn\'s Test again chip sends /test at once for that turn', async () => {
+		await render({
+			...DONE_TURN, command: 'change', text: 'Fix from the report x.test-report.md: all items', skill: 'rpcn-author', actions: [], review: 'kept',
+			chips: [{ label: TEST_AGAIN_LABEL, command: 'test', enabled: true, hint: null }],
+		});
+		expect(TEST_AGAIN_LABEL).toBe('Test again');
+		await click(button(TEST_AGAIN_LABEL)!);
+		expect(posted).toEqual([{ type: 'runRequested', command: 'test', request: '/test', turn: 't1' }]);
 	});
 
 	it('story 73: the report card\'s Add test samples to Test mapping posts its action', async () => {

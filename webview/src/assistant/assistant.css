@@ -969,8 +969,13 @@ button.rpcn-assistant-link {
 .rpcn-assistant-report-changes {
 	margin: 0;
 }
+/* Story 72: the report card's Fix from the report, and why it is off. */
 .rpcn-assistant-report-apply {
-	margin: 4px 0 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 6px 0 0;
 	color: var(--vscode-descriptionForeground);
 }
 

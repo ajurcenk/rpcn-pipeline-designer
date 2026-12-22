@@ -11,6 +11,7 @@
 // and the "story 8.7" tests through the fake model cover every row of its matrix. Story 9: "the Test hand-off
 // (story 9)" (fake host) and the "story 9" tests through the fake model cover every row of its matrix.
 import * as assert from 'assert';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -20,14 +21,14 @@ import {
 	ASSISTANT_ACCESS_STORED_MESSAGE, ASSISTANT_KEY_SECRET, ASSISTANT_KEY_URL_SECRET, FORGET_ACCESS_COMMAND, NO_MODEL_LIST_TEXT, normalBaseUrl, OTHER_MODEL_LABEL, SET_UP_ASSISTANT_ACCESS_COMMAND,
 	AssistantAccess as AssistantAccessClass, TEST_CONNECTION_COMMAND, TRY_AGAIN_LABEL, type AssistantAccess, type AssistantAccessUi,
 } from '../../../adapters/vscode/assistantAccess';
-import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, PENDING_SCHEME, bundledSkillsDir, RUN_ASSISTANT_COMMAND, type AssistantRunOutcome, type AssistantViewUi } from '../../../adapters/vscode/assistantView';
+import { ASSISTANT_VIEW_ID, BEFORE_SCHEME, FIX_FROM_REPORT_COMMAND, PENDING_SCHEME, bundledSkillsDir, type FixPickItem, RUN_ASSISTANT_COMMAND, type AssistantRunOutcome, type AssistantViewUi } from '../../../adapters/vscode/assistantView';
 import { CREDENTIAL_MASK } from '../../../adapters/cloud/errors';
 import type { BinaryState } from '../../../adapters/redpandaConnect/binary';
 import {
 	ADD_TEST_SAMPLES_ACTION, ADD_TEST_SAMPLES_LABEL, editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest,
 	ASK_ASSISTANT_COMMAND, ASK_ASSISTANT_LABEL, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT,
 	existingTestsText, SHOW_IN_TESTING_ACTION, unitTestsText, WRITE_UNIT_TESTS_ACTION, WRITE_UNIT_TESTS_LABEL,
-	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, APPLY_WITH_BUILD_TEXT, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
+	answerText, BAD_SKILLS_PATH_TEXTS, latestSkillsText, BUILD_BLOCKED_HINT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, fixOffText, NO_REPORT_INPUTS_HINT, FIX_FROM_REPORT_ACTION, FIX_FROM_REPORT_LABEL, fixTurnText, NO_PROPOSED_CHANGES_HINT, NOT_FAILED_REPORT_HINT, TEST_AGAIN_LABEL, proposedChangesText, existingNoteChoice, lintStillFailsText, NO_NOTE_BUILD_HINT, NOTE_OUTSIDE_HINT, KEY_REFUSED_TEXT, RUNTIME_MISSING_TEXT, unavailableText, unreachableText, type AssistantApprovalDecision, type AssistantApprovalView, type AssistantStateMessage, type AssistantTurnView,
 } from '../../../shared/assistantProtocol';
 import { agentSdkHost, promptFor } from '../../../adapters/assistant/agentSdkHost';
 import { hostPlatform } from '../../../adapters/assistant/platform';
@@ -41,7 +42,8 @@ import {
 	AUTHOR_PIPELINE, authorScript, describeScript, explainScript, HAND_WRITTEN_PIPELINE, DRAFT_DECISIONS, EXISTING_NOTE_QUESTION, FAIL_CHANGES, FakeAssistantHosts, happyScript, lintRound, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, testReport, testScript, type FakeAssistantStep,
 } from '../../helpers/fakeAssistantHost';
 import { connectScript, fixtureBodies, makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
-import { EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey } from '../../../adapters/assistant/rules';
+import { REPORT_STALE_HINT } from '../../../adapters/vscode/reportFix';
+import { EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey } from '../../../adapters/assistant/rules';
 import { ADP_401, adp403Model, ANTHROPIC_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeModel, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
 import { NEW_SESSION_TEXT } from '../../../adapters/assistant/events';
@@ -1912,7 +1914,7 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.ok(await waitFor(() => state().testHint === NO_PIPELINE_TEST_HINT, 5_000), `a test cases file is no pipeline: ${state().testHint}`);
 		});
 
-		test('ACTION, FAIL: a clean build turn offers Test the pipeline; it runs a test turn on that pipeline; fail with 2 proposed changes, "Apply them with /build"; no Test ✓', async () => {
+		test('ACTION, FAIL: a clean build turn offers Test the pipeline; it runs a test turn on that pipeline; fail with 2 proposed changes, Fix from the report (story 72; off: the report is not current); no Test ✓', async () => {
 			await built(false);
 			const hosts = await hostsFor(authorScript({ workspace: ws }));
 			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
@@ -1929,7 +1931,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual([t.command, t.text], ['test', '/test']);
 			assert.deepStrictEqual(t.reportPreview, { file: REPORT, verdict: 'fail', status: 'ready', proposedChanges: 2 });
 			assert.strictEqual(proposedChangesText(2), '2 proposed changes in the report');
-			assert.strictEqual(APPLY_WITH_BUILD_TEXT, 'Apply them with /build');
+			// Story 72: the card's Fix from the report (the fake report's sha256 is no pipeline's: changed since tested).
+			assert.deepStrictEqual(t.actions.find((a) => a.id === FIX_FROM_REPORT_ACTION), { id: 'fixFromReport', label: FIX_FROM_REPORT_LABEL, enabled: false, hint: REPORT_STALE_HINT });
 			assert.strictEqual(state().stage.test, false, 'no Test ✓ on a fail');
 			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), AUTHOR_PIPELINE, 'no proposed diff applied');
 			assert.strictEqual(state().turns[0].review, 'kept', 'the build\'s changes kept as the test started');
@@ -2205,7 +2208,8 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			hosts.script = testScript('fail', { unitTests: '2 passed, 1 failed' });
 			assert.strictEqual(await view().run('/test'), 'done');
 			assert.strictEqual(turn().reportPreview?.unitTests, 'Unit tests: 2 passed, 1 failed · x_benthos_test.yaml');
-			assert.deepStrictEqual(ids(turn()), ['openReport', SHOW_IN_TESTING_ACTION]);
+			// Story 72: a failed report also offers Fix from the report (off here: its fake sha256 is not current).
+			assert.deepStrictEqual(ids(turn()), ['openReport', FIX_FROM_REPORT_ACTION, SHOW_IN_TESTING_ACTION]);
 		});
 	});
 
@@ -2606,15 +2610,15 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.deepStrictEqual(turn().chips.find((c) => c.command === 'build'), { label: '/build', command: 'build', enabled: false, hint: PIPELINE_EXISTS_BUILD_HINT });
 		});
 
-		test('REPORT_APPLY: a failing report with Proposed changes beside the pipeline keeps /build on: it runs rpcn-author as before (Apply them with /build)', async () => {
+		test('REPORT_APPLY gone (story 72 BUILD): a failing report with Proposed changes beside the pipeline no longer turns /build on: off, with the /change hint; no run', async () => {
 			onDisk(true);
 			fs.writeFileSync(path.join(ws, DIR, 'p.test-report.md'), testReport('fail', FAIL_CHANGES, 'ready', 'p'));
 			const hosts = await hostsFor(authorScript({ pipeline: 'p', dir: DIR, workspace: ws }));
 			await view().refreshStage();
-			assert.strictEqual(state().buildHint, null);
-			assert.strictEqual(await view().run('/build'), 'done', JSON.stringify(state()));
-			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].note, hosts.last!.requests[0].mode], ['rpcn-author', `${DIR}/p.design.md`, undefined]);
-			// A fail with no change proposed: /change again.
+			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT);
+			assert.strictEqual(await view().run('/build'), 'disabled', JSON.stringify(state()));
+			assert.strictEqual(hosts.made.length, 0);
+			// A fail with no change proposed: /change as well.
 			fs.writeFileSync(path.join(ws, DIR, 'p.test-report.md'), testReport('fail', [], 'ready', 'p'));
 			await view().refreshStage();
 			assert.strictEqual(state().buildHint, PIPELINE_EXISTS_BUILD_HINT);
@@ -2644,6 +2648,179 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 			assert.strictEqual(turn().lintFailing, 'field nope not recognised');
 			assert.strictEqual(turn().lintRounds, 4);
 			assert.deepStrictEqual(turn().actions.map((a) => a.id), ['openPipeline', 'showProblems']);
+		});
+	});
+
+	suite('fix from the report (story 72)', () => {
+		const DIR = 'flows';
+		const pipe = () => path.join(ws, DIR, 'p.yaml');
+		const noteFile = () => path.join(ws, DIR, 'p.design.md');
+		const reportFile = () => path.join(ws, DIR, 'p.test-report.md');
+		const REPORT_REL = `${DIR}/p.test-report.md`;
+		const sha = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+		/** The pipeline on disk (and its note, when `note`), its bytes. */
+		const onDisk = (note = false): Buffer => {
+			fs.mkdirSync(path.join(ws, DIR), { recursive: true });
+			fs.writeFileSync(pipe(), CHANGE_PIPELINE);
+			if (note) {
+				fs.writeFileSync(noteFile(), readyNote('p', 'ready', []));
+			}
+			return fs.readFileSync(pipe());
+		};
+		/** A report as rpcn-test writes one, current for the pipeline on disk now (its one input's sha256). */
+		const current = (verdict: 'pass' | 'fail' = 'fail', changes: readonly string[] = FAIL_CHANGES) =>
+			testReport(verdict, changes, 'ready', 'p').replace('    sha256: 0000', `    sha256: ${sha(pipe())}`);
+		const hostsFor = async (script: FakeAssistantStep[]) => {
+			const hosts = new FakeAssistantHosts(script);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			return hosts;
+		};
+		/** A Test turn on the attached pipeline that writes `report`; the turn. */
+		const tested = async (hosts: FakeAssistantHosts, report: string): Promise<AssistantTurnView> => {
+			hosts.script = testScript('fail', { pipeline: 'p', dir: DIR, report, testCases: null });
+			assert.strictEqual(await view().run('/test'), 'done', JSON.stringify(state()));
+			return turn();
+		};
+		const fixAction = (t: AssistantTurnView) => t.actions.find((a) => a.id === FIX_FROM_REPORT_ACTION);
+		/** The pick's labels each time it showed. */
+		let picked: string[][] = [];
+		let originalPick: ReturnType<typeof view>['pickFixItem'];
+		/** What the pick answers (its entries in): the first (All N items) by default. */
+		let pickWith: (items: FixPickItem[]) => FixPickItem | undefined = (items) => items[0];
+		const applied = (hunks: readonly { readonly oldString: string; readonly newString: string }[]) => hunks.reduce((text, h) => text.replace(h.oldString, h.newString), CHANGE_PIPELINE);
+
+		setup(() => {
+			picked = [];
+			pickWith = (items) => items[0];
+			originalPick = view().pickFixItem;
+			view().pickFixItem = async (items) => {
+				picked.push(items.map((i) => i.label));
+				return pickWith(items);
+			};
+		});
+		teardown(async () => {
+			view().pickFixItem = originalPick;
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+			await waitFor(() => api().graphPanels.size === 0, 10_000);
+		});
+
+		test('OFFER, PICK_ALL, NOT_APPLIED, LINT_KEEP_UNDO, TEST_AGAIN (fake host): a failed, current report offers Fix from the report; All 2 items: a change run naming the report; one hunk applied, one skipped; Test again reruns rpcn-test only on its click', async () => {
+			onDisk();
+			const hosts = await hostsFor([]);
+			await view().askAbout(vscode.Uri.file(pipe()));
+			const report = current();
+			const t = await tested(hosts, report);
+			// OFFER: on the card, on; the editor's lens too.
+			assert.deepStrictEqual(fixAction(t), { id: 'fixFromReport', label: 'Fix from the report', enabled: true, hint: null });
+			const doc = await vscode.workspace.openTextDocument(pipe());
+			await vscode.window.showTextDocument(doc);
+			const fixLens = async () => ((await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', doc.uri)) ?? [])
+				.some((l) => l.command?.command === FIX_FROM_REPORT_COMMAND);
+			assert.ok(await waitForAsync(fixLens, 30_000), 'the editor offers the fix');
+			assert.strictEqual(hosts.made.length, 1, 'nothing more ran by itself');
+			// PICK_ALL: the change run; the first hunk applied, the second skipped; the reply lists the item not applied.
+			const script = changeScript({ dir: DIR, workspace: ws });
+			const why = `2. ${FAIL_CHANGES[1]}: not applied (the user skipped its edit).`;
+			script.splice(script.findIndex((x) => 'emit' in x && x.emit.type === 'reply'), 1, reply(`1. ${FAIL_CHANGES[0]}: applied.\n${why}`));
+			hosts.script = script;
+			approveWith = (card) => (card.edit?.index === 1 ? 'once' : 'deny');
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'fixFromReport' });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 2, 10_000), JSON.stringify(state().turns.map((x) => x.command)));
+			assert.deepStrictEqual(picked, [['All 2 items', `1. ${FAIL_CHANGES[0]}`, `2. ${FAIL_CHANGES[1]}`]]);
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.mode, request.pipeline, request.report, request.reportItem, request.prompt], ['rpcn-author', 'change', 'flows/p.yaml', REPORT_REL, undefined, '']);
+			const prompt = promptFor(request);
+			assert.ok(prompt.includes('Apply the test report `flows/p.test-report.md` to the pipeline `flows/p.yaml` (Step 7, interactively).') && prompt.includes('Never edit the report.') && !prompt.includes('Apply only item'), prompt);
+			const fix = turn();
+			assert.deepStrictEqual([fix.command, fix.skill, fix.text], ['change', 'rpcn-author', fixTurnText(REPORT_REL)]);
+			assert.deepStrictEqual(cards.map((c) => [c.edit?.index, c.edit?.file, c.sessionKey]), [[1, 'flows/p.yaml', null], [2, 'flows/p.yaml', null]]);
+			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), applied([CHANGE_HUNKS[0]]), 'only the applied hunk');
+			assert.strictEqual(fix.skippedEdits, 1);
+			// NOT_APPLIED: listed with its reason.
+			assert.ok(fix.reply.includes(why), fix.reply);
+			// LINT_KEEP_UNDO: lint on the changed file; its +N/−N; Keep / Undo.
+			assert.deepStrictEqual(fix.steps.filter((x) => x.label.startsWith('Lint round')).map((x) => x.label), ['Lint round 1: flows/p.yaml']);
+			assert.deepStrictEqual(fix.files.map((f) => [f.path, f.added, f.removed]), [['flows/p.yaml', 1, 0]]);
+			assert.strictEqual(fix.review, 'pending');
+			assert.strictEqual(fs.readFileSync(reportFile(), 'utf8'), report, 'the report is never written');
+			// The report is stale now: the test turn's card says so.
+			assert.deepStrictEqual(fixAction(state().turns[0]), { id: 'fixFromReport', label: 'Fix from the report', enabled: false, hint: REPORT_STALE_HINT });
+			// TEST_AGAIN: the chip, not run by itself.
+			assert.deepStrictEqual(fix.chips[0], { label: TEST_AGAIN_LABEL, command: 'test', enabled: true, hint: null });
+			assert.strictEqual(hosts.made.length, 2);
+			hosts.script = testScript('pass', { pipeline: 'p', dir: DIR, testCases: null, report: current('pass', []) });
+			await view().receive({ type: 'runRequested', command: 'test', request: '/test', turn: fix.id });
+			assert.ok(await waitFor(() => !view().running && state().turns.length === 3, 10_000));
+			assert.deepStrictEqual([hosts.last!.requests[0].skill, hosts.last!.requests[0].pipeline], ['rpcn-test', 'flows/p.yaml']);
+			assert.strictEqual(turn().reportPreview?.verdict, 'pass');
+			assert.strictEqual(fixAction(turn()), undefined, 'PASS: nothing new');
+			assert.ok(await waitFor(() => state().stage.test, 5_000), 'the Test stage from the new report');
+			// And the design links: the new report's data, no fix lens.
+			assert.ok(await waitFor(() => api().designLinks.dataFor(pipe())?.test_report.verdict === 'pass' && api().designLinks.dataFor(pipe())?.test_report.pipeline_current === true, 30_000),
+				JSON.stringify(api().designLinks.dataFor(pipe())?.test_report));
+			assert.strictEqual(await fixLens(), false, 'no fix lens on a pass');
+			assert.strictEqual(state().turns[1].review, 'kept', 'the fix kept as the test started');
+		});
+
+		test('LENS_PICK, CANCEL, PICK_ONE, DEVIATION, UNDO (fake host): the editor\'s Fix from the report attaches the pipeline and picks; Escape runs nothing; item 2: only its cards, the lead names only it; its Deviations row shown; Undo restores', async () => {
+			const before = onDisk(true);
+			const noteBefore = fs.readFileSync(noteFile());
+			fs.writeFileSync(reportFile(), current());
+			const hosts = await hostsFor(changeScript({ dir: DIR, workspace: ws, hunks: [CHANGE_HUNKS[1]], note: readyNote('p', 'ready', []), deviation: CHANGE_DEVIATION }));
+			// CANCEL: Escape on the pick.
+			pickWith = () => undefined;
+			assert.strictEqual(await vscode.commands.executeCommand(FIX_FROM_REPORT_COMMAND, vscode.Uri.file(pipe())), 'cancelled');
+			assert.strictEqual(view().attached, pipe(), 'Ask RPCN Assistant on the pipeline first');
+			assert.strictEqual(picked.length, 1);
+			assert.deepStrictEqual([hosts.made.length, state().turns.length], [0, 0], 'nothing ran');
+			// PICK_ONE: item 2.
+			pickWith = (items) => items[2];
+			approveWith = () => 'once';
+			assert.strictEqual(await vscode.commands.executeCommand(FIX_FROM_REPORT_COMMAND, vscode.Uri.file(pipe())), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.mode, request.pipeline, request.report, request.reportItem], ['change', 'flows/p.yaml', REPORT_REL, { number: 2, title: FAIL_CHANGES[1] }]);
+			assert.ok(promptFor(request).includes(`Apply only item 2 (titled ${JSON.stringify(FAIL_CHANGES[1])}) of its Proposed changes, and leave every other item untouched.`), promptFor(request));
+			const t = turn();
+			assert.strictEqual(t.text, fixTurnText(REPORT_REL, { number: 2, title: FAIL_CHANGES[1] }));
+			assert.deepStrictEqual(cards.map((c) => c.edit?.index), [1], 'only its card');
+			assert.strictEqual(fs.readFileSync(pipe(), 'utf8'), applied([CHANGE_HUNKS[1]]));
+			// DEVIATION: the row, as in 8.14.
+			assert.deepStrictEqual(t.files.map((f) => [f.path, f.deviations]), [['flows/p.yaml', undefined], ['flows/p.design.md', 1]]);
+			assert.deepStrictEqual(t.notePreview?.deviations?.map((d) => [d.section, d.what]), [['Outputs', 'drops test orders']]);
+			assert.deepStrictEqual(t.chips.map((c) => c.label), [UPDATE_NOTE_LABEL, TEST_AGAIN_LABEL, 'Write unit tests']);
+			// UNDO: both files byte-identical.
+			assert.strictEqual(await view().undo(t.id), 'undone');
+			assert.ok(fs.readFileSync(pipe()).equals(before), 'the pipeline byte-identical');
+			assert.ok(fs.readFileSync(noteFile()).equals(noteBefore), 'the note byte-identical');
+		});
+
+		test('NONE, STALE, PASS, NOT_FAILED (fake host): Fix off with its reason (no proposed changes, all applied by rpcn-test, changed since tested, a draft), none on a pass; off at the click too, with no pick', async () => {
+			onDisk();
+			const hosts = await hostsFor([]);
+			await view().askAbout(vscode.Uri.file(pipe()));
+			const off = (hint: string) => ({ id: 'fixFromReport', label: 'Fix from the report', enabled: false, hint });
+			assert.deepStrictEqual(fixAction(await tested(hosts, current('fail', []))), off(NO_PROPOSED_CHANGES_HINT), 'NONE');
+			assert.deepStrictEqual(fixAction(await tested(hosts, current('fail', ['Fix the samples (applied by rpcn-test).']))), off(NO_PROPOSED_CHANGES_HINT), 'all applied by rpcn-test');
+			assert.deepStrictEqual(fixAction(await tested(hosts, testReport('fail', FAIL_CHANGES, 'ready', 'p'))), off(REPORT_STALE_HINT), 'STALE');
+			assert.deepStrictEqual(fixAction(await tested(hosts, current('fail').replace('status: ready', 'status: draft'))), off(NOT_FAILED_REPORT_HINT), 'a draft');
+			assert.strictEqual(fixAction(await tested(hosts, current('pass', []))), undefined, 'PASS');
+			// A current report, then the pipeline edited: off at the click, no pick, no run.
+			const t = await tested(hosts, current());
+			assert.strictEqual(fixAction(t)?.enabled, true);
+			fs.appendFileSync(pipe(), '# edited\n');
+			const runs = hosts.made.length;
+			await view().receive({ type: 'turnAction', turn: t.id, action: 'fixFromReport' });
+			assert.deepStrictEqual([picked.length, hosts.made.length], [0, runs]);
+			assert.strictEqual(await view().fixFromReport(reportFile()), 'disabled');
+			assert.ok(api().outputLines().some((l) => l === `Assistant: Fix from the report is off (${REPORT_STALE_HINT}).`));
+			// The message says why; the clicked card turned off with its hint.
+			assert.ok(infos.includes(fixOffText(REPORT_STALE_HINT)), JSON.stringify(infos));
+			assert.deepStrictEqual(fixAction(state().turns.find((x) => x.id === t.id)!), off(REPORT_STALE_HINT));
+			assert.ok(REPORT_STALE_HINT.startsWith('The pipeline changed since it was tested: test it again'), REPORT_STALE_HINT);
+			// A report that records no inputs: its own reason.
+			fs.writeFileSync(pipe(), CHANGE_PIPELINE);
+			assert.deepStrictEqual(fixAction(await tested(hosts, testReport('fail', FAIL_CHANGES, 'ready', 'p').replace(/inputs:\n {2}- file: p\.yaml\n {4}sha256: 0000/, 'inputs: []'))), off(NO_REPORT_INPUTS_HINT), 'no inputs');
 		});
 	});
 
@@ -5045,6 +5222,48 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 				assert.ok(!fs.existsSync(blobl));
 				assertNoLeak();
 			} finally {
+				await assistant().setAccessForTest({ binary });
+				await authorPanels();
+			}
+		});
+
+		test('story 72 REPORT_SAFE, PICK_ONE (fake model): Fix from the report runs rpcn-author on the report\'s pipeline, the lead naming the report and its item; an Edit of the report is denied with no card; the hunk is a diff card', async () => {
+			const linting = lintingBinary('redpanda-connect-fix');
+			await assistant().setAccessForTest({ binary: { kind: 'ok', path: linting, version: '4.112.0', invocation: [linting] } });
+			const originalPick = view().pickFixItem;
+			try {
+				fs.mkdirSync(path.join(ws, 'flows'), { recursive: true });
+				const yaml = path.join(ws, 'flows', 'p.yaml');
+				const report = path.join(ws, 'flows', 'p.test-report.md');
+				fs.writeFileSync(yaml, CHANGE_PIPELINE);
+				const sha = crypto.createHash('sha256').update(fs.readFileSync(yaml)).digest('hex');
+				const reportText = testReport('fail', FAIL_CHANGES, 'ready', 'p').replace('    sha256: 0000', `    sha256: ${sha}`);
+				fs.writeFileSync(report, reportText);
+				view().pickFixItem = async (items) => items[2];
+				fakeApi.turns = [
+					{ tool: 'Read', input: { file_path: report } },
+					{ tool: 'Edit', input: { file_path: report, old_string: '**Verdict:** fail', new_string: '**Verdict:** pass' } },
+					{ tool: 'Write', input: { file_path: report, content: 'x' } },
+					{ tool: 'Edit', input: { file_path: yaml, old_string: CHANGE_HUNKS[1].oldString, new_string: CHANGE_HUNKS[1].newString } },
+				];
+				approveWith = () => 'once';
+				assert.strictEqual(await view().fixFromReport(report), 'done', JSON.stringify(state()));
+				const result = (i: number) => fakeApi.results.get(toolUseId(i));
+				for (const i of [1, 2]) {
+					assert.ok(result(i)?.isError && result(i)!.text.includes(NO_REPORT_EDIT_TEXT), `${i}: ${JSON.stringify(result(i))}`);
+				}
+				assert.strictEqual(result(3)?.isError, false, JSON.stringify(result(3)));
+				assert.deepStrictEqual(cards.map((c) => [c.edit?.index, c.edit?.file]), [[1, 'flows/p.yaml']], 'one card: the hunk');
+				assert.strictEqual(fs.readFileSync(report, 'utf8'), reportText, 'the report is never written');
+				assert.strictEqual(fs.readFileSync(yaml, 'utf8'), CHANGE_PIPELINE.replace(CHANGE_HUNKS[1].oldString, CHANGE_HUNKS[1].newString));
+				const body = fakeApi.mainCalls[0].body;
+				assert.ok(body.includes('rpcn-skills:rpcn-author') && body.includes('Apply the test report `flows/p.test-report.md` to the pipeline `flows/p.yaml`')
+					&& body.includes('Apply only item 2 ') && body.includes(FAIL_CHANGES[1]), 'the fix prompt');
+				assert.strictEqual(turn().command, 'change');
+				assert.deepStrictEqual(turn().chips[0].label, TEST_AGAIN_LABEL);
+				assertNoLeak();
+			} finally {
+				view().pickFixItem = originalPick;
 				await assistant().setAccessForTest({ binary });
 				await authorPanels();
 			}

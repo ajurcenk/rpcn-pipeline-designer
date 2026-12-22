@@ -703,8 +703,38 @@ export const VERDICT_PASS_TEXT = 'pass';
 export const VERDICT_FAIL_TEXT = 'fail';
 export const VERDICT_UNKNOWN_TEXT = 'Verdict unknown';
 export const NO_CHANGES_PROPOSED_TEXT = 'No changes proposed';
-/** Story 9: a failing report's hint: rpcn-author applies a report's Proposed changes. */
-export const APPLY_WITH_BUILD_TEXT = 'Apply them with /build';
+/**
+ * Story 72: the report card's Fix from the report (a Test turn's failed, current report with Proposed changes):
+ * rpcn-author's change mode applies all of its items, or one picked by title, each hunk a diff card. Off, it says why.
+ * (It replaces story 9's "Apply them with /build": `/build` never applies a report.)
+ */
+export const FIX_FROM_REPORT_ACTION = 'fixFromReport';
+export const FIX_FROM_REPORT_LABEL = 'Fix from the report';
+/** Story 72: why Fix from the report is off (the stale reason, `reportFix.ts`'s `REPORT_STALE_HINT`, starts with design links' `TEST_CHANGED_LINE`). */
+export const NO_PROPOSED_CHANGES_HINT = 'The report has no proposed changes to apply';
+export const NO_REPORT_INPUTS_HINT = 'The report records no inputs: test the pipeline again';
+export const NOT_FAILED_REPORT_HINT = 'The report is not ready: only a ready report with the verdict fail is fixed from';
+/** Story 72: no report to fix from (gone, or a pass). */
+export const NO_FIX_REPORT_HINT = 'There is no failed test report to fix from';
+/** Story 72: the message of a Fix from the report that is off. */
+export function fixOffText(hint: string): string {
+	return `${FIX_FROM_REPORT_LABEL} is off: ${hint}.`;
+}
+/** Story 72: the message of a Fix from the report while a run goes. */
+export const FIX_BUSY_TEXT = 'The assistant is busy with a run: use Fix from the report again once it ends.';
+/** Story 72: the `/test` chip of a change turn that applied a report (it reruns rpcn-test, only on its click). */
+export const TEST_AGAIN_LABEL = 'Test again';
+/** Story 72: Fix from the report's pick: every item, then each by its number and title. */
+export function fixAllItemsLabel(n: number): string {
+	return `All ${n} item${n === 1 ? '' : 's'}`;
+}
+export function fixItemLabel(item: { readonly number: number; readonly title: string }): string {
+	return `${item.number}. ${item.title}`;
+}
+/** Story 72: a fix turn's message (`report` workspace-relative): all of the report's items, or the one picked. */
+export function fixTurnText(report: string, item?: { readonly number: number; readonly title: string }): string {
+	return `${FIX_FROM_REPORT_LABEL} ${report}: ${item ? `item ${fixItemLabel(item)}` : 'all items'}`;
+}
 /** Story 9: the report card's count line ("2 proposed changes in the report"; none: "No changes proposed"). */
 export function proposedChangesText(n: number): string {
 	return n === 0 ? NO_CHANGES_PROPOSED_TEXT : `${n} proposed change${n === 1 ? '' : 's'} in the report`;

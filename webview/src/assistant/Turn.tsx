@@ -10,12 +10,13 @@
 // pipeline), and a clean build turn's Test the pipeline is one of its buttons (the host runs the test turn).
 // Story 14: a change turn's line of the diff cards skipped; a chip with its own request (Update the design note)
 // sends it at once. Epic 9, story 2: an enabled Write unit tests chip sends `/unittests` at once (that turn's pipeline);
-// a `/unittests` turn on a pipeline whose test file was there says rpcn-test only ran it.
+// a `/unittests` turn on a pipeline whose test file was there says rpcn-test only ran it. Story 72: Fix from the report
+// sits on the report card, not with the other buttons; a change turn's Test again chip sends `/test` at once.
 
 import { useEffect, useState, type ReactNode } from 'react';
 import {
 	skippedEditsText,
-	EXPLAIN_HEADER, failedAfterText, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
+	EXPLAIN_HEADER, failedAfterText, FIX_FROM_REPORT_ACTION, formatClock, KEEP_LABEL, lintStillFailsText, stoppedText, UNDO_LABEL, UNDONE_TEXT, type AssistantCommand, type AssistantTurnView, type AssistantWebviewMessage,
 } from '../../../src/shared/assistantProtocol';
 import { ActivityLine } from './Activity';
 import { CopyButton } from './CopyButton';
@@ -101,6 +102,8 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 	const { command, rest } = splitCommand(turn.text);
 	const ended = turn.outcome !== 'running';
 	const armed = useArmed(ended && turn.review === 'pending');
+	// Story 72: Fix from the report is on the report card.
+	const buttons = turn.actions.filter((a) => a.id !== FIX_FROM_REPORT_ACTION);
 	return (
 		<article className="rpcn-assistant-turn" aria-label={`Turn ${turn.id}`} data-turn={turn.id}>
 			<div className="rpcn-assistant-you">
@@ -133,7 +136,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 					</div>
 				) : null}
 				{turn.notePreview ? <NotePreview turn={turn.id} preview={turn.notePreview} post={post} fill={fill} /> : null}
-				{turn.reportPreview ? <ReportPreview turn={turn.id} preview={turn.reportPreview} post={post} /> : null}
+				{turn.reportPreview ? <ReportPreview turn={turn.id} preview={turn.reportPreview} post={post} fix={ended ? turn.actions.find((a) => a.id === FIX_FROM_REPORT_ACTION) : undefined} /> : null}
 				{turn.testFileNote ? <p className="rpcn-assistant-test-file-note" role="status">{turn.testFileNote}</p> : null}
 				{turn.outcome === 'stopped' ? <p className="rpcn-assistant-stopped" role="status">{stoppedText(turn.elapsedMs)}</p> : null}
 				{turn.outcome === 'error' ? (
@@ -145,7 +148,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 				{turn.notice ? <p className="rpcn-assistant-error" role="alert">{turn.notice}</p> : null}
 				{ended && turn.skippedEdits ? <p className="rpcn-assistant-skipped" role="status">{skippedEditsText(turn.skippedEdits)}</p> : null}
 				{ended && turn.lintFailing !== null ? <p className="rpcn-assistant-error rpcn-assistant-lint-failing" role="alert">{lintStillFailsText(turn.lintFailing)}</p> : null}
-				{ended && (turn.review === 'pending' || turn.review === 'undone' || turn.actions.length > 0) ? (
+				{ended && (turn.review === 'pending' || turn.review === 'undone' || buttons.length > 0) ? (
 					<div className="rpcn-assistant-actions">
 						{turn.review === 'pending' ? (
 							<>
@@ -154,7 +157,7 @@ export function Turn({ turn, latest, live, error, after, post, insert, fill = ()
 							</>
 						) : null}
 						{turn.review === 'undone' ? <span className="rpcn-assistant-undone" role="status">{UNDONE_TEXT}</span> : null}
-						{turn.actions.map((a) => (
+						{buttons.map((a) => (
 							<button
 								type="button"
 								key={a.id}

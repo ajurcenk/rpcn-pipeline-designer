@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-	applyEdit, isExistingPipelineFile, NO_CHANGE_OVERWRITE_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
+	applyEdit, isExistingPipelineFile, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_REPORT_SHELL_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
 	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 import { RUN_MAX_TIMEOUT_S as RPCN_TOOLS_RUN_MAX } from '../../../adapters/assistant/rpcnTools';
@@ -357,6 +357,38 @@ suite('assistant rules (story 8.1)', () => {
 		assert.strictEqual(decide('Bash', { command: 'ls' }, describer).kind, 'ask');
 		// Without describe, rpcn-design keeps any note as its artifact.
 		assert.strictEqual(decide('Write', { file_path: path.join(ws, 'a.design.md') }, ctx()).kind, 'allow');
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	test('story 72 REPORT_SAFE: a change run never writes the pipeline\'s test report (Write, Edit, MultiEdit: denied, no card); another pipeline\'s report asks; rpcn-test still writes its own', () => {
+		const dir = path.join(ws, 'flows-72');
+		fs.mkdirSync(dir, { recursive: true });
+		const pipelineFile = path.join(dir, 'p.yaml');
+		fs.writeFileSync(pipelineFile, 'input:\n  stdin: {}\noutput:\n  stdout: {}\n');
+		const report = path.join(dir, 'p.test-report.md');
+		fs.writeFileSync(report, '---\nstatus: ready\n---\n\n## Summary\n\n**Verdict:** fail\n');
+		fs.writeFileSync(path.join(dir, 'q.test-report.md'), 'x\n');
+		const changer = { workspace: ws, skillsDir: skills, skill: 'rpcn-author', pipeline: 'p', mode: 'change' as const, pipelineFile, createdFiles: new Set<string>() };
+		for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+			assert.deepStrictEqual(decide(tool, { file_path: report, content: 'x', old_string: 'fail', new_string: 'pass', edits: [] }, changer), { kind: 'deny', message: NO_REPORT_EDIT_TEXT }, tool);
+		}
+		assert.deepStrictEqual(preToolUseDecision('Edit', { file_path: report, old_string: 'fail', new_string: 'pass' }, changer), { decision: 'deny', reason: NO_REPORT_EDIT_TEXT });
+		assert.deepStrictEqual(decide('Write', { file_path: path.join(dir, 'p.test-report.md.bak'), content: 'x' }, changer), { kind: 'ask', sessionKey: 'Write' }, 'only the report itself');
+		assert.deepStrictEqual(decide('Edit', { file_path: path.join(dir, 'q.test-report.md'), old_string: 'x', new_string: 'y' }, changer), { kind: 'ask', sessionKey: null }, 'another pipeline\'s report');
+		assert.strictEqual(decide('Edit', { file_path: report, old_string: 'fail', new_string: 'pass' }, { workspace: ws, skillsDir: skills, skill: 'rpcn-test', pipeline: 'p' }).kind, 'allow', 'rpcn-test\'s own report');
+		assert.strictEqual(NO_REPORT_EDIT_TEXT, 'A change never edits the test report: rpcn-test is its only writer.');
+		// A fix run names its report's path: that exact file is denied whatever its name; a shell command naming it too,
+		// but the skills' own rpcn_check call (Step 7's hash --check).
+		const odd = path.join(dir, 'renamed-report.md');
+		fs.writeFileSync(odd, 'x\n');
+		const fixer = { ...changer, report: odd };
+		for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+			assert.deepStrictEqual(decide(tool, { file_path: odd, notebook_path: odd, content: 'y', old_string: 'x', new_string: 'y', edits: [] }, fixer), { kind: 'deny', message: NO_REPORT_EDIT_TEXT }, tool);
+		}
+		assert.deepStrictEqual(decide('Edit', { file_path: odd, old_string: 'x', new_string: 'y' }, changer), { kind: 'ask', sessionKey: null }, 'without the fix\'s report: a card');
+		assert.deepStrictEqual(decide('Bash', { command: 'sed -i s/fail/pass/ flows-72/renamed-report.md' }, fixer), { kind: 'deny', message: NO_REPORT_SHELL_TEXT });
+		assert.strictEqual(decide('Bash', { command: 'sed -i s/fail/pass/ flows-72/renamed-report.md' }, changer).kind, 'ask', 'not a fix run: the usual card');
+		assert.strictEqual(decide('Bash', { command: `uv run ${script} hash --check flows-72/renamed-report.md` }, fixer).kind, 'allow', JSON.stringify(decide('Bash', { command: `uv run ${script} hash --check flows-72/renamed-report.md` }, fixer)));
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
