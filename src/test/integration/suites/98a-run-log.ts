@@ -4,7 +4,9 @@
 // (`runLog`: its posted messages, its rows, `receive` as the webview posts). The matrix rows: LIVE,
 // LATE_OPEN, CHUNKS, STOPPED, CAP (more than 64 KiB, 10,050 lines), FILTER, RERUN, NOT_RUN, MASK, TWO_TABS
 // and MENU. Story 78 (the one Show pipeline logs): BOTH, NEITHER, GRAPH and PALETTE. Story 79: EXPORT
-// (to a temp file, with Open), BAR, AROUND, ERROR_LINK and EXITED. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
+// (to a temp file, with Open), BAR, AROUND, ERROR_LINK and EXITED. Story 80: Show pipeline logs for a local
+// run (the run menu, the resolver) opens the Run Log view in the bottom panel (read through `runLog`'s view
+// seams), beside the Cloud Pipeline Logs view (BESIDE), following the active pipeline file. In each, the run terminal's transcript is what the binary wrote, byte for byte, between the
 // extension's own `$ …` and exit lines (as a run with no tab writes it). A rebind is covered by the unit tests.
 import * as assert from 'assert';
 import * as fs from 'fs';
@@ -13,7 +15,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { LOGS_VIEW_ID, OPEN_EXPORT_ACTION, type LogsExportUi } from '../../../adapters/vscode/logsPanel';
 import { endedMenuTitle, RUN_MENU_COMMAND, SHOW_LOG_ACTION, SHOW_METRICS_ACTION, SHOW_TERMINAL_ACTION, stopAction } from '../../../adapters/vscode/run';
-import { AROUND_LINES, EXITED_STATUS, RUN_LOG_CAP, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
+import { AROUND_LINES, EXITED_STATUS, RUN_LOG_CAP, RUN_LOG_VIEW_ID, SHOW_RUN_LOG_COMMAND } from '../../../adapters/vscode/runLogsPanel';
 import { SHOW_LOGS_COMMAND } from '../../../adapters/vscode/cloudView';
 import {
 	A_CLOUD_PIPELINE, ANOTHER_CLOUD_PIPELINE, localRunLabel, mappedCloudLabel, PIPELINE_LOGS_PICK_TITLE, runAndShowLabel, type PipelineLogsPickItem, type PipelineLogsUi,
@@ -78,6 +80,11 @@ suite('Local run log (integration, story 75)', function () {
 	/** Whether a row with `message` was posted to the tab (live in an `append`, or in a `show` when the page's `ready` came first). */
 	const postedRow = (doc: vscode.TextDocument, message: string) =>
 		runLog().posted(doc.uri).some((m) => (m.type === 'append' || m.type === 'show') && m.rows.some((r) => r.message === message));
+	/** Story 80: whether the Run Log view shows `doc`. */
+	const inView = (doc: vscode.TextDocument) => runLog().viewFile()?.toString() === doc.uri.toString();
+	/** Story 80: whether a row with `message` was posted to the Run Log view. */
+	const viewPostedRow = (message: string) =>
+		runLog().viewPosted().some((m) => (m.type === 'append' || m.type === 'show') && m.rows.some((r) => r.message === message));
 
 	suiteSetup(async () => {
 		await vscode.extensions.getExtension<ExtensionApi>(EXTENSION_ID)!.activate();
@@ -239,7 +246,7 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	});
 
-	test('TWO_TABS / MENU: the run status bar menu offers Stop, Show pipeline metrics and Show pipeline logs (story 78); it opens the local tab; the Cloud Pipeline Logs tab opens beside it and both work', async () => {
+	test('TWO_TABS / MENU / BESIDE: the run status bar menu offers Stop, Show pipeline metrics and Show pipeline logs (story 78); story 80: it opens the Run Log view; the Cloud Pipeline Logs view shows beside it and both work', async () => {
 		const doc = await open('menu.yaml', 'level=info msg="first"\n');
 		await runAndWait(doc);
 		const original = api().run.ui;
@@ -252,16 +259,20 @@ suite('Local run log (integration, story 75)', function () {
 		}
 		assert.deepStrictEqual(menus, [[stopAction('menu.yaml'), SHOW_METRICS_ACTION, SHOW_LOG_ACTION]]);
 		assert.strictEqual(SHOW_LOG_ACTION, 'Show pipeline logs');
-		assert.ok(runLog().isOpen(doc.uri), 'Show pipeline logs opened the tab');
-		assert.ok(await waitFor(() => messages(doc).includes('first'), 10_000));
-		// The Cloud tab, with no pipeline: it shows as before, and the local tab goes on.
+		assert.ok(inView(doc), 'Show pipeline logs showed the file in the Run Log view');
+		assert.ok(!runLog().isOpen(doc.uri), 'not the editor tab');
+		assert.ok(await waitFor(() => runLog().viewVisible(), 10_000), 'the view is focused');
+		assert.strictEqual(runLog().viewDescription(), 'menu.yaml');
+		assert.ok(await waitFor(() => viewPostedRow('first'), 10_000));
+		// BESIDE: the Cloud view, with no pipeline: it shows as before, and the Run Log view goes on.
 		const cloudTitle = api().logs!.title;
 		await vscode.commands.executeCommand(`${LOGS_VIEW_ID}.focus`);
-		assert.ok(await waitFor(() => api().logs!.visible, 10_000), 'the Cloud tab is visible');
-		assert.strictEqual(api().logs!.title, cloudTitle, 'the Cloud tab shows what it showed');
+		assert.ok(await waitFor(() => api().logs!.visible, 10_000), 'the Cloud view is visible');
+		assert.strictEqual(api().logs!.title, cloudTitle, 'the Cloud view shows what it showed');
+		assert.ok(runLog().viewVisible(), 'both open together');
 		await emit(doc, 'level=info msg="with both open"\n');
-		assert.ok(await waitFor(() => postedRow(doc, 'with both open'), 5_000), JSON.stringify(runLog().posted(doc.uri).map((m) => m.type)));
-		assert.ok(runLog().isOpen(doc.uri));
+		assert.ok(await waitFor(() => viewPostedRow('with both open'), 5_000), JSON.stringify(runLog().viewPosted().map((m) => m.type)));
+		assert.ok(inView(doc));
 		await stop(doc);
 		await vscode.commands.executeCommand('workbench.action.closePanel');
 		close(doc);
@@ -291,7 +302,7 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	}
 
-	test('story 78, BOTH: a file that ran and has a .cloud.json: a pick of its local run, its Cloud pipeline and Another Cloud pipeline…; Local opens its tab, Cloud goes to the Cloud flow for it; Escape opens nothing', async () => {
+	test('story 78, BOTH: a file that ran and has a .cloud.json: a pick of its local run, its Cloud pipeline and Another Cloud pipeline…; Local opens the Run Log view (story 80), Cloud goes to the Cloud flow for it; Escape opens nothing', async () => {
 		const doc = await open('both.yaml', 'level=info msg="both ran"\n');
 		fs.writeFileSync(`${doc.uri.fsPath}.cloud.json`, serializeMapping({ clusterId: 'cboth', pipelineId: 'pboth', clusterName: 'rpc-vilnius', pipelineName: 'both-pipe' }));
 		const cloud = api().cloud!;
@@ -304,15 +315,21 @@ suite('Local run log (integration, story 75)', function () {
 				assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND), { kind: 'local', uri: doc.uri });
 				assert.deepStrictEqual(picks.map((p) => p.map((i) => i.label)), [[localRunLabel('both.yaml'), mappedCloudLabel('both-pipe', 'rpc-vilnius'), ANOTHER_CLOUD_PIPELINE]]);
 			});
-			assert.ok(runLog().isOpen(doc.uri), 'the local tab');
+			assert.ok(inView(doc), 'the Run Log view');
+			assert.ok(!runLog().isOpen(doc.uri), 'not the editor tab');
+			assert.ok(await waitFor(() => runLog().viewVisible(), 10_000), 'the view is focused');
 			assert.ok(await waitFor(() => messages(doc).includes('both ran'), 10_000));
-			close(doc);
+			/** The titles of the view's shows (its page's own `ready`, after it is shown again, posts one too). */
+			const viewShowTitles = () => runLog().viewPosted().flatMap((m) => (m.type === 'show' ? [m.title] : []));
 			// The palette's file: the active editor (shown again after the tab).
 			await vscode.window.showTextDocument(doc);
+			const before = viewShowTitles().length;
 			await withPick(undefined, async () => {
 				assert.deepStrictEqual(await vscode.commands.executeCommand(SHOW_LOGS_COMMAND), { kind: 'notStarted' });
 			});
 			assert.ok(!runLog().isOpen(doc.uri), 'CANCEL: nothing opened');
+			assert.ok(inView(doc), 'CANCEL: the view\'s file is unchanged');
+			assert.deepStrictEqual(viewShowTitles().slice(before).filter((t) => t !== 'Local run · both.yaml'), [], 'CANCEL: no other file shown');
 			// The Cloud entry: the Cloud flow for this file (no account here: Connect is offered; declined, nothing).
 			await vscode.window.showTextDocument(doc);
 			cloud.ui = { ...originalUi, info: async (m) => { infos.push(m); return undefined; }, error: async (m) => { infos.push(m); return undefined; } };
@@ -324,6 +341,7 @@ suite('Local run log (integration, story 75)', function () {
 				assert.strictEqual(result?.kind, 'notSupported');
 			}
 			assert.ok(!runLog().isOpen(doc.uri));
+			assert.ok(inView(doc), 'the Cloud entry leaves the view\'s file');
 			await stop(doc);
 		} finally {
 			cloud.ui = originalUi;
@@ -332,7 +350,7 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	});
 
-	test('story 78, NEITHER: a file that has not run and has no .cloud.json: Run <file> and show its log runs it and opens its tab', async () => {
+	test('story 78, NEITHER: a file that has not run and has no .cloud.json: Run <file> and show its log runs it and shows it in the Run Log view (story 80)', async () => {
 		const doc = await open('neither-78.yaml', 'level=info msg="run from the pick"\n');
 		assert.ok(!runLog().ran(doc.uri));
 		await withPick(runAndShowLabel('neither-78.yaml'), async (picks) => {
@@ -340,13 +358,15 @@ suite('Local run log (integration, story 75)', function () {
 			assert.deepStrictEqual(picks.map((p) => p.map((i) => i.label)), [[runAndShowLabel('neither-78.yaml'), A_CLOUD_PIPELINE]]);
 		});
 		assert.ok(await waitFor(() => api().run.phaseOf(doc.uri) === 'running', 15_000), 'it runs');
-		assert.ok(runLog().isOpen(doc.uri), 'its tab');
-		assert.ok(await waitFor(() => messages(doc).includes('run from the pick'), 10_000));
+		assert.ok(inView(doc), 'the Run Log view');
+		assert.ok(!runLog().isOpen(doc.uri), 'not the editor tab');
+		assert.ok(await waitFor(() => runLog().viewVisible(), 10_000), 'the view is focused');
+		assert.ok(await waitFor(() => viewPostedRow('run from the pick'), 10_000));
 		await stop(doc);
 		close(doc);
 	});
 
-	test('story 78, GRAPH: Open Pipeline Logs in a graph goes by the graph\'s file (not the active editor): its local tab, as the palette for that file', async () => {
+	test('story 78, GRAPH: Open Pipeline Logs in a graph goes by the graph\'s file (not the active editor): story 80: the Run Log view on it, as the palette for that file', async () => {
 		const doc = await open('graph-logs.yaml', 'level=info msg="from the graph"\n');
 		await runAndWait(doc);
 		await vscode.commands.executeCommand('redpandaConnect.showGraph', doc.uri);
@@ -358,9 +378,9 @@ suite('Local run log (integration, story 75)', function () {
 				await handle.receive({ type: 'logsRequested' });
 				assert.deepStrictEqual(picks, [], 'ran, not mapped: no pick');
 			});
-			assert.ok(await waitFor(() => runLog().isOpen(doc.uri), 10_000), 'the graph file\'s tab');
-			assert.ok(!runLog().isOpen(other.uri));
-			assert.ok(await waitFor(() => messages(doc).includes('from the graph'), 10_000));
+			assert.ok(await waitFor(() => inView(doc), 10_000), 'the view on the graph\'s file');
+			assert.ok(!runLog().isOpen(doc.uri) && !runLog().isOpen(other.uri), 'no editor tab');
+			assert.ok(await waitFor(() => viewPostedRow('from the graph'), 10_000));
 		} finally {
 			await stop(doc);
 			handle.panel.dispose();
@@ -376,6 +396,50 @@ suite('Local run log (integration, story 75)', function () {
 		const titles = pkg.contributes.commands.filter((c) => !hidden.has(c.command) && /log/i.test(c.title)).map((c) => c.title);
 		assert.deepStrictEqual(titles.filter((t) => !/log access/i.test(t)), ['Show pipeline logs']);
 		assert.ok(!titles.includes('Show log'));
+	});
+
+	// --- story 80: the Run Log view ---
+
+	test('story 80, VIEW / FOLLOW / NOT_PIPELINE / OPEN_IN_EDITOR: the Run Log view beside Pipeline Logs; focused, it follows the active pipeline file, keeps it with a note for another file; Open in editor opens the tab', async () => {
+		const pkg = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON as { contributes: { views: Record<string, { id: string; name: string; type?: string }[]> } };
+		assert.deepStrictEqual(pkg.contributes.views.redpandaConnectLogs.map((v) => [v.id, v.name, v.type]), [[LOGS_VIEW_ID, 'Pipeline Logs', 'webview'], [RUN_LOG_VIEW_ID, 'Run Log', 'webview']]);
+		const first = await open('follow-a-80.yaml', 'level=info msg="from a"\n');
+		const second = await open('follow-b-80.yaml');
+		const notes = path.join(dir, 'notes-80.md');
+		fs.writeFileSync(notes, '# notes\n');
+		try {
+			await runAndWait(first);
+			await vscode.window.showTextDocument(first);
+			await vscode.commands.executeCommand(`${RUN_LOG_VIEW_ID}.focus`);
+			assert.ok(await waitFor(() => runLog().viewVisible(), 10_000), 'the view is shown');
+			assert.ok(await waitFor(() => inView(first), 5_000), 'on the active pipeline file');
+			assert.ok(await waitFor(() => viewPostedRow('from a'), 10_000), 'its lines');
+			// FOLLOW: another pipeline file (not run): the not-run state.
+			await vscode.window.showTextDocument(second);
+			assert.ok(await waitFor(() => inView(second), 5_000));
+			assert.deepStrictEqual(runLog().viewStateOfView()!.panelState, { kind: 'notRun', file: 'follow-b-80.yaml' });
+			assert.ok(await waitFor(() => runLog().viewDescription() === 'follow-b-80.yaml', 5_000));
+			// NOT_PIPELINE: a Markdown file keeps it, with the note.
+			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(notes));
+			assert.ok(await waitFor(() => runLog().viewStateOfView()?.followNote === 'Showing the last pipeline file: follow-b-80.yaml', 5_000));
+			assert.ok(inView(second));
+			// OPEN_IN_EDITOR.
+			await vscode.window.showTextDocument(first);
+			assert.ok(await waitFor(() => inView(first), 5_000));
+			assert.strictEqual(runLog().viewStateOfView()!.followNote, null);
+			await runLog().receiveView({ type: 'openInEditorRequested' });
+			assert.ok(runLog().isOpen(first.uri), 'the editor tab');
+			// WEBVIEW_FOCUS: the Log: tab is active, the view keeps its file.
+			assert.ok(inView(first));
+			// CLOSE: closing the editor tab never touches the view.
+			close(first);
+			assert.ok(inView(first) && runLog().viewRows().some((r) => r.message === 'from a'));
+			await stop(first);
+		} finally {
+			close(first);
+			fs.rmSync(notes, { force: true });
+			await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+		}
 	});
 
 	// --- story 79: Export…, the strip, around a line, the error link, the ended run's menu ---
@@ -508,15 +572,15 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	});
 
-	test('story 79, ERROR_LINK / NO_ERROR: running, errors on lines 12 and 30: the run menu\'s Show pipeline logs opens the tab around line 30, marked; with no error line, as today', async () => {
+	test('story 79, ERROR_LINK / NO_ERROR: running, errors on lines 12 and 30: the run menu\'s Show pipeline logs opens the Run Log view (story 80) around line 30, marked; with no error line, as today', async () => {
 		const quiet = await open('quiet-79.yaml', 'level=info msg="all fine"\n');
 		try {
 			await runAndWait(quiet);
 			assert.ok(await waitFor(() => runLog().rows(quiet.uri).length === 1, 10_000));
 			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, quiet.uri));
-			assert.ok(runLog().isOpen(quiet.uri));
-			assert.strictEqual(runLog().viewStateOf(quiet.uri)!.window, null, 'NO_ERROR: the tab as today');
-			assert.strictEqual(runLog().viewStateOf(quiet.uri)!.focusId, null);
+			assert.ok(inView(quiet));
+			assert.strictEqual(runLog().viewStateOfView()!.window, null, 'NO_ERROR: the view as today');
+			assert.strictEqual(runLog().viewStateOfView()!.focusId, null);
 			await stop(quiet);
 		} finally {
 			close(quiet);
@@ -527,11 +591,12 @@ suite('Local run log (integration, story 75)', function () {
 			await runAndWait(doc);
 			assert.ok(await waitFor(() => runLog().rows(doc.uri).length === 40, 10_000));
 			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri));
-			assert.ok(runLog().isOpen(doc.uri));
-			const state = runLog().viewStateOf(doc.uri)!;
-			const marked = runLog().rows(doc.uri).find((r) => r.id === state.focusId);
+			assert.ok(inView(doc));
+			const state = runLog().viewStateOfView()!;
+			const marked = runLog().viewRows().find((r) => r.id === state.focusId);
 			assert.strictEqual(marked?.message, 'bad 30');
 			assert.deepStrictEqual(state.window, { kind: 'around', label: 'Around line 31' });
+			assert.ok(await waitFor(() => runLog().viewVisible(), 10_000), 'HIDDEN: the view is shown');
 			// The palette's Show pipeline logs (story 78) stays a plain open: no new narrowing.
 			await runLog().receive(doc.uri, { type: 'wholeRunRequested' });
 			await vscode.commands.executeCommand(SHOW_RUN_LOG_COMMAND, doc.uri);
@@ -542,7 +607,7 @@ suite('Local run log (integration, story 75)', function () {
 		}
 	});
 
-	test('story 79, EXITED: a run ended after a PANIC: its status bar item opens Show terminal / Show pipeline logs; the latter opens around the PANIC line', async () => {
+	test('story 79, EXITED: a run ended after a PANIC: its status bar item opens Show terminal / Show pipeline logs; the latter opens the Run Log view (story 80) around the PANIC line', async () => {
 		const doc = await open('exited-79.yaml', 'level=info msg="starting"\n');
 		try {
 			await runAndWait(doc);
@@ -556,9 +621,10 @@ suite('Local run log (integration, story 75)', function () {
 			});
 			assert.ok(!runLog().isOpen(doc.uri), 'Show terminal opens no tab');
 			await withRunMenu(SHOW_LOG_ACTION, async () => vscode.commands.executeCommand(RUN_MENU_COMMAND, doc.uri));
-			assert.ok(runLog().isOpen(doc.uri));
-			const state = runLog().viewStateOf(doc.uri)!;
-			assert.strictEqual(runLog().rows(doc.uri).find((r) => r.id === state.focusId)?.message, 'boom');
+			assert.ok(inView(doc));
+			assert.ok(!runLog().isOpen(doc.uri), 'not the editor tab');
+			const state = runLog().viewStateOfView()!;
+			assert.strictEqual(runLog().viewRows().find((r) => r.id === state.focusId)?.message, 'boom');
 			assert.strictEqual(api().run.phaseOf(doc.uri), 'exited', 'nothing ran again');
 		} finally {
 			close(doc);

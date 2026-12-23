@@ -48,12 +48,15 @@
 // Story 79: local mode has Export… ("Export the shown lines"), the strip ("Lines per minute", its bars
 // narrowing the tab to their window) and Show records around this one. A narrowed tab (`window`) names
 // what it shows in the header beside **Show the whole run** (`wholeRunRequested`).
+// Story 80: `inView` (the root's `data-host="view"`) is the Run Log view in the bottom panel: local mode with
+// **Open in editor** (`openInEditorRequested`) in the toolbar, and the host's follow note under the title.
+// With no pipeline file yet (`noFile`), only the title and the host's note.
 
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
 	customRangeError, filterActive, gapsIn, leftOutHereText, LEVEL_LABELS, levelOfText, localFooterText, LOG_LEVELS, MAX_FIELD_FILTERS, MAX_LOG_ROWS, MAX_MATCH_CHARS, NO_COUNTS, NO_FILTER, NO_PANEL_STATE,
 	noRecordsText, panelStateTexts, parseLocalDateTime, parseLogsHostMessage, RANGE_KINDS, RANGE_LABELS, retryText, searchError, searchPattern, slotBounds,
-	slotLabel, slotSizeText, soFarText, WHOLE_RUN_TEXT, type LogFilter, type LogLevel, type LogRow, type LogsPanelState, type LogStrip, type LogsViewState, type LogsWebviewMessage,
+	slotLabel, slotSizeText, soFarText, WHOLE_RUN_TEXT, OPEN_IN_EDITOR_TEXT, type LogFilter, type LogLevel, type LogRow, type LogsPanelState, type LogStrip, type LogsViewState, type LogsWebviewMessage,
 	type RangeKind,
 } from '../../../src/shared/logsProtocol';
 import { countText, localMinute, localTime, shortTime } from '../../../src/shared/logsText';
@@ -472,7 +475,7 @@ function RangeMenu({ state, post, close }: { readonly state: LogsViewState; read
 	);
 }
 
-export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: LogsWebviewMessage) => void; readonly mode?: LogsMode }) {
+export function LogsView({ post, mode = 'cloud', inView = false }: { readonly post: (message: LogsWebviewMessage) => void; readonly mode?: LogsMode; readonly inView?: boolean }) {
 	const local = mode === 'local';
 	const [state, setState] = useState<State>(INITIAL);
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -633,11 +636,24 @@ export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: Lo
 	/** A bounded range still being read: Load older waits until it is read (the host refuses it too). */
 	const rangeReading = view.range.to !== null && !view.done;
 
+	if (local && inView && view.noFile) {
+		// Story 80: the Run Log view with no pipeline file yet: its title and how to get one, nothing else.
+		return (
+			<div className="rpcn-logs">
+				<div className="rpcn-logs-header">
+					<h1 className="rpcn-logs-title">{state.title ?? NO_PIPELINE_TITLE}</h1>
+				</div>
+				<p className="rpcn-logs-note rpcn-logs-no-file" role="status">{view.note}</p>
+			</div>
+		);
+	}
+
 	return (
 		<div className="rpcn-logs">
 			<div className="rpcn-logs-header">
 				<h1 className="rpcn-logs-title">{state.title ?? NO_PIPELINE_TITLE}</h1>
 				<span className="rpcn-logs-status" role="status">{state.status}</span>
+				{local && inView && view.followNote ? <span className="rpcn-logs-follow-note" role="note">{view.followNote}</span> : null}
 				{shown && local && view.window ? (
 					<div className="rpcn-logs-window">
 						<span className="rpcn-logs-window-label" role="status">{view.window.label}</span>
@@ -648,6 +664,7 @@ export function LogsView({ post, mode = 'cloud' }: { readonly post: (message: Lo
 					<div className="rpcn-logs-tools">
 						<button type="button" className="rpcn-logs-button rpcn-logs-export" aria-label={LOCAL_EXPORT_LABEL} title={LOCAL_EXPORT_LABEL}
 							disabled={state.rows.length === 0} onClick={() => post({ type: 'exportRequested' })}>{EXPORT_TEXT}</button>
+						{inView ? <button type="button" className="rpcn-logs-button rpcn-logs-open-editor" onClick={() => post({ type: 'openInEditorRequested' })}>{OPEN_IN_EDITOR_TEXT}</button> : null}
 					</div>
 				) : null}
 				{shown && !local ? (

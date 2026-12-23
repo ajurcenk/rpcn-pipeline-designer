@@ -31,7 +31,7 @@ A local run's log opens only as an editor tab (story 75), while a Cloud pipeline
 3. **Where it opens**
    **Given** a running or stopped file
    **When** the user picks Show pipeline logs in the run status bar menu
-   **Then** the log opens where the user last opened a local log from that menu: the Run Log view or the editor tab (the view by default); the palette's and the graph's Show pipeline logs (story 78) behave the same way for a local run
+   **Then** the local log opens in the Run Log view (always, no remembered choice), and the view has an **Open in editor** button that opens the same log as an editor tab; the palette's and the graph's Show pipeline logs (story 78) do the same for a local run
 4. **Cloud and metrics unchanged**
    **Given** the Pipeline Logs and Pipeline Metrics views
    **When** this work is done
@@ -52,4 +52,4 @@ A local run's log opens only as an editor tab (story 75), while a Cloud pipeline
 
 - Decision (the user, 2026-12-22): a bottom-panel view for the local run's log, as a backlog story after 79; the editor tabs stay.
 - Assumption: the view is named "Run Log" and sits in the same panel container as Pipeline Logs and Pipeline Metrics.
-- Open question: whether Show pipeline logs should remember the user's last choice of the view or the editor tab (criterion 3), or always open the view with the editor tab one click away.
+- Decision (the user, 2026-12-22, the orchestrator's recommendation): Show pipeline logs always opens a local log in the Run Log view, which has an Open in editor button for the editor tab; no remembered choice. Built after story 82, before story 83.

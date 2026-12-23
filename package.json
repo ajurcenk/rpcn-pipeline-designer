@@ -1016,6 +1016,12 @@
           "id": "redpandaConnect.pipelineLogs",
           "name": "Pipeline Logs",
           "contextualTitle": "Pipeline Logs"
+        },
+        {
+          "type": "webview",
+          "id": "redpandaConnect.runLogView",
+          "name": "Run Log",
+          "contextualTitle": "Run Log"
         }
       ],
       "redpandaConnectMetrics": [

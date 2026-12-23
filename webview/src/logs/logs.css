@@ -34,6 +34,11 @@ body {
 .rpcn-logs-status {
 	color: var(--vscode-descriptionForeground);
 }
+/* Story 80: the Run Log view's "Showing the last pipeline file: <name>". */
+.rpcn-logs-follow-note {
+	color: var(--vscode-descriptionForeground);
+	font-style: italic;
+}
 .rpcn-logs-scroll {
 	flex: 1;
 	overflow: auto;

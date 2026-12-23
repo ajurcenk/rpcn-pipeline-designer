@@ -151,7 +151,8 @@ export interface ExtensionApi {
 	readonly logs?: Pick<LogsPanel, 'title' | 'statusText' | 'reading' | 'readingOlder' | 'visible' | 'rows' | 'droppedCount' | 'viewState' | 'cap' | 'windowMs' | 'errorWindowMs' | 'posted' | 'onDidChange' | 'chooseRange' | 'loadOlder' | 'setLive' | 'requestRetention' | 'setFilter' | 'around' | 'copyJson' | 'panelState' | 'retryDelaysMs' | 'retry' | 'stopReading' | 'setUpAccess' | 'chooseSlot' | 'exportShown' | 'ui'>
 		& { checkClient: typeof checkClient };
 	/** Story 75: the local run log tabs' test seams. Only in `ExtensionMode.Test`. */
-	readonly runLog?: Pick<RunLogPanels, 'show' | 'isOpen' | 'posted' | 'rows' | 'viewStateOf' | 'droppedOf' | 'panelOf' | 'receive' | 'onDidChange' | 'ui' | 'exportUi' | 'ran' | 'ranUris'>;
+	readonly runLog?: Pick<RunLogPanels, 'show' | 'isOpen' | 'posted' | 'rows' | 'viewStateOf' | 'droppedOf' | 'panelOf' | 'receive' | 'onDidChange' | 'ui' | 'exportUi' | 'ran' | 'ranUris'
+		| 'showInView' | 'viewFile' | 'viewPosted' | 'viewRows' | 'viewStateOfView' | 'receiveView' | 'viewVisible' | 'viewDescription'>;
 	/** Story 78: the one Show pipeline logs' resolver (its pick's seam). Only in `ExtensionMode.Test`. */
 	readonly pipelineLogs?: Pick<PipelineLogs, 'show' | 'ui'>;
 	/**
@@ -328,8 +329,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		binary: redpandaConnect, detection, log, unsetVariables: (uri) => unsetVariables?.forRun(uri) ?? [],
 		// Ticket 9: the running status bar item's Show pipeline metrics, through the tab's resolver.
 		showMetrics: (uri) => vscode.commands.executeCommand(SHOW_METRICS_COMMAND, uri),
-		// Story 75: the menu's Show pipeline logs (story 78: still the local run's log; story 79: at its newest error line).
-		showLog: (uri): Promise<void> => runLog.show(uri, { atError: true }),
+		// Story 75: the menu's Show pipeline logs (story 78: still the local run's log; story 79: at its newest error line;
+		// story 80: in the Run Log view).
+		showLog: (uri): Promise<void> => runLog.showInView(uri, { atError: true }),
 	});
 	context.subscriptions.push(run, ...run.registerCommands());
 	// Story 75: each file's run log (its last 10,000 lines), fed by the run's output, and its Pipeline Logs tab.
@@ -340,6 +342,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		secretValues: () => activeSecretValues()?.valuesNow() ?? [],
 		onMaskChanged: secrets.onDidChange,
 		isConfig: (uri) => detection.isDetected(uri),
+		// Story 80: the Run Log view follows the active pipeline file.
+		onDidChangeDetection: detection.onDidChangeDetection,
 	});
 	context.subscriptions.push(runLog, ...runLog.register());
 	// Epic 9: the pipelines' `rpk connect test` cases in the Testing view, and their Run (AD-27).
@@ -531,7 +535,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 		},
 		ran: (uri) => runLog.ran(uri),
 		ranUris: () => runLog.ranUris(),
-		showLocal: (uri) => runLog.show(uri),
+		// Story 80: a local run's log opens in the Run Log view.
+		showLocal: (uri) => runLog.showInView(uri),
 		showCloud: (configOf) => cloud.showLogs(undefined, {}, configOf),
 		showCloudPipeline: (clusterId, id) => cloud.showLogs({ kind: 'pipeline', clusterId, id }),
 		loadedPipelines: () => cloud.loadedPipelines(),

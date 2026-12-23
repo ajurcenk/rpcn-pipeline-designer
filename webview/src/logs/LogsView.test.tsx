@@ -22,7 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	customRangeError, gapsIn, localFooterText, localMinute, NO_COUNTS, NO_FILTER, NO_PANEL_STATE, panelStateTexts, parseLogsHostMessage, parseLocalDateTime, parseLogsWebviewMessage,
-	MAX_MATCH_CHARS, searchError, searchPattern, shortTime, SLOW_PATTERN_ERROR, slotLabel, slotSize, STOPPED_BODY, stripLayout, WHOLE_RUN_TEXT, type LogFilter, type LogStrip, type LogRow, type LogsHostMessage, type LogsPanelState, type LogsViewState, type LogsWebviewMessage,
+	MAX_MATCH_CHARS, searchError, searchPattern, shortTime, SLOW_PATTERN_ERROR, slotLabel, slotSize, STOPPED_BODY, stripLayout, WHOLE_RUN_TEXT, OPEN_IN_EDITOR_TEXT, followNoteText, type LogFilter, type LogStrip, type LogRow, type LogsHostMessage, type LogsPanelState, type LogsViewState, type LogsWebviewMessage,
 } from '../../../src/shared/logsProtocol';
 import { retryDelayMs } from '../../../src/shared/retry';
 import {
@@ -1026,6 +1026,66 @@ describe('Pipeline Logs view, local mode (story 75)', () => {
 		expect(parseLogsHostMessage({ type: 'append', rows: [], dropped: 0, keep: -1 })).toBeUndefined();
 		expect(parseLogsHostMessage({ type: 'state', state: state({ panelState: { kind: 'notRun', file: 'a.yaml' } }) })).toBeDefined();
 		expect(parseLogsHostMessage({ type: 'state', state: state({ panelState: { kind: 'notRun' } as unknown as LogsPanelState }) })).toBeUndefined();
+	});
+});
+
+describe('The Run Log view (story 80): local mode in the bottom panel', () => {
+	const viewShow = (extra: Partial<LogsViewState> = {}, title = 'Local run · a.yaml') => send({
+		type: 'show', title, rows: [row(1)], dropped: 0, cap: 10_000, status: '',
+		state: state({ range: { kind: 'live', from: T0, to: null }, older: 'none', ...extra }),
+	});
+	const renderAs = async (inView: boolean) => {
+		await act(async () => root.unmount());
+		posted = [];
+		root = createRoot(host);
+		await act(async () => {
+			root.render(<LogsView post={(m) => posted.push(m)} mode="local" inView={inView} />);
+		});
+	};
+
+	it('OPEN_IN_EDITOR: the view has Open in editor, which posts openInEditorRequested; the editor tab has none', async () => {
+		await renderAs(true);
+		await viewShow();
+		const open = host.querySelector<HTMLButtonElement>('.rpcn-logs-open-editor')!;
+		expect(open.textContent).toBe(OPEN_IN_EDITOR_TEXT);
+		await click(open);
+		expect(posted.at(-1)).toEqual({ type: 'openInEditorRequested' });
+		expect(parseLogsWebviewMessage({ type: 'openInEditorRequested' })).toEqual({ type: 'openInEditorRequested' });
+		await renderAs(false);
+		await viewShow();
+		expect(host.querySelector('.rpcn-logs-open-editor')).toBeNull();
+	});
+
+	it('NOT_PIPELINE: the follow note in the header while it is set; none when null; its validation', async () => {
+		await renderAs(true);
+		await viewShow({ followNote: followNoteText('a.yaml') });
+		expect(host.querySelector('.rpcn-logs-follow-note')?.textContent).toBe('Showing the last pipeline file: a.yaml');
+		await viewShow({ followNote: null });
+		expect(host.querySelector('.rpcn-logs-follow-note')).toBeNull();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ followNote: 'x' }) })).toBeDefined();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ followNote: 3 as unknown as string }) })).toBeUndefined();
+	});
+
+	it('NO_FILE: with no pipeline file, only the title "Run Log" and the note; no toolbar, filter bar or Open in editor', async () => {
+		await renderAs(true);
+		await viewShow({ noFile: true, note: 'Open a Redpanda Connect config, or run one, to see the log of its run.' }, 'Run Log');
+		expect(title()).toBe('Run Log');
+		expect(host.querySelector('.rpcn-logs-no-file')?.textContent).toBe('Open a Redpanda Connect config, or run one, to see the log of its run.');
+		expect(host.querySelector('.rpcn-logs-open-editor')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-export')).toBeNull();
+		expect(host.querySelector('.rpcn-logs-search-input')).toBeNull();
+		await viewShow();
+		expect(title()).toBe('Local run · a.yaml');
+		expect(host.querySelector('.rpcn-logs-open-editor')).not.toBeNull();
+		expect(parseLogsHostMessage({ type: 'state', state: state({ noFile: 'yes' as unknown as boolean }) })).toBeUndefined();
+	});
+
+	it('FOLLOW: another file\'s show keeps the host\'s filter in the search box', async () => {
+		await renderAs(true);
+		await viewShow({ filter: { ...NO_FILTER, text: 'boom' } });
+		await viewShow({ filter: { ...NO_FILTER, text: 'boom' } }, 'Local run · b.yaml');
+		expect(title()).toBe('Local run · b.yaml');
+		expect(host.querySelector<HTMLInputElement>('.rpcn-logs-search-input')?.value).toBe('boom');
 	});
 });
 

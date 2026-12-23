@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	AROUND_LINES, EXITED_STATUS, NO_RUN_LOG_MESSAGE, RUN_LOG_PICK_TITLE, RunLogPanels, RunLogStore, runLogRow, runLogTitle, RUNNING_STATUS, type StoredLine,
+	AROUND_LINES, EXITED_STATUS, NO_RUN_LOG_MESSAGE, RUN_LOG_PICK_TITLE, RUN_LOG_VIEW_ID, RunLogPanels, RunLogStore, runLogRow, runLogTitle, RUNNING_STATUS, type StoredLine,
 } from '../../../adapters/vscode/runLogsPanel';
 import { OPEN_EXPORT_ACTION } from '../../../adapters/vscode/logsPanel';
 import { RUN_COMMAND, type RunChange, type RunOutput, type RunPhase } from '../../../adapters/vscode/run';
@@ -573,5 +573,286 @@ suite('adapters/vscode RunLogPanels (story 75)', () => {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+function fakeView() {
+	const received = new vscode.EventEmitter<unknown>();
+	const disposed = new vscode.EventEmitter<void>();
+	const visibility = new vscode.EventEmitter<void>();
+	const messages: LogsHostMessage[] = [];
+	const view = {
+		visible: true, description: undefined as string | undefined,
+		webview: {
+			options: {}, html: '', cspSource: 'test',
+			asWebviewUri: (u: vscode.Uri) => u,
+			onDidReceiveMessage: received.event,
+			postMessage: async (m: LogsHostMessage) => { messages.push(m); return true; },
+		},
+		onDidChangeVisibility: visibility.event,
+		onDidDispose: disposed.event,
+	};
+	return {
+		view, messages,
+		send: (m: unknown) => received.fire(m),
+		hide: () => { view.visible = false; visibility.fire(); },
+		show: () => { view.visible = true; visibility.fire(); },
+		dispose: () => disposed.fire(),
+	};
+}
+
+// Story 80: the Run Log view: one more tab state on the same stores, with its own filter, search and
+// narrowing; it follows the active pipeline file, keeps its state while hidden, unresolved or closed, and
+// Open in editor opens the file's editor tab.
+suite('adapters/vscode RunLogPanels, the Run Log view (story 80)', () => {
+	let runChanged: vscode.EventEmitter<RunChange>;
+	let output: vscode.EventEmitter<RunOutput>;
+	let editor: vscode.EventEmitter<vscode.Uri | undefined>;
+	let detection: vscode.EventEmitter<{ uri: string; detected: boolean }>;
+	let phases: Map<string, RunPhase>;
+	let panels: ReturnType<typeof fakePanel>[];
+	let commands: [string, ...unknown[]][];
+	let active: vscode.Uri | undefined;
+	let configs: Set<string>;
+	let logPanels: RunLogPanels;
+	const MD = vscode.Uri.file('/ws/notes.md');
+
+	const write = (chunk: string, uri = URI) => output.fire({ uri: uri.toString(), chunk, stream: 'stdout' });
+	const start = (uri = URI) => {
+		phases.set(uri.toString(), 'running');
+		runChanged.fire({ uri: uri.toString(), phase: 'running', port: 1 });
+	};
+	const focus = (uri: vscode.Uri | undefined) => {
+		active = uri;
+		editor.fire(uri);
+	};
+	const lastOf = <T extends LogsHostMessage['type']>(messages: readonly LogsHostMessage[], type: T) =>
+		[...messages].reverse().find((m) => m.type === type) as Extract<LogsHostMessage, { type: T }> | undefined;
+
+	setup(() => {
+		runChanged = new vscode.EventEmitter();
+		output = new vscode.EventEmitter();
+		editor = new vscode.EventEmitter();
+		detection = new vscode.EventEmitter();
+		phases = new Map();
+		panels = [];
+		commands = [];
+		active = undefined;
+		configs = new Set([URI.toString(), OTHER.toString()]);
+		logPanels = new RunLogPanels({
+			extensionUri: vscode.Uri.file('/ext'),
+			log: () => undefined,
+			runs: { onDidChangeRun: runChanged.event, onDidOutput: output.event, phaseOf: (u) => phases.get(u.toString()) },
+			mask: (t) => t,
+			activeUri: () => active,
+			isConfig: (u) => configs.has(u.toString()),
+			createWebviewPanel: (() => {
+				const p = fakePanel();
+				panels.push(p);
+				return p.panel as unknown as vscode.WebviewPanel;
+			}) as unknown as typeof vscode.window.createWebviewPanel,
+			executeCommand: async (c, ...a) => { commands.push([c, ...a]); },
+			openDocument: async () => undefined,
+			onDidChangeActiveEditor: editor.event,
+			onDidChangeDetection: detection.event,
+			postMs: 1,
+		});
+	});
+
+	teardown(() => logPanels.dispose());
+
+	const ranUris = () => logPanels.ranUris();
+	const storeKeys = () => [...(logPanels as unknown as { stores: Map<string, unknown> }).stores.keys()];
+	const resolve = async () => {
+		const v = fakeView();
+		logPanels.resolveWebviewView(v.view as unknown as vscode.WebviewView);
+		await logPanels.receiveView({ type: 'ready' });
+		return v;
+	};
+
+	test('MENU / HIDDEN: showInView with atError before the view resolves: focuses the view; once ready, around the error, marked', async () => {
+		start();
+		write('level=info msg=a\nlevel=error msg=b\nlevel=info msg=c\n');
+		await logPanels.showInView(URI, { atError: true });
+		assert.deepStrictEqual(commands, [[`${RUN_LOG_VIEW_ID}.focus`]]);
+		assert.strictEqual(logPanels.isOpen(URI), false, 'not the editor tab');
+		assert.strictEqual(logPanels.viewFile()?.toString(), URI.toString());
+		const v = await resolve();
+		const show = lastOf(v.messages, 'show')!;
+		assert.strictEqual(show.state.focusId, '1:1');
+		assert.deepStrictEqual(show.state.window, { kind: 'around', label: 'Around line 2' });
+		assert.strictEqual(v.view.description, 'a.yaml');
+		assert.ok(v.view.webview.html.includes('data-host="view"') && v.view.webview.html.includes('data-mode="local"'));
+		// Hidden: nothing posted; shown again, the page's ready posts the whole state, still around the error.
+		v.hide();
+		const count = v.messages.length;
+		write('level=info msg=d\n');
+		await tick();
+		assert.strictEqual(v.messages.length, count);
+		v.show();
+		await logPanels.receiveView({ type: 'ready' });
+		assert.strictEqual(lastOf(v.messages, 'show')!.state.focusId, '1:1');
+	});
+
+	test('FOLLOW / NOT_PIPELINE / WEBVIEW_FOCUS: a pipeline file switches the view (narrowing and mark reset, the filter kept); another text editor keeps it with the note; no text editor changes nothing', async () => {
+		start();
+		write('level=info msg=a1\nlevel=error msg=a2\n');
+		start(OTHER);
+		write('level=info msg=b1\n', OTHER);
+		focus(URI);
+		const v = await resolve();
+		assert.deepStrictEqual(logPanels.viewRows().map((r) => r.message), ['a1', 'a2']);
+		await logPanels.receiveView({ type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error', 'info'], text: '1' } });
+		await logPanels.receiveView({ type: 'aroundRequested', id: '1:1' });
+		await logPanels.receiveView({ type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error', 'info'], text: '1' } });
+		await logPanels.receiveView({ type: 'slotChosen', from: 0, to: Date.now() + 60_000 });
+		assert.notStrictEqual(logPanels.viewStateOfView()!.window, null);
+		focus(OTHER);
+		assert.strictEqual(logPanels.viewFile()?.toString(), OTHER.toString());
+		const state = logPanels.viewStateOfView()!;
+		assert.strictEqual(state.window, null);
+		assert.strictEqual(state.focusId, null);
+		assert.deepStrictEqual(state.filter, { ...NO_FILTER, levels: ['error', 'info'], text: '1' });
+		assert.deepStrictEqual(lastOf(v.messages, 'show')!.rows.map((r) => r.message), ['b1']);
+		assert.strictEqual(v.view.description, 'b.yaml');
+		// NOT_PIPELINE.
+		focus(MD);
+		assert.strictEqual(logPanels.viewFile()?.toString(), OTHER.toString());
+		assert.strictEqual(logPanels.viewStateOfView()!.followNote, 'Showing the last pipeline file: b.yaml');
+		assert.strictEqual(lastOf(v.messages, 'state')!.state.followNote, 'Showing the last pipeline file: b.yaml');
+		// WEBVIEW_FOCUS: no text editor.
+		const count = v.messages.length;
+		focus(undefined);
+		assert.strictEqual(v.messages.length, count);
+		assert.strictEqual(logPanels.viewFile()?.toString(), OTHER.toString());
+		// The same pipeline file again clears the note.
+		focus(OTHER);
+		assert.strictEqual(logPanels.viewStateOfView()!.followNote, null);
+		// A file found a config later, while active, is followed then.
+		focus(MD);
+		configs.add(MD.toString());
+		detection.fire({ uri: MD.toString(), detected: true });
+		assert.strictEqual(logPanels.viewFile()?.toString(), MD.toString());
+	});
+
+	test('NOT_RUN: the followed file has not run: the not-run state; its Run runs it', async () => {
+		focus(OTHER);
+		await resolve();
+		assert.deepStrictEqual(logPanels.viewStateOfView()!.panelState, { kind: 'notRun', file: 'b.yaml' });
+		await logPanels.receiveView({ type: 'runRequested' });
+		assert.deepStrictEqual(commands.at(-1), [RUN_COMMAND, OTHER]);
+	});
+
+	test('OWN_FILTER / OPEN_IN_EDITOR: the view and the editor tab of one file each keep their filter; both get new lines; Open in editor opens the tab', async () => {
+		start();
+		write('level=info msg=a\nlevel=error msg=b\n');
+		await logPanels.showInView(URI);
+		const v = await resolve();
+		await logPanels.receiveView({ type: 'openInEditorRequested' });
+		assert.strictEqual(logPanels.isOpen(URI), true);
+		assert.strictEqual(panels.length, 1);
+		await logPanels.receive(URI, { type: 'ready' });
+		await logPanels.receive(URI, { type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error'] } });
+		assert.deepStrictEqual(logPanels.rows(URI).map((r) => r.message), ['b']);
+		assert.deepStrictEqual(logPanels.viewRows().map((r) => r.message), ['a', 'b']);
+		write('level=info msg=c\nlevel=error msg=d\n');
+		await tick();
+		assert.deepStrictEqual(lastOf(panels[0].messages, 'append')!.rows.map((r) => r.message), ['d']);
+		assert.deepStrictEqual(lastOf(v.messages, 'append')!.rows.map((r) => r.message), ['c', 'd']);
+		// Closing the editor tab never touches the view.
+		panels[0].dispose();
+		write('level=info msg=e\n');
+		await tick();
+		assert.deepStrictEqual(logPanels.viewRows().map((r) => r.message), ['a', 'b', 'c', 'd', 'e']);
+		assert.deepStrictEqual(lastOf(v.messages, 'append')!.rows.map((r) => r.message), ['e']);
+		// The editor tab's own Open in editor message is ignored.
+		await logPanels.show(URI);
+		await logPanels.receive(URI, { type: 'openInEditorRequested' });
+		assert.strictEqual(panels.length, 2);
+	});
+
+	test('CLOSE: closing the view keeps its state; reopened, it shows it again', async () => {
+		start();
+		write('level=info msg=a\nlevel=error msg=b\n');
+		await logPanels.showInView(URI);
+		const v = await resolve();
+		await logPanels.receiveView({ type: 'filterChanged', filter: { ...NO_FILTER, levels: ['error'] } });
+		v.dispose();
+		assert.strictEqual(logPanels.viewVisible(), false);
+		write('level=error msg=c\n');
+		await tick();
+		const again = await resolve();
+		const show = lastOf(again.messages, 'show')!;
+		assert.deepStrictEqual(show.rows.map((r) => r.message), ['b', 'c']);
+		assert.deepStrictEqual(show.state.filter.levels, ['error']);
+	});
+
+	test('NO_FILE: a first resolve with no active config: "Run Log" and the message, no file; a pipeline file then shows it', async () => {
+		focus(MD);
+		const v = await resolve();
+		assert.strictEqual(logPanels.viewFile(), undefined);
+		const show = lastOf(v.messages, 'show')!;
+		assert.strictEqual(show.title, 'Run Log');
+		assert.strictEqual(show.state.note, NO_RUN_LOG_MESSAGE);
+		assert.strictEqual(show.state.noFile, true);
+		assert.deepStrictEqual(show.rows, []);
+		assert.strictEqual(ranUris().length, 0, 'not seeded from the files that ran');
+		focus(URI);
+		const after = lastOf(v.messages, 'show')!;
+		assert.strictEqual(after.title, 'Local run · a.yaml');
+		assert.strictEqual(after.state.noFile, undefined);
+	});
+
+	test('UNRESOLVED: switching editors with no resolved view posts nothing and makes no store for a file that never ran; resolve then shows the current file', async () => {
+		start();
+		write('level=info msg=a\n');
+		focus(URI);
+		focus(OTHER);
+		focus(MD);
+		write('level=info msg=b\n');
+		await tick();
+		assert.deepStrictEqual(logPanels.viewPosted(), [], 'nothing posted');
+		assert.strictEqual(storeKeys().includes(OTHER.toString()), false, 'no store for b.yaml');
+		focus(URI);
+		assert.deepStrictEqual(logPanels.viewPosted(), []);
+		const v = await resolve();
+		const show = lastOf(v.messages, 'show')!;
+		assert.strictEqual(show.title, 'Local run · a.yaml');
+		assert.deepStrictEqual(show.rows.map((r) => r.message), ['a', 'b']);
+		// Resolved, a file that never ran shows the not-run state, still with no store.
+		focus(OTHER);
+		assert.deepStrictEqual(lastOf(v.messages, 'show')!.state.panelState, { kind: 'notRun', file: 'b.yaml' });
+		assert.strictEqual(storeKeys().includes(OTHER.toString()), false);
+		// Closed: the view's lines are not posted; reopened, it is shown whole.
+		focus(URI);
+		v.dispose();
+		const count = logPanels.viewPosted().length;
+		write('level=info msg=c\n');
+		await tick();
+		assert.strictEqual(logPanels.viewPosted().length, count);
+		const again = await resolve();
+		assert.deepStrictEqual(lastOf(again.messages, 'show')!.rows.map((r) => r.message), ['a', 'b', 'c']);
+	});
+
+	test('UNDETECTED: the shown file, still active, stops being a config: no note', async () => {
+		focus(URI);
+		await resolve();
+		configs.delete(URI.toString());
+		detection.fire({ uri: URI.toString(), detected: false });
+		assert.strictEqual(logPanels.viewFile()?.toString(), URI.toString());
+		assert.strictEqual(logPanels.viewStateOfView()!.followNote, null);
+		focus(MD);
+		assert.strictEqual(logPanels.viewStateOfView()!.followNote, 'Showing the last pipeline file: a.yaml');
+	});
+
+	test('GRAPH: an explicit open of a non-active file shows it until the next pipeline editor change', async () => {
+		focus(URI);
+		await resolve();
+		await logPanels.showInView(OTHER);
+		assert.strictEqual(logPanels.viewFile()?.toString(), OTHER.toString());
+		focus(MD);
+		assert.strictEqual(logPanels.viewFile()?.toString(), OTHER.toString());
+		focus(URI);
+		assert.strictEqual(logPanels.viewFile()?.toString(), URI.toString());
 	});
 });

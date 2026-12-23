@@ -9,6 +9,6 @@ import { LogsView } from './LogsView';
 
 const root = document.getElementById('root');
 if (root) {
-	// Story 75: `data-mode="local"` is a local run's log tab.
-	createRoot(root).render(<StrictMode><LogsView post={post} mode={root.dataset.mode === 'local' ? 'local' : 'cloud'} /></StrictMode>);
+	// Story 75: `data-mode="local"` is a local run's log tab. Story 80: `data-host="view"` is the Run Log view.
+	createRoot(root).render(<StrictMode><LogsView post={post} mode={root.dataset.mode === 'local' ? 'local' : 'cloud'} inView={root.dataset.host === 'view'} /></StrictMode>);
 }

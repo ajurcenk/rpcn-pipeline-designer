@@ -329,7 +329,11 @@ suite('Pipeline logs (integration, ticket 6.2)', function () {
 		};
 		const container = pkg.contributes.viewsContainers.panel?.find((c) => c.title === 'Pipeline Logs');
 		assert.ok(container, 'a container in the bottom panel');
-		assert.deepStrictEqual(pkg.contributes.views[container.id], [{ type: 'webview', id: LOGS_VIEW_ID, name: 'Pipeline Logs', contextualTitle: 'Pipeline Logs' }]);
+		// Story 80: the local Run Log view beside it.
+		assert.deepStrictEqual(pkg.contributes.views[container.id], [
+			{ type: 'webview', id: LOGS_VIEW_ID, name: 'Pipeline Logs', contextualTitle: 'Pipeline Logs' },
+			{ type: 'webview', id: 'redpandaConnect.runLogView', name: 'Run Log', contextualTitle: 'Run Log' },
+		]);
 		assert.deepStrictEqual([SET_UP_LOG_ACCESS_COMMAND, SHOW_LOGS_COMMAND, SHOW_LOGS_AROUND_ERROR_COMMAND].map((c) => pkg.contributes.commands.find((x) => x.command === c)?.title),
 			['Set up log access…', 'Show pipeline logs', 'Show logs around the error']);
 		for (const c of [SET_UP_LOG_ACCESS_COMMAND, SHOW_LOGS_AROUND_ERROR_COMMAND]) {

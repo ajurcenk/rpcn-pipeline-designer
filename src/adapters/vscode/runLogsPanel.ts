@@ -29,16 +29,27 @@
 // shows beside Show the whole run; a filter change, a new run or that button return to the whole run (a
 // secrets change keeps it). The store keeps the newest ERROR, FATAL or PANIC line of the run (`newestError`):
 // the run status bar menu's Show pipeline logs opens the tab around it, marked (`show(uri, {atError})`).
+//
+// Story 80: the **Run Log** view (`RUN_LOG_VIEW_ID`, a `WebviewView` in the bottom panel's Pipeline Logs
+// container beside the Cloud view) is one more `RunLogTab` (`viewTab`), on the same stores, with its own
+// filter, search and narrowing, and Open in editor (the file's editor tab). Its host (the view's webview) is
+// attached once VS Code resolves the view and detached when it is closed: its state stays on the tab and is
+// posted on `ready`. Show pipeline logs for a local run (the run menu, story 78's resolver) opens it
+// (`showInView`). It follows the active pipeline file: a detected config in a text editor switches it (the
+// narrowing and the mark reset, the filter stays); another text editor keeps the last file with the note
+// "Showing the last pipeline file: <name>"; no text editor (a webview, a Log: tab) changes nothing. An
+// explicit open of another file shows it until the next pipeline editor change. Its description is the file.
 
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as os from 'os';
 import { runLogLineOf, stripAnsi, type RunLogLine } from '../../core/runLogErrors';
 import {
-	aroundWindowText, filterActive, filterText, levelOfText, MINUTE_MS, NO_FILTER, NO_PANEL_STATE, parseLogsWebviewMessage, slotWindowText, type LogCounts, type LogFilter,
+	aroundWindowText, filterActive, filterText, followNoteText, levelOfText, MINUTE_MS, NO_FILTER, NO_PANEL_STATE, parseLogsWebviewMessage, slotWindowText, type LogCounts, type LogFilter,
 	type LogLevel, type LogRow, type LogsHostMessage, type LogsPanelState, type LogStrip, type LogsViewState,
 } from '../../shared/logsProtocol';
 import { localSourceLabel } from '../../shared/metricsProtocol';
+import type { DetectionChange } from './detection';
 import { errorText } from '../../shared/errorText';
 import { countText } from '../../shared/logsText';
 import { exportedMessage, exportFailedPrefix, exportFileName, localExportText } from '../logs/export';
@@ -50,6 +61,9 @@ import { RUN_COMMAND, type RunChange, type RunOutput, type RunPhase } from './ru
 
 export const SHOW_RUN_LOG_COMMAND = 'redpandaConnect.showRunLog';
 export const RUN_LOG_VIEW_TYPE = 'redpandaConnect.runLog';
+/** Story 80: the Run Log view in the bottom panel (not `RUN_LOG_VIEW_TYPE`, the editor tab's viewType). */
+export const RUN_LOG_VIEW_ID = 'redpandaConnect.runLogView';
+export const RUN_LOG_VIEW_NAME = 'Run Log';
 /** At most this many lines of a run are kept. */
 export const RUN_LOG_CAP = 10_000;
 /** New lines are posted to an open tab at most this often. */
@@ -296,11 +310,26 @@ export interface RunLogPanelsOptions {
 	readonly cap?: number;
 	readonly postMs?: number;
 	readonly now?: () => number;
+	/** Story 80: the active text editor's document URI when it changes (`undefined`: no text editor; default: VS Code's). */
+	readonly onDidChangeActiveEditor?: vscode.Event<vscode.Uri | undefined>;
+	/** Story 80: a file became (or stopped being) a detected config. */
+	readonly onDidChangeDetection?: vscode.Event<DetectionChange>;
 }
 
-/** One open tab of a file's log. */
+/** Story 80: where a tab's messages go: an editor tab's panel, or the Run Log view's webview. */
+interface RunLogHost {
+	readonly webview: vscode.Webview;
+	reveal?(): void;
+}
+
+const activeEditorChanges: vscode.Event<vscode.Uri | undefined> = (listener, thisArg, disposables) =>
+	vscode.window.onDidChangeActiveTextEditor((editor) => listener.call(thisArg, editor?.document.uri), undefined, disposables);
+
+/** One open tab of a file's log (story 80: or the Run Log view's state). */
 class RunLogTab {
 	ready = false;
+	/** Story 80: the Run Log view's "Showing the last pipeline file: <name>" (`null`: none). */
+	followNote: string | null = null;
 	filter: LogFilter = NO_FILTER;
 	compiled: CompiledFilter = compileFilter(NO_FILTER)!;
 	/** The run whose lines were posted last (another one: posted again whole). */
@@ -323,13 +352,27 @@ class RunLogTab {
 	readonly posted: LogsHostMessage[] = [];
 	readonly subscriptions: vscode.Disposable[] = [];
 
-	constructor(readonly uri: vscode.Uri, readonly panel: vscode.WebviewPanel) {}
+	/**
+	 * `host`: where messages go (`undefined`: the view is not resolved, or was closed); `panel`: an editor
+	 * tab's; `inView`: the Run Log view's state (its `uri` follows the active pipeline file).
+	 */
+	constructor(public uri: vscode.Uri, public host: RunLogHost | undefined, readonly panel?: vscode.WebviewPanel, readonly inView = false) {}
 }
 
-export class RunLogPanels implements vscode.Disposable {
+export class RunLogPanels implements vscode.Disposable, vscode.WebviewViewProvider {
 	private readonly stores = new Map<string, RunLogStore>();
 	private readonly tabs = new Map<string, RunLogTab>();
+	/** Story 80: the Run Log view's state (`undefined` until it first has a file). */
+	private viewTab: RunLogTab | undefined;
+	/** Story 80: the resolved Run Log view, and whether its page posted `ready` since it was last shown. */
+	private view: vscode.WebviewView | undefined;
+	private viewReady = false;
+	private viewSubscriptions: vscode.Disposable[] = [];
+	/** Story 80: what the view was posted while it had no file (test seam, `viewPosted`). */
+	private readonly noFilePosted: LogsHostMessage[] = [];
 	private readonly subscriptions: vscode.Disposable[] = [];
+	/** Story 80: the lines of a file that has not run (never written to). */
+	private readonly noRun: RunLogStore;
 	/** The pick shown with no active config (a test seam). */
 	ui: RunLogPanelsUi = defaultUi;
 	/** Story 79: Export…'s save dialog and messages, as the Cloud tab's (test seam). */
@@ -347,16 +390,48 @@ export class RunLogPanels implements vscode.Disposable {
 	private readonly mask = (text: string) => this.options.mask(maskSecrets(text, this.secretsSeen));
 
 	constructor(private readonly options: RunLogPanelsOptions) {
+		this.noRun = new RunLogStore(options.cap ?? RUN_LOG_CAP, options.now);
 		this.learnSecrets();
 		this.subscriptions.push(
 			this.changed,
+			this.noRun,
 			options.runs.onDidOutput(({ uri, chunk, stream }) => this.storeOf(uri).write(chunk, stream)),
 			options.runs.onDidChangeRun((change) => this.runChanged(change)),
 			...(options.onMaskChanged ? [options.onMaskChanged(() => {
 				this.learnSecrets();
 				this.tabs.forEach((tab) => this.postShow(tab));
+				if (this.viewTab && this.view) {
+					this.postShow(this.viewTab);
+				}
+			})] : []),
+			(options.onDidChangeActiveEditor ?? activeEditorChanges)((uri) => this.follow(uri)),
+			...(options.onDidChangeDetection ? [options.onDidChangeDetection((change) => {
+				// A file found (or no longer) a config while it is active: followed again.
+				const active = this.activeUri();
+				if (active?.toString() === change.uri) {
+					this.follow(active);
+				}
 			})] : []),
 		);
+	}
+
+	/** Story 80: the editor tab of `key` and the view when it shows `key`. */
+	private tabsFor(key: string): RunLogTab[] {
+		const tabs: RunLogTab[] = [];
+		const tab = this.tabs.get(key);
+		if (tab) {
+			tabs.push(tab);
+		}
+		// Story 80: the view's state is only kept up to date while the view is resolved; it is shown whole on `ready`.
+		if (this.view && this.viewTab?.uri.toString() === key) {
+			tabs.push(this.viewTab);
+		}
+		return tabs;
+	}
+
+	/** Story 80: whether `tab` is still open (an editor tab) or still the view's state. */
+	private isLive(tab: RunLogTab): boolean {
+		return tab.inView ? this.viewTab === tab && this.view !== undefined : this.tabs.get(tab.uri.toString()) === tab;
 	}
 
 	private learnSecrets(): void {
@@ -366,7 +441,10 @@ export class RunLogPanels implements vscode.Disposable {
 	}
 
 	register(): vscode.Disposable[] {
-		return [vscode.commands.registerCommand(SHOW_RUN_LOG_COMMAND, (uri?: unknown) => this.show(uri instanceof vscode.Uri ? uri : undefined))];
+		return [
+			vscode.commands.registerCommand(SHOW_RUN_LOG_COMMAND, (uri?: unknown) => this.show(uri instanceof vscode.Uri ? uri : undefined)),
+			vscode.window.registerWebviewViewProvider(RUN_LOG_VIEW_ID, this),
+		];
 	}
 
 	private runChanged(change: RunChange): void {
@@ -380,11 +458,8 @@ export class RunLogPanels implements vscode.Disposable {
 		} else if (change.phase === 'exited') {
 			store.end();
 		}
-		const tab = this.tabs.get(change.uri);
-		if (tab) {
-			// The status (and Live's dot) follow the phase.
-			this.schedule(tab, true);
-		}
+		// The status (and Live's dot) follow the phase.
+		this.tabsFor(change.uri).forEach((tab) => this.schedule(tab, true));
 	}
 
 	private storeOf(key: string): RunLogStore {
@@ -397,17 +472,26 @@ export class RunLogPanels implements vscode.Disposable {
 		return store;
 	}
 
+	/**
+	 * The file's store, or (story 80) an empty one for a file that has not run: reading a file's lines never
+	 * creates its store (the Run Log view follows files that may never run).
+	 */
+	private peek(key: string): RunLogStore {
+		return this.stores.get(key) ?? this.noRun;
+	}
+
 	private storeChanged(key: string, change: StoreChange): void {
-		const tab = this.tabs.get(key);
-		if (!tab) {
-			return;
-		}
+		this.tabsFor(key).forEach((tab) => this.storeChangedTab(tab, change));
+	}
+
+	private storeChangedTab(tab: RunLogTab, change: StoreChange): void {
+		const key = tab.uri.toString();
 		if (change.kind === 'reset') {
 			this.postShow(tab);
 			return;
 		}
 		// The dropped lines leave the counts and the strip at once (their parses are on them); the new ones go out batched.
-		const first = this.storeOf(key).firstN;
+		const first = this.peek(key).firstN;
 		const k = countBelow(tab.matched, first);
 		const droppedMatched = new Set(tab.matched.slice(0, k));
 		for (const line of change.dropped) {
@@ -446,10 +530,10 @@ export class RunLogPanels implements vscode.Disposable {
 
 	/** The lines after the last posted, as `append`, and the state. */
 	private flush(tab: RunLogTab): void {
-		if (!this.tabs.has(tab.uri.toString())) {
+		if (!this.isLive(tab)) {
 			return;
 		}
-		const store = this.storeOf(tab.uri.toString());
+		const store = this.peek(tab.uri.toString());
 		if (tab.run !== store.run) {
 			this.postShow(tab);
 			return;
@@ -494,7 +578,7 @@ export class RunLogPanels implements vscode.Disposable {
 		this.learnSecrets();
 		clearTimeout(tab.timer);
 		tab.timer = undefined;
-		const store = this.storeOf(tab.uri.toString());
+		const store = this.peek(tab.uri.toString());
 		if (tab.run !== store.run) {
 			// A new run: the whole of it.
 			tab.window = undefined;
@@ -535,7 +619,7 @@ export class RunLogPanels implements vscode.Disposable {
 	}
 
 	private viewState(tab: RunLogTab): LogsViewState {
-		const store = this.storeOf(tab.uri.toString());
+		const store = this.peek(tab.uri.toString());
 		const panelState: LogsPanelState = store.run === 0 ? { kind: 'notRun', file: path.posix.basename(tab.uri.path) } : NO_PANEL_STATE;
 		const counts: LogCounts = { levels: { ...tab.levels }, total: tab.total, matched: tab.matched.length };
 		const running = this.options.runs.phaseOf(tab.uri) === 'running';
@@ -544,6 +628,7 @@ export class RunLogPanels implements vscode.Disposable {
 			range: { kind: 'live', from, to: null }, live: running, done: !running, older: 'none', olderError: null, olderNote: null, newerDropped: 0,
 			retention: null, deployedAt: null, olderBefore: from, filter: tab.filter, counts, highlightErrors: false, focusId: tab.focusId, note: null,
 			panelState, stoppedShort: false, settingUp: false, strip: this.stripOf(tab, running), window: this.windowOf(tab),
+			...(tab.inView ? { followNote: tab.followNote } : {}),
 		};
 	}
 
@@ -572,8 +657,8 @@ export class RunLogPanels implements vscode.Disposable {
 		if (tab.posted.length > MAX_POSTED) {
 			tab.posted.splice(0, tab.posted.length - MAX_POSTED);
 		}
-		if (tab.ready) {
-			void tab.panel.webview.postMessage(message);
+		if (tab.ready && tab.host) {
+			void tab.host.webview.postMessage(message);
 		}
 	}
 
@@ -588,7 +673,7 @@ export class RunLogPanels implements vscode.Disposable {
 			const target = uri ? (uri.scheme === 'file' ? uri : undefined) : this.activeConfig();
 			if (target) {
 				this.open(target);
-				const error = options.atError ? this.storeOf(target.toString()).newestError() : undefined;
+				const error = options.atError ? this.peek(target.toString()).newestError() : undefined;
 				const tab = this.tabs.get(target.toString());
 				if (error && tab) {
 					this.around(tab, error.n);
@@ -621,16 +706,24 @@ export class RunLogPanels implements vscode.Disposable {
 		return [...this.stores.entries()].filter(([, s]) => s.run > 0).map(([key]) => vscode.Uri.parse(key));
 	}
 
+	private activeUri(): vscode.Uri | undefined {
+		return (this.options.activeUri ?? (() => vscode.window.activeTextEditor?.document.uri))();
+	}
+
+	private isPipelineFile(uri: vscode.Uri): boolean {
+		return uri.scheme === 'file' && (this.options.isConfig ?? (() => true))(uri);
+	}
+
 	private activeConfig(): vscode.Uri | undefined {
-		const active = (this.options.activeUri ?? (() => vscode.window.activeTextEditor?.document.uri))();
-		return active?.scheme === 'file' && (this.options.isConfig ?? (() => true))(active) ? active : undefined;
+		const active = this.activeUri();
+		return active && this.isPipelineFile(active) ? active : undefined;
 	}
 
 	private open(uri: vscode.Uri): void {
 		const key = uri.toString();
 		const open = this.tabs.get(key);
 		if (open) {
-			open.panel.reveal(undefined, false);
+			open.host?.reveal?.();
 			return;
 		}
 		const panel = (this.options.createWebviewPanel ?? vscode.window.createWebviewPanel)(
@@ -639,7 +732,7 @@ export class RunLogPanels implements vscode.Disposable {
 			{ viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
 			{ enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.options.extensionUri, 'dist')] },
 		);
-		const tab = new RunLogTab(uri, panel);
+		const tab = new RunLogTab(uri, { webview: panel.webview, reveal: () => panel.reveal(undefined, false) }, panel);
 		this.tabs.set(key, tab);
 		this.storeOf(key);
 		tab.subscriptions.push(
@@ -665,13 +758,53 @@ export class RunLogPanels implements vscode.Disposable {
 		this.postShow(tab);
 	}
 
-	/** A message from `uri`'s tab (a test seam too: the integration tests cannot click in it). */
+	/** A message from `uri`'s editor tab (a test seam too: the integration tests cannot click in it). */
 	async receive(uri: vscode.Uri, raw: unknown): Promise<void> {
 		const tab = this.tabs.get(uri.toString());
+		if (tab) {
+			await this.receiveTab(tab, raw);
+		}
+	}
+
+	/** Story 80: a message from the Run Log view (a test seam too). `ready` comes also before the view has a file. */
+	async receiveView(raw: unknown): Promise<void> {
 		const m = parseLogsWebviewMessage(raw);
-		if (!tab || !m) {
+		if (m?.type === 'ready') {
+			this.viewReady = true;
+			if (!this.viewTab) {
+				// No pipeline file yet: the view says how to get one (not the Cloud view's "No pipeline").
+				this.postNoFile();
+				return;
+			}
+		}
+		if (this.viewTab) {
+			await this.receiveTab(this.viewTab, raw);
+		}
+	}
+
+	/** Story 80: the Run Log view with no file: "Run Log" and `NO_RUN_LOG_MESSAGE`, no rows, no toolbar. */
+	private postNoFile(): void {
+		const message: LogsHostMessage = {
+			type: 'show', title: RUN_LOG_VIEW_NAME, rows: [], dropped: 0, cap: this.options.cap ?? RUN_LOG_CAP, status: '',
+			state: {
+				range: { kind: 'live', from: 0, to: null }, live: false, done: true, older: 'none', olderError: null, olderNote: null, newerDropped: 0,
+				retention: null, deployedAt: null, olderBefore: 0, filter: NO_FILTER, counts: { levels: { error: 0, warn: 0, info: 0, debug: 0, other: 0 }, total: 0, matched: 0 },
+				highlightErrors: false, focusId: null, note: NO_RUN_LOG_MESSAGE, panelState: NO_PANEL_STATE, stoppedShort: false, settingUp: false, strip: null,
+				window: null, followNote: null, noFile: true,
+			},
+		};
+		this.noFilePosted.push(message);
+		if (this.viewReady && this.view) {
+			void this.view.webview.postMessage(message);
+		}
+	}
+
+	private async receiveTab(tab: RunLogTab, raw: unknown): Promise<void> {
+		const m = parseLogsWebviewMessage(raw);
+		if (!m) {
 			return;
 		}
+		const uri = tab.uri;
 		try {
 			switch (m.type) {
 				case 'ready':
@@ -694,7 +827,7 @@ export class RunLogPanels implements vscode.Disposable {
 					this.chooseSlot(tab, m.from, m.to);
 					break;
 				case 'aroundRequested': {
-					const line = this.lineOf(uri, m.id);
+					const line = this.lineOf(tab, m.id);
 					if (line) {
 						this.around(tab, line.n);
 					}
@@ -706,11 +839,17 @@ export class RunLogPanels implements vscode.Disposable {
 					this.postShow(tab);
 					break;
 				case 'exportRequested':
-					await this.exportShown(uri);
+					await this.exportTab(tab);
+					break;
+				case 'openInEditorRequested':
+					// Story 80: the view's Open in editor: the file's editor tab.
+					if (tab.inView) {
+						this.open(uri);
+					}
 					break;
 				case 'copyRequested': {
-					const store = this.storeOf(uri.toString());
-					const line = this.lineOf(uri, m.id);
+					const store = this.peek(uri.toString());
+					const line = this.lineOf(tab, m.id);
 					if (line) {
 						const row = runLogRow(line, store.run, this.mask);
 						await (this.options.writeClipboard ?? ((t: string) => vscode.env.clipboard.writeText(t)))(row.json ?? row.message);
@@ -718,7 +857,7 @@ export class RunLogPanels implements vscode.Disposable {
 					break;
 				}
 				case 'runRequested':
-					if (this.storeOf(uri.toString()).run !== 0) {
+					if (this.peek(uri.toString()).run !== 0) {
 						this.options.log(`Run log: ignored Run of ${path.posix.basename(uri.path)}: it has run in this window.`);
 						break;
 					}
@@ -735,8 +874,8 @@ export class RunLogPanels implements vscode.Disposable {
 	}
 
 	/** The kept line of the current run a row id (`<run>:<n>`) names. */
-	private lineOf(uri: vscode.Uri, id: string): StoredLine | undefined {
-		const store = this.storeOf(uri.toString());
+	private lineOf(tab: RunLogTab, id: string): StoredLine | undefined {
+		const store = this.peek(tab.uri.toString());
 		const [run, n] = id.split(':').map(Number);
 		return run === store.run && Number.isInteger(n) ? store.line(n) : undefined;
 	}
@@ -754,10 +893,16 @@ export class RunLogPanels implements vscode.Disposable {
 
 	/** Story 79: the tab narrowed to the kept lines around line `n`, the filter cleared, the line marked and scrolled to. */
 	private around(tab: RunLogTab, n: number): void {
-		const store = this.storeOf(tab.uri.toString());
+		const store = this.peek(tab.uri.toString());
 		tab.filter = NO_FILTER;
 		tab.compiled = compileFilter(NO_FILTER)!;
 		tab.window = { kind: 'around', n };
+		if (tab.inView && !this.view) {
+			// Story 80: the view is not resolved: recorded only, shown whole on `ready` (this run's, so it is kept).
+			tab.focusId = `${store.run}:${n}`;
+			tab.run = store.run;
+			return;
+		}
 		// As the Cloud tab: no mark first, so the webview scrolls to the row again when it is the same one.
 		tab.focusId = null;
 		this.post(tab, { type: 'state', state: this.viewState(tab) });
@@ -772,8 +917,13 @@ export class RunLogPanels implements vscode.Disposable {
 	 */
 	async exportShown(uri: vscode.Uri): Promise<LogsExportResult> {
 		const tab = this.tabs.get(uri.toString());
-		const rows = tab ? this.shownRows(tab) : [];
-		if (!tab || rows.length === 0) {
+		return tab ? this.exportTab(tab) : { kind: 'nothing' };
+	}
+
+	private async exportTab(tab: RunLogTab): Promise<LogsExportResult> {
+		const uri = tab.uri;
+		const rows = this.shownRows(tab);
+		if (rows.length === 0) {
 			return { kind: 'nothing' };
 		}
 		const fileName = path.posix.basename(uri.path);
@@ -799,7 +949,7 @@ export class RunLogPanels implements vscode.Disposable {
 			}
 			await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(text));
 			this.options.log(this.mask(`Run log: exported ${countText(count, 'line')} of ${fileName} to ${target.scheme === 'file' ? target.fsPath : target.toString()}.`));
-			message = exportedMessage(count, this.mask(path.posix.basename(target.path)), 0, 0, this.storeOf(uri.toString()).cap, filter, 0, 'line');
+			message = exportedMessage(count, this.mask(path.posix.basename(target.path)), 0, 0, this.peek(uri.toString()).cap, filter, 0, 'line');
 		} catch (err) {
 			return failed(err);
 		}
@@ -817,7 +967,7 @@ export class RunLogPanels implements vscode.Disposable {
 
 	/** The rows `tab` shows: the kept lines that match its filter and lie inside its window, shaped and masked, oldest first. */
 	private shownRows(tab: RunLogTab): LogRow[] {
-		const store = this.storeOf(tab.uri.toString());
+		const store = this.peek(tab.uri.toString());
 		const rows: LogRow[] = [];
 		for (const line of store.kept()) {
 			const row = runLogRow(line, store.run, this.mask);
@@ -862,6 +1012,176 @@ export class RunLogPanels implements vscode.Disposable {
 		return this.stores.get(uri.toString())?.dropped ?? 0;
 	}
 
+	/**
+	 * Story 80: the Run Log view, resolved by VS Code (`<id>.focus` resolves it). Its page posts `ready`
+	 * once loaded; it is not retained while hidden (it loads again when shown). Closing it detaches the
+	 * host: the state stays on `viewTab`.
+	 */
+	resolveWebviewView(view: vscode.WebviewView): void {
+		this.viewSubscriptions.forEach((s) => s.dispose());
+		this.view = view;
+		this.viewReady = false;
+		view.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.options.extensionUri, 'dist')] };
+		view.webview.html = webviewHtml(view.webview, this.options.extensionUri, 'logs', RUN_LOG_VIEW_NAME, { mode: 'local', host: 'view' });
+		this.viewSubscriptions = [
+			view.webview.onDidReceiveMessage((raw: unknown) => this.receiveView(raw)),
+			view.onDidChangeVisibility(() => {
+				if (!view.visible) {
+					// Not retained while hidden: the page loads again (and posts `ready`) when shown.
+					this.viewReady = false;
+					if (this.viewTab) {
+						this.viewTab.ready = false;
+					}
+				}
+			}),
+			view.onDidDispose(() => {
+				if (this.view === view) {
+					this.view = undefined;
+					this.viewReady = false;
+					this.viewSubscriptions.forEach((s) => s.dispose());
+					this.viewSubscriptions = [];
+					if (this.viewTab) {
+						// Closed: the state stays for the next open (shown whole on its `ready`).
+						clearTimeout(this.viewTab.timer);
+						this.viewTab.timer = undefined;
+						this.viewTab.host = undefined;
+						this.viewTab.ready = false;
+					}
+				}
+			}),
+		];
+		const tab = this.viewTab ?? (this.activeConfig() ? this.viewOn(this.activeConfig()!) : undefined);
+		if (tab) {
+			tab.host = { webview: view.webview };
+			tab.ready = false;
+			// Not kept up to date while unresolved or closed: shaped whole now (sent on `ready`).
+			this.postShow(tab);
+		}
+		this.updateViewDescription();
+	}
+
+	/**
+	 * Story 80: Show pipeline logs for a local run: `uri` (default: the active config, else the view's file)
+	 * in the Run Log view, focused; `atError` (the run menu): around the run's newest ERROR, FATAL or PANIC
+	 * line, marked, when one is kept. Works with the view hidden or not yet resolved (posted on `ready`).
+	 */
+	async showInView(uri?: vscode.Uri, options: { readonly atError?: boolean } = {}): Promise<void> {
+		try {
+			const target = uri ? (uri.scheme === 'file' ? uri : undefined) : this.activeConfig() ?? this.viewTab?.uri;
+			if (!target) {
+				(this.options.showInformationMessage ?? ((m: string) => { void vscode.window.showInformationMessage(m); }))(NO_RUN_LOG_MESSAGE);
+				return;
+			}
+			const tab = this.viewOn(target);
+			const error = options.atError ? this.peek(target.toString()).newestError() : undefined;
+			if (error) {
+				this.around(tab, error.n);
+			}
+			this.options.log(`Run log: showing ${path.posix.basename(target.path)} in the ${RUN_LOG_VIEW_NAME} view.`);
+			await (this.options.executeCommand ?? ((c: string, ...a: unknown[]) => vscode.commands.executeCommand(c, ...a)))(`${RUN_LOG_VIEW_ID}.focus`);
+		} catch (err) {
+			this.options.log(`Show log failed: ${this.mask(errorText(err))}`);
+		}
+	}
+
+	/**
+	 * Story 80: the view on `uri`: another file resets the narrowing and the mark (the filter stays) and is
+	 * posted whole; the follow note is cleared.
+	 */
+	private viewOn(uri: vscode.Uri): RunLogTab {
+		const key = uri.toString();
+		let tab = this.viewTab;
+		if (!tab) {
+			tab = new RunLogTab(uri, this.view ? { webview: this.view.webview } : undefined, undefined, true);
+			tab.ready = this.viewReady;
+			this.viewTab = tab;
+		} else if (tab.uri.toString() !== key) {
+			clearTimeout(tab.timer);
+			tab.timer = undefined;
+			tab.uri = uri;
+			tab.window = undefined;
+			tab.focusId = null;
+			// Posted whole below (another file's lines).
+			tab.run = -1;
+		} else {
+			if (tab.followNote !== null) {
+				tab.followNote = null;
+				this.postViewState(tab);
+			}
+			return tab;
+		}
+		tab.followNote = null;
+		this.updateViewDescription();
+		if (this.view) {
+			this.postShow(tab);
+		}
+		return tab;
+	}
+
+	/** Story 80: the view's state again (a note changed); nothing while the view is not resolved (posted on `ready`). */
+	private postViewState(tab: RunLogTab): void {
+		if (this.view) {
+			this.post(tab, { type: 'state', state: this.viewState(tab) });
+		}
+		this.changed.fire(tab.uri.toString());
+	}
+
+	/**
+	 * Story 80: the active text editor changed: a pipeline file switches the view; another text editor keeps
+	 * the last file, with the note; no text editor (`undefined`: a webview, a Log: tab) changes nothing.
+	 */
+	private follow(uri: vscode.Uri | undefined): void {
+		if (!uri) {
+			return;
+		}
+		if (this.isPipelineFile(uri)) {
+			this.viewOn(uri);
+			return;
+		}
+		const tab = this.viewTab;
+		// The shown file itself no longer detected (while active): no note, it is not "the last" file.
+		if (!tab || tab.uri.toString() === uri.toString()) {
+			return;
+		}
+		const note = followNoteText(path.posix.basename(tab.uri.path));
+		if (tab.followNote !== note) {
+			tab.followNote = note;
+			this.postViewState(tab);
+		}
+	}
+
+	private updateViewDescription(): void {
+		if (this.view) {
+			this.view.description = this.viewTab ? path.posix.basename(this.viewTab.uri.path) : undefined;
+		}
+	}
+
+	/** Story 80 test seams: the view's file, its posted messages, the rows it shows, its state, whether it is visible. */
+	viewFile(): vscode.Uri | undefined {
+		return this.viewTab?.uri;
+	}
+
+	viewPosted(): readonly LogsHostMessage[] {
+		return this.viewTab?.posted ?? this.noFilePosted;
+	}
+
+	viewRows(): readonly LogRow[] {
+		return this.viewTab ? this.shownRows(this.viewTab) : [];
+	}
+
+	viewStateOfView(): LogsViewState | undefined {
+		return this.viewTab ? this.viewState(this.viewTab) : undefined;
+	}
+
+	viewVisible(): boolean {
+		return this.view?.visible ?? false;
+	}
+
+	/** The view's description (the file name; `undefined`: unresolved or no file). */
+	viewDescription(): string | undefined {
+		return this.view?.description;
+	}
+
 	/** The tab's panel (closing it, in tests). */
 	panelOf(uri: vscode.Uri): vscode.WebviewPanel | undefined {
 		return this.tabs.get(uri.toString())?.panel;
@@ -871,9 +1191,15 @@ export class RunLogPanels implements vscode.Disposable {
 		for (const tab of this.tabs.values()) {
 			clearTimeout(tab.timer);
 			tab.subscriptions.forEach((s) => s.dispose());
-			tab.panel.dispose();
+			tab.panel?.dispose();
 		}
 		this.tabs.clear();
+		if (this.viewTab) {
+			clearTimeout(this.viewTab.timer);
+			this.viewTab = undefined;
+		}
+		this.viewSubscriptions.splice(0).forEach((s) => s.dispose());
+		this.view = undefined;
 		this.subscriptions.splice(0).forEach((s) => s.dispose());
 		this.stores.clear();
 	}

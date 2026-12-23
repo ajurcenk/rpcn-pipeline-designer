@@ -860,7 +860,22 @@ export interface LogsViewState {
 	 * the header names it beside Show the whole run. Absent or `null`: the whole run.
 	 */
 	readonly window?: LogsWindow | null;
+	/**
+	 * Story 80 (the Run Log view): the view follows the active pipeline file; with another text editor active
+	 * it keeps the last one and says so ("Showing the last pipeline file: <name>"). Absent or `null`: no note.
+	 */
+	readonly followNote?: string | null;
+	/** Story 80: the Run Log view has no pipeline file yet: only its title and `note` (no toolbar, no list). */
+	readonly noFile?: boolean;
 }
+
+/** Story 80: the Run Log view's note while another text editor is active. */
+export function followNoteText(file: string): string {
+	return `Showing the last pipeline file: ${file}`;
+}
+
+/** Story 80: the Run Log view's button that opens the file's editor tab. */
+export const OPEN_IN_EDITOR_TEXT = 'Open in editor';
 
 /** Story 79: what a narrowed local tab shows: a strip bar's window, or the lines around one. */
 export interface LogsWindow {
@@ -947,7 +962,9 @@ export type LogsWebviewMessage =
 	/** Story 75: the not-run state's Run <file>. */
 	| { readonly type: 'runRequested' }
 	/** Story 79: a narrowed local tab's Show the whole run. */
-	| { readonly type: 'wholeRunRequested' };
+	| { readonly type: 'wholeRunRequested' }
+	/** Story 80: the Run Log view's Open in editor: the file's editor tab opens. */
+	| { readonly type: 'openInEditorRequested' };
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -1044,6 +1061,8 @@ function isState(v: unknown): v is LogsViewState {
 		&& isPanelState(v.panelState) && typeof v.stoppedShort === 'boolean' && typeof v.settingUp === 'boolean'
 		&& (v.strip === null || isStrip(v.strip))
 		&& (v.window === undefined || v.window === null || (isObject(v.window) && (v.window.kind === 'slot' || v.window.kind === 'around') && isText(v.window.label)))
+		&& (v.followNote === undefined || v.followNote === null || typeof v.followNote === 'string')
+		&& (v.noFile === undefined || typeof v.noFile === 'boolean')
 		&& (v.leftOutHere === undefined || (Array.isArray(v.leftOutHere) && v.leftOutHere.every((g) => isObject(g) && typeof g.before === 'string' && isCount(g.count) && g.count > 0)));
 }
 
@@ -1088,6 +1107,7 @@ export function parseLogsWebviewMessage(v: unknown): LogsWebviewMessage | undefi
 		case 'exportRequested':
 		case 'runRequested':
 		case 'wholeRunRequested':
+		case 'openInEditorRequested':
 			return { type: v.type };
 		case 'liveToggled':
 			return typeof v.live === 'boolean' ? { type: 'liveToggled', live: v.live } : undefined;
