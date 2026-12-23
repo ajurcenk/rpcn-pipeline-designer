@@ -3,7 +3,7 @@ title: 'AssistantView is split along its concerns'
 type: 'refactor'
 ticket: '81'
 created: '2026-12-22'
-status: 'built'
+status: done
 baseline_revision: '58f9520e209924a829e2454132a8a5c8afcab184'
 route: 'full'
 route_source: 'auto'
