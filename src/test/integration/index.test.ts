@@ -30,6 +30,11 @@ import './suites/98a-run-log';
 import './suites/99-metrics-access';
 import './suites/99b-cloud-metrics';
 import './suites/99c-assistant';
+import './suites/99d-assistant-design';
+import './suites/99e-assistant-test';
+import './suites/99f-assistant-existing';
+import './suites/99g-assistant-runtime';
+import './suites/99h-assistant-sdk';
 
 // Root hook (ticket 3.10): auto-open defaults to on, and the suites open detected YAML, so every
 // suite runs with it off; the 3.10 tests turn it on. A setting write does not activate the extension.
