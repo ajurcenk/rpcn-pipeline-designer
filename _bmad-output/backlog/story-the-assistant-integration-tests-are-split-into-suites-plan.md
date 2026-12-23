@@ -3,7 +3,7 @@ title: 'The assistant integration tests are split into suites'
 type: 'refactor'
 ticket: '82'
 created: '2026-12-22'
-status: 'built'
+status: done
 baseline_revision: '071af8ef4651c26485bc359a14ad3779a3166a74'
 route: 'full'
 route_source: 'auto'
