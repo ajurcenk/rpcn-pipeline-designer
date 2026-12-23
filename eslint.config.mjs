@@ -142,4 +142,14 @@ export default [{
             message: "AD-26: src/adapters/assistant (the host port, its adapter and rules) must not import the vscode API.",
         }, yamlImport] }],
     },
+}, {
+    // Story 81: the view's modules reach the view only through ViewContext, never by importing assistantView.ts
+    // (repeats the adapters' YAML rule, which this block's no-restricted-imports replaces).
+    files: ["src/adapters/vscode/assistantView/**/*.ts"],
+    rules: {
+        "no-restricted-imports": ["error", { patterns: [{
+            regex: "^\\.\\./assistantView$",
+            message: "Story 81: a module of assistantView/ must not import assistantView.ts (use ViewContext).",
+        }, yamlImport] }],
+    },
 }, ...sharedBlocks, ...webviewBlocks];

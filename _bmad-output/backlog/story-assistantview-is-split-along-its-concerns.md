@@ -16,7 +16,7 @@ estimate: ""
 
 ## Description
 
-`src/adapters/vscode/assistantView.ts` is one class of about 2,800 lines and 94 methods holding at least 12 concerns: the attachment, access and runtime gating, the stage strip, turn and transcript state, run orchestration, host-event mapping, approvals and session keys, session files, Keep/Undo and diffs, note and report reading, design links and the graph, and masking (epic 8 retrospective A2, AI-8). Each epic 8 story and stories 72 and 79 added a slice to it. When this is done, `AssistantView` is a thin `WebviewViewProvider` that wires focused modules, each owning one concern with its own state, and no behavior changes.
+`src/adapters/vscode/assistantView.ts` is one class of about 2,800 lines and 94 methods holding at least 12 concerns: the attachment, access and runtime gating, the stage strip, turn and transcript state, run orchestration, host-event mapping, approvals and session keys, session files, Keep/Undo and diffs, note and report reading, design links and the graph, and masking (epic 8 retrospective A2, AI-8). Each epic 8 story and stories 72 and 79 added a slice to it. When this is done, focused modules under `src/adapters/vscode/assistantView/` each own one concern with its own state; `AssistantView` keeps the `WebviewViewProvider`, the messaging, the wiring and, until story 83, the run core and host events; and no behavior changes.
 
 ## Acceptance Criteria
 
@@ -27,7 +27,7 @@ estimate: ""
 2. **Focused modules**
    **Given** the split
    **When** a developer opens the assistant's view code
-   **Then** run orchestration, host-event mapping, approvals and session keys, Keep/Undo and diffs, and the stage strip each live in their own module under `src/adapters/vscode/assistant/` (or beside `assistantView.ts`), and `AssistantView` keeps only the provider, the webview messaging and the wiring; no module imports another's private state
+   **Then** the pure helpers and types, gating (access, runtime, skills), the turn render, the stage strip, approvals and session keys, Keep/Undo and diffs, the attachment and the turn actions each live in their own module under `src/adapters/vscode/assistantView/`; `AssistantView` keeps the provider, the webview messaging, the wiring, and (for now) the run core and host-event mapping; no module imports another's private state, and none imports `assistantView.ts`
 3. **The public surface stays**
    **Given** `extension.ts` and the test API
    **When** they use `AssistantView`
@@ -50,4 +50,5 @@ estimate: ""
 ## Notes
 
 - Decision (the user, 2026-12-22): AI-8 is filed as two stories, this one for `AssistantView` and story 82 for its test suite; this one first.
-- Assumption: the module boundaries follow the retrospective's concern list; the plan settles the exact cut from the code.
+- Decision (the user, 2026-12-22): the run core and host-event mapping (`run`, `runClaimed`, `event`, about 650 lines touching about 20 fields) stay in `AssistantView` for this story; moving them is backlog story 83.
+- Decision (the user, 2026-12-22): the modules live in `src/adapters/vscode/assistantView/`, so they are not confused with the vscode-free `src/adapters/assistant/`.
