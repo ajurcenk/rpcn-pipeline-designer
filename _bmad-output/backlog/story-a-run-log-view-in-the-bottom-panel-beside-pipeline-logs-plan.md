@@ -3,7 +3,7 @@ title: 'A Run Log view in the bottom panel, beside Pipeline Logs'
 type: 'feature'
 ticket: '80'
 created: '2026-12-23'
-status: 'built'
+status: done
 baseline_revision: 'b7673fe0248b2db31de4cb35da0318171d440cf6'
 route: 'full'
 route_source: 'auto'
