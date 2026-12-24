@@ -1,5 +1,9 @@
 import * as assert from 'assert';
-import { isSkippedEdit, changePipelineText, fixFromReportText, testFileOfPipelineText, unitTestsPipelineText, describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { hasExplainSkill, offeredSkills, RPCN_SKILLS } from '../../../adapters/assistant/host';
+import { boundaryContextFor, isSkippedEdit, changePipelineText, fixFromReportText, testFileOfPipelineText, unitTestsPipelineText, describePipelineText, explainPipelineText, idleTimeoutText, loadSdk, PREFER_TOOLS_RULE, promptFor, tmpDirRule } from '../../../adapters/assistant/agentSdkHost';
 
 // Story 8.1 review: the SDK import (a failed one is tried again, review 16) and the idle timeout's text (review 8).
 suite('assistant SDK adapter (story 8.1)', () => {
@@ -67,6 +71,43 @@ suite('assistant SDK adapter (story 8.1)', () => {
 		assert.strictEqual(promptFor({ skill: 'rpcn-design', mode: 'describe', prompt: 'The DLQ is intended.', pipeline: 'flows/a.yaml', sessionId: 's1' }), `${lead}\n\nThe DLQ is intended.`);
 		// A test run with a pipeline is still a test (mode first).
 		assert.ok(promptFor({ skill: 'rpcn-test', prompt: '', pipeline: 'a.yaml' }).endsWith('Test the pipeline `a.yaml`.'));
+	});
+
+	test('story 86: an ask prompt names rpcn-explain, then the question as typed: no pipeline named, no temporary files rule', () => {
+		const ask = promptFor({ skill: 'rpcn-explain', mode: 'ask', prompt: 'how does the redpanda cache update its topic?' }, '/t');
+		assert.strictEqual(ask, `Use the rpcn-explain skill (rpcn-skills:rpcn-explain) for this request. ${PREFER_TOOLS_RULE}\n\nhow does the redpanda cache update its topic?`);
+		assert.ok(!ask.includes('/t'), 'no TMPDIR rule');
+		// ASK_ATTACHED: even a request that carried a pipeline would not name it (the runner sends none).
+		const attached = promptFor({ skill: 'rpcn-explain', mode: 'ask', prompt: 'which cache survives a restart?', pipeline: 'flows/a.yaml' }, '/t');
+		assert.ok(!attached.includes('flows/a.yaml') && !attached.includes('Explain the pipeline') && attached.endsWith('\n\nwhich cache survives a restart?'), attached);
+		// Nor does it reach the rules' context: no pipeline, no pipeline file; the mode and the skill do.
+		const config = { workspace: '/ws', skillsDir: '/skills', storageDir: '/storage' };
+		const ctx = boundaryContextFor({ skill: 'rpcn-explain', mode: 'ask', prompt: 'x', pipeline: 'flows/a.yaml' }, config);
+		assert.deepStrictEqual([ctx.pipeline, ctx.pipelineFile, ctx.mode, ctx.skill], [undefined, undefined, 'ask', 'rpcn-explain']);
+		const explain = boundaryContextFor({ mode: 'explain', prompt: 'x', pipeline: 'flows/a.yaml' }, config);
+		assert.deepStrictEqual([explain.pipeline, explain.pipelineFile, explain.skill], ['a', '/ws/flows/a.yaml', undefined], 'explain keeps its pipeline');
+	});
+
+	test('story 86: rpcn-explain is offered when the copy has it, never required', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpcn-offered-'));
+		try {
+			assert.deepStrictEqual(offeredSkills(dir), [...RPCN_SKILLS]);
+			assert.strictEqual(hasExplainSkill(dir), false);
+			fs.mkdirSync(path.join(dir, 'skills', 'rpcn-explain', 'SKILL.md'), { recursive: true });
+			assert.strictEqual(hasExplainSkill(dir), false, 'a folder named SKILL.md is not the skill');
+			fs.rmSync(path.join(dir, 'skills', 'rpcn-explain', 'SKILL.md'), { recursive: true });
+			fs.writeFileSync(path.join(dir, 'skills', 'rpcn-explain', 'SKILL.md'), '---\nname: rpcn-explain\n---\n');
+			// SKILL.md with no scripts/rpcn_check.py (which an ask run uses): not the skill.
+			assert.strictEqual(hasExplainSkill(dir), false, 'no script');
+			assert.deepStrictEqual(offeredSkills(dir), [...RPCN_SKILLS]);
+			fs.mkdirSync(path.join(dir, 'skills', 'rpcn-explain', 'scripts'));
+			fs.writeFileSync(path.join(dir, 'skills', 'rpcn-explain', 'scripts', 'rpcn_check.py'), 'print("ok")\n');
+			assert.strictEqual(hasExplainSkill(dir), true);
+			assert.deepStrictEqual(offeredSkills(dir), ['rpcn-design', 'rpcn-author', 'rpcn-test', 'rpcn-explain']);
+			assert.deepStrictEqual([...RPCN_SKILLS], ['rpcn-design', 'rpcn-author', 'rpcn-test'], 'the required list stays the three');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('story 14: a change prompt names rpcn-author, its TMPDIR rule, and leads with change mode\'s trigger on every request, then the request', () => {

@@ -1,7 +1,8 @@
 // The first `AssistantHost` adapter (AD-26, story 8.1): the Claude Agent SDK, embedded in the extension
 // host, ported from spike 65 (`scripts/spike/assistant-host/src/extension.ts`). One `query()` per run:
 //   - `model`, and `env` built whole (`env.ts`: the base URL and the key only there);
-//   - the bundled `rpcn-skills` copy as a local plugin, `skills` limited to the RPCN skills;
+//   - the bundled `rpcn-skills` copy as a local plugin, `skills` limited to the RPCN skills (story 86: rpcn-explain
+//     among them only in an `ask` run, when the copy has it, `offeredSkills`);
 //   - `settingSources: []` (the user's own Claude configuration is not loaded);
 //   - story 6: the session kept (`persistSession`, its transcript under the agent's `CLAUDE_CONFIG_DIR`),
 //     reported as a `session` event from the init message; a request with `sessionId` resumes it, and a
@@ -24,7 +25,8 @@
 //   - story 13: a request with `mode` runs on an attached pipeline: `describe` (rpcn-design's describe mode,
 //     "Describe the pipeline `<file>`: …") or `explain` (no skill named; the rules deny every write); story 14:
 //     `change` (rpcn-author's change mode, "Change the pipeline `<file>`: …"): an Edit that asks carries its hunk
-//     (`edit`, the diff card), and a skipped one is denied with "The user skipped this edit.";
+//     (`edit`, the diff card), and a skipped one is denied with "The user skipped this edit."; story 86: `ask`
+//     (`/ask`, rpcn-explain named, the question as typed; no pipeline; the rules' read-only, offline `ask` mode);
 //   - story 9: a `/test` request names its pipeline (`Test the pipeline \`<file>\`.`); the agent's `TMPDIR` is
 //     its own folder in the extension's storage, emptied as each run starts, where writes need no card;
 //   - a refusal by the endpoint (401, 403), which Claude Code retries for about three minutes, ends the
@@ -44,7 +46,7 @@ import type { CanUseTool, HookCallback, Options, PermissionResult } from '@anthr
 import { agentFolders, agentTmpDir, buildAgentEnv, resetAgentTmp } from './env';
 import { isNoConversation, NEW_SESSION_TEXT, resultEventOf, retryOf, StreamMapper } from './events';
 import {
-	editOf, RPCN_SKILLS, questionsOf, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
+	editOf, offeredSkills, questionsOf, RPCN_SKILLS, type ApprovalDecision, type AssistantAnswers, type AssistantEvent, type AssistantHost, type AssistantHostConfig, type AssistantListener, type AssistantRequest,
 } from './host';
 import { isExecutable } from './runtime';
 import { callFeatureTool, FEATURE_TOOLS, type FeatureToolContext } from './featureTools';
@@ -198,11 +200,13 @@ export function explainPipelineText(pipeline: string): string {
  * `report`, "Apply the test report `<report>` …", `fixFromReportText`).
  * Epic 9, story 2: `unitTests` (`/unittests`) leads with "Write and run the `rpk connect test` unit tests of the pipeline `<file>` …"
  * in place of the Test line, with the same temporary files rule.
+ * Story 86: `ask` (`/ask`) names rpcn-explain, then the question as typed: no lead (never a pipeline), no temporary files rule.
  */
 export function promptFor(request: AssistantRequest, tmpDir?: string): string {
 	const pipeline = request.pipeline ?? '';
 	// Story 13: a describe follow-up (a resumed session) sends the user's text after the skill line, with no lead again.
-	const lead = request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
+	const lead = request.mode === 'ask' ? undefined
+		: request.mode === 'describe' ? (request.sessionId === undefined ? describePipelineText(pipeline) : undefined)
 		: request.mode === 'explain' ? explainPipelineText(pipeline)
 			: request.mode === 'change' ? (request.report !== undefined ? fixFromReportText(pipeline, request.report, request.reportItem) : changePipelineText(pipeline))
 			: request.pipeline !== undefined ? (request.unitTests === true ? unitTestsPipelineText(request.pipeline) : testPipelineText(request.pipeline)) : request.note !== undefined ? buildFromNoteText(request.note) : undefined;
@@ -230,6 +234,27 @@ function errorMessage(err: unknown): string {
 		return err.message || err.name;
 	}
 	return String(err);
+}
+
+/**
+ * The rules' context of one request (story 86: an ask run carries no pipeline, whatever the request holds).
+ */
+export function boundaryContextFor(request: AssistantRequest, config: Pick<AssistantHostConfig, 'workspace' | 'skillsDir' | 'storageDir'>): BoundaryContext {
+	// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as their first write lands).
+	// Story 9: a test's, its pipeline file's name; the agent's own temporary folder.
+	const pipeline = request.pipeline !== undefined ? path.basename(request.pipeline).replace(/\.ya?ml$/, '')
+		: request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
+	// Story 13: a describe or explain run on an attached pipeline (its file, for the describe rules).
+	const ctx: BoundaryContext = {
+		workspace: config.workspace, skillsDir: config.skillsDir, ...(request.skill !== undefined && request.mode !== 'explain' ? { skill: request.skill } : {}),
+		agentConfigDir: agentFolders(config.storageDir).CLAUDE_CONFIG_DIR,
+		...(pipeline && request.mode !== 'ask' ? { pipeline } : {}), createdFiles: new Set<string>(), agentTmpDir: agentTmpDir(config.storageDir),
+		...(request.mode ? { mode: request.mode } : {}),
+		...(request.mode && request.mode !== 'ask' && request.pipeline !== undefined ? { pipelineFile: path.resolve(config.workspace, request.pipeline) } : {}),
+		// Story 72: a fix's report, never written by the run.
+		...(request.mode === 'change' && request.report !== undefined ? { report: path.resolve(config.workspace, request.report) } : {}),
+	};
+	return ctx;
 }
 
 export class AgentSdkHost implements AssistantHost {
@@ -263,20 +288,7 @@ export class AgentSdkHost implements AssistantHost {
 			}
 			listener(event);
 		};
-		// Story 8.7: a build's pipeline (its note's name), and the files the run creates (filled as their first write lands).
-		// Story 9: a test's, its pipeline file's name; the agent's own temporary folder.
-		const pipeline = request.pipeline !== undefined ? path.basename(request.pipeline).replace(/\.ya?ml$/, '')
-			: request.note !== undefined ? path.basename(request.note).replace(/\.design\.md$/, '') : undefined;
-		// Story 13: a describe or explain run on an attached pipeline (its file, for the describe rules).
-		const ctx: BoundaryContext = {
-			workspace: this.config.workspace, skillsDir: this.config.skillsDir, ...(request.skill !== undefined && request.mode !== 'explain' ? { skill: request.skill } : {}),
-			agentConfigDir: agentFolders(this.config.storageDir).CLAUDE_CONFIG_DIR,
-			...(pipeline ? { pipeline } : {}), createdFiles: new Set<string>(), agentTmpDir: agentTmpDir(this.config.storageDir),
-			...(request.mode ? { mode: request.mode } : {}),
-			...(request.mode && request.pipeline !== undefined ? { pipelineFile: path.resolve(this.config.workspace, request.pipeline) } : {}),
-			// Story 72: a fix's report, never written by the run.
-			...(request.mode === 'change' && request.report !== undefined ? { report: path.resolve(this.config.workspace, request.report) } : {}),
-		};
+		const ctx = boundaryContextFor(request, this.config);
 		const idleMs = this.config.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
 		this.onIdle = () => {
 			emit({ type: 'error', message: idleTimeoutText(idleMs) });
@@ -600,7 +612,8 @@ export class AgentSdkHost implements AssistantHost {
 			env,
 			cwd: this.config.workspace,
 			plugins: [{ type: 'local', path: this.config.skillsDir }],
-			skills: [...RPCN_SKILLS],
+			// Story 86: rpcn-explain only in an ask run (no other run routes to it on its own).
+			skills: ctx.mode === 'ask' ? offeredSkills(this.config.skillsDir) : [...RPCN_SKILLS],
 			settingSources: [],
 			// Story 6: the session is kept (under `CLAUDE_CONFIG_DIR`, the extension's storage), so a follow-up resumes it.
 			persistSession: true,

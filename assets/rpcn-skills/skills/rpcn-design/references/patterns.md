@@ -21,9 +21,10 @@ Name a field (such as `max_retries`, `batching.count`, `max_in_flight`)
 only when Step 4's `fields` output for that component lists it; otherwise
 state the value as intent ("retried 3 times", "in batches of 100").
 Describe each failure target as intent: where the message goes. State no
-behaviour beyond an entry's Basis: one the design relies on that no Basis,
-`caches.md` entry or `fields` output settles is an open decision naming
-rpcn-explain (`questions.md`, "A component question nothing settles").
+behaviour beyond an entry's Basis. An outcome an entry's Note and Basis
+settle is no question. One the request states or relies on that no `list`
+or `fields` output, `caches.md` entry or `patterns.md` entry's Note and
+Basis settles is an open decision naming rpcn-explain (`questions.md`, "A component question nothing settles").
 Building the chain is rpcn-author's job.
 
 ## 1. DLQ for failed writes

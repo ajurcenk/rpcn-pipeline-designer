@@ -9,11 +9,11 @@ import * as vscode from 'vscode';
 import { PENDING_SCHEME } from '../../../adapters/vscode/assistantView';
 import {
 	editHeaderText, hunkNotFoundText, NO_ATTACHMENT_CHANGE_HINT, PIPELINE_EXISTS_BUILD_HINT, skippedEditsText, UPDATE_NOTE_LABEL, updateNoteRequest, ASK_ASSISTANT_COMMAND, ASK_ASSISTANT_LABEL,
-	ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, PIPELINE_OUTSIDE_HINT, existingNoteChoice, NO_NOTE_BUILD_HINT,
+	NO_EXPLAIN_SKILL_TEXT, ATTACHMENT_GONE_HINT, ATTACHMENT_OUTSIDE_HINT, notPipelineText, SAVE_FIRST_TEXT, PIPELINE_OUTSIDE_HINT, existingNoteChoice, NO_NOTE_BUILD_HINT,
 } from '../../../shared/assistantProtocol';
 import { promptFor } from '../../../adapters/assistant/agentSdkHost';
 import {
-	CHANGE_DEVIATION, CHANGE_HUNKS, CHANGE_PIPELINE, changeScript, authorScript, describeScript, explainScript, HAND_WRITTEN_PIPELINE, EXISTING_NOTE_QUESTION, FAIL_CHANGES, FakeAssistantHosts,
+	ASK_OFFLINE_REPLY, ASK_REPLY, askScript, CHANGE_DEVIATION, CHANGE_HUNKS, CHANGE_PIPELINE, changeScript, authorScript, describeScript, explainScript, HAND_WRITTEN_PIPELINE, EXISTING_NOTE_QUESTION, FAIL_CHANGES, FakeAssistantHosts,
 	happyScript, lintRound, readyNote, reply, RUN_2_QUESTIONS, step, stepDone, testReport, type FakeAssistantStep,
 } from '../../helpers/fakeAssistantHost';
 import { EXTENSION_ID, waitFor } from '../helpers';
@@ -23,8 +23,117 @@ suite('RPCN AI assistant (integration, story 8.1) · existing pipelines', functi
 	this.timeout(120_000);
 	const h = useAssistantSuite();
 	const {
-		api, assistant, view, state, turn, infos, warnings, cards, startRun, answerPicks,
+		api, assistant, view, state, turn, infos, warnings, cards, startRun, answerPicks, setSkillsPath, localSkills,
 	} = h;
+
+	// Story 86: `/ask <question>` runs rpcn-explain (the host's `ask` mode) on the question as typed, never on the attachment.
+	suite('component questions (story 86)', () => {
+		const QUESTION = 'how does the redpanda cache update its topic?';
+		const hostsFor = async (script = askScript()) => {
+			const hosts = new FakeAssistantHosts(script);
+			assistant().setHostFactory(hosts.factory);
+			await assistant().setAccessForTest({ key: KEY });
+			return hosts;
+		};
+
+		test('ASK (fake host): /ask with nothing attached: an rpcn-explain run in ask mode; the header names rpcn-explain; the prompt names it and the question', async () => {
+			const hosts = await hostsFor();
+			assert.strictEqual(await view().run(`/ask ${QUESTION}`), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.mode, request.pipeline, request.note, request.prompt], ['rpcn-explain', 'ask', undefined, undefined, QUESTION]);
+			const prompt = promptFor(request);
+			assert.ok(prompt.startsWith('Use the rpcn-explain skill (rpcn-skills:rpcn-explain)') && prompt.endsWith(`\n\n${QUESTION}`), prompt);
+			assert.deepStrictEqual([turn().command, turn().skill, turn().mode, turn().text], ['ask', 'rpcn-explain', undefined, `/ask ${QUESTION}`]);
+			// LABELS: the reply as the skill wrote it (its labels and its issue block untouched); nothing written.
+			assert.strictEqual(turn().reply, ASK_REPLY.trim());
+			assert.deepStrictEqual(turn().files, []);
+			assert.strictEqual(turn().note, null);
+			assert.ok(api().outputLines().includes(`Assistant: an ask run started (rpcn-explain, ${state().model}, the bundled skills).`), 'logged');
+			// ASK_EMPTY: /ask alone starts nothing.
+			const before = view().runsStarted;
+			assert.strictEqual(await view().run('/ask'), 'empty');
+			assert.strictEqual(await view().run('/ask   '), 'empty');
+			assert.strictEqual(view().runsStarted, before);
+		});
+
+		test('ASK_ATTACHED (fake host): /ask with a pipeline attached: the same run; the request and the prompt name no pipeline; the attachment stays', async () => {
+			fs.mkdirSync(path.join(h.ws, 'flows'), { recursive: true });
+			fs.writeFileSync(path.join(h.ws, 'flows', 'a.yaml'), HAND_WRITTEN_PIPELINE);
+			const hosts = await hostsFor();
+			await view().askAbout(vscode.Uri.file(path.join(h.ws, 'flows', 'a.yaml')));
+			assert.deepStrictEqual(state().attachment, { file: 'flows/a.yaml', name: 'a.yaml', hint: null });
+			assert.strictEqual(await view().run(`/ask ${QUESTION}`), 'done', JSON.stringify(state()));
+			const request = hosts.last!.requests[0];
+			assert.deepStrictEqual([request.skill, request.mode, request.pipeline, request.prompt], ['rpcn-explain', 'ask', undefined, QUESTION]);
+			const prompt = promptFor(request);
+			assert.ok(!prompt.includes('a.yaml') && !prompt.includes('Explain the pipeline'), prompt);
+			assert.deepStrictEqual([turn().skill, turn().mode], ['rpcn-explain', undefined]);
+			assert.deepStrictEqual(state().attachment, { file: 'flows/a.yaml', name: 'a.yaml', hint: null }, 'the attachment chip stays');
+			// A plain message still explains the attachment.
+			hosts.script = explainScript({ dir: 'flows', workspace: h.ws });
+			assert.strictEqual(await view().run('What does it batch?'), 'done');
+			assert.deepStrictEqual([hosts.last!.requests[0].mode, hosts.last!.requests[0].pipeline, hosts.last!.requests[0].skill], ['explain', 'flows/a.yaml', undefined]);
+		});
+
+		test('NO_EXPLAIN_COPY (fake host): a path copy without rpcn-explain (or with no script) is valid; /ask is off with its hint and starts no run; /design still runs on it', async () => {
+			const hosts = await hostsFor();
+			assert.strictEqual(state().askHint, null, 'the bundled copy has it');
+			const local = localSkills();
+			// SKILL.md kept, its script gone: not the skill (an ask run uses the script).
+			fs.rmSync(path.join(local, 'skills', 'rpcn-explain', 'scripts'), { recursive: true, force: true });
+			await setSkillsPath(local);
+			try {
+				assert.ok(await waitFor(() => state().skills === 'local', 5_000), JSON.stringify(state()));
+				assert.strictEqual(state().skillsProblem, null);
+				assert.ok(await waitFor(() => state().askHint === NO_EXPLAIN_SKILL_TEXT, 5_000), JSON.stringify(state().askHint));
+				fs.rmSync(path.join(local, 'skills', 'rpcn-explain'), { recursive: true, force: true });
+				const before = view().runsStarted;
+				// The fallback: a request that reaches the runner anyway runs nothing (logged; no error line).
+				assert.strictEqual(await view().run(`/ask ${QUESTION}`), 'disabled');
+				assert.strictEqual(view().runsStarted, before, 'no run');
+				assert.strictEqual(hosts.made.length, 0, 'no host made');
+				assert.strictEqual(state().error, null);
+				assert.strictEqual(state().askHint, NO_EXPLAIN_SKILL_TEXT);
+				assert.ok(NO_EXPLAIN_SKILL_TEXT.startsWith('rpcn-explain is not in this skills copy'), NO_EXPLAIN_SKILL_TEXT);
+				assert.ok(api().outputLines().includes(`Assistant: /ask: ${NO_EXPLAIN_SKILL_TEXT}`), 'logged');
+				hosts.script = happyScript();
+				const { done } = await startRun('/design orders to an API');
+				assert.ok(await waitFor(() => state().status === 'question', 10_000), JSON.stringify(state()));
+				await answerPicks();
+				assert.strictEqual(await done, 'done');
+				assert.strictEqual(hosts.last!.config.skillsDir, local);
+				assert.strictEqual(state().error, null);
+			} finally {
+				await setSkillsPath(undefined);
+			}
+			assert.ok(await waitFor(() => state().askHint === null, 5_000), 'the bundled copy again');
+		});
+
+		test('FRESH_SESSION (fake host): an Explain turn, then /ask (no session sent, its own not kept), then /design resumes the Explain session', async () => {
+			fs.mkdirSync(path.join(h.ws, 'flows'), { recursive: true });
+			fs.writeFileSync(path.join(h.ws, 'flows', 'a.yaml'), HAND_WRITTEN_PIPELINE);
+			const hosts = await hostsFor(explainScript({ dir: 'flows', workspace: h.ws }));
+			await view().askAbout(vscode.Uri.file(path.join(h.ws, 'flows', 'a.yaml')));
+			assert.strictEqual(await view().run('What does it batch?'), 'done');
+			const explainSession = view().conversationSession;
+			assert.ok(explainSession, 'the Explain turn\'s session');
+			hosts.script = askScript();
+			assert.strictEqual(await view().run(`/ask ${QUESTION}`), 'done', JSON.stringify(state()));
+			assert.strictEqual(hosts.last!.requests[0].sessionId, undefined, '/ask resumes nothing');
+			assert.strictEqual(view().conversationSession, explainSession, 'the conversation\'s session stays');
+			hosts.script = explainScript({ dir: 'flows', workspace: h.ws });
+			assert.strictEqual(await view().run('/design and its DLQ?'), 'done', JSON.stringify(state()));
+			assert.strictEqual(hosts.last!.requests[0].sessionId, explainSession, '/design resumes the Explain session');
+		});
+
+		test('OFFLINE (fake host): source fails (no network): the run completes with the reply as the skill writes it', async () => {
+			await hostsFor(askScript({ offline: true }));
+			assert.strictEqual(await view().run(`/ask ${QUESTION}`), 'done', JSON.stringify(state()));
+			assert.strictEqual(turn().outcome, 'done');
+			assert.strictEqual(turn().reply, ASK_OFFLINE_REPLY.trim());
+			assert.strictEqual(state().error, null);
+		});
+	});
 
 	suite('existing pipelines (story 13)', () => {
 		const DIR = 'flows';

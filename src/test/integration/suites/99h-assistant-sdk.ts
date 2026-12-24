@@ -18,7 +18,7 @@ import {
 } from '../../helpers/fakeAssistantHost';
 import { connectScript, makeTempDir, REPO_ROOT, toolPath, VERSION_4_112_SCRIPT, writeFakeBinary } from '../../helpers/fakeBinary';
 import {
-	EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey,
+	ASK_NO_RUN_TEXT, ASK_NO_SHELL_TEXT, ASK_NO_WEB_TEXT, ASK_NO_WRITE_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_DESCRIBE_EDIT_TEXT, SKIPPED_EDIT_TEXT, shellKey,
 } from '../../../adapters/assistant/rules';
 import { ADP_401, askTurn, carries, FakeMessagesApi, toolUseId, type FakeTurn } from '../../helpers/fakeMessagesApi';
 import { sessionFiles } from '../../../adapters/assistant/env';
@@ -107,13 +107,14 @@ suite('RPCN AI assistant (integration, story 8.1) · the Agent SDK', function ()
 			assert.ok(messages.every((r) => r.headers.authorization === `Bearer ${KEY}` && r.headers['x-api-key'] === undefined), 'bearer only');
 			assert.ok(messages.every((r) => r.model === 'claude-opus-5-5'), JSON.stringify(messages.map((r) => r.model)));
 			assert.ok(fakeApi.mainCalls[0].body.includes('rpcn-design'), 'the model sees the rpcn skills');
-			// Story 84 HIDDEN_SKILL: the bundled copy holds rpcn-explain, but the model's skill listing names only the three.
+			// Story 84 HIDDEN_SKILL (story 86: in every run but /ask): the bundled copy holds rpcn-explain, but a design run's
+			// skill listing names only the three.
 			for (const skill of ['rpcn-design', 'rpcn-author', 'rpcn-test']) {
 				assert.ok(fakeApi.mainCalls[0].body.includes(`rpcn-skills:${skill}`), `the listing names ${skill}`);
 			}
 			assert.ok(fs.existsSync(path.join(bundledSkillsDir(vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri), 'skills', 'rpcn-explain', 'SKILL.md')), 'rpcn-explain is bundled');
 			// The other skills' descriptions name it ("use rpcn-explain"), but no listing entry offers it.
-			assert.ok(fakeApi.mainCalls.every((c) => !c.body.includes('rpcn-skills:rpcn-explain')), 'the model is never offered rpcn-explain');
+			assert.ok(fakeApi.mainCalls.every((c) => !c.body.includes('rpcn-skills:rpcn-explain')), 'a design run is never offered rpcn-explain');
 
 			assertNoLeak();
 			const config = vscode.workspace.getConfiguration('redpandaConnect.assistant');
@@ -1667,6 +1668,42 @@ suite('RPCN AI assistant (integration, story 8.1) · the Agent SDK', function ()
 			assert.ok(!body.includes('for this request.'), 'no "Use the … skill" line');
 			assert.strictEqual(turn().mode, 'explain');
 			assert.deepStrictEqual(turn().files, []);
+		});
+
+		test('story 86 ASK, DENY_ASK, LISTING (fake model): /ask with a pipeline attached: rpcn-explain named and listed, the pipeline not; its checks run; writes, the web, a shell command and run denied with no card', async () => {
+			fs.mkdirSync(path.join(h.ws, 'flows'), { recursive: true });
+			const yaml = path.join(h.ws, 'flows', 'a.yaml');
+			fs.writeFileSync(yaml, HAND_WRITTEN_PIPELINE);
+			await view().askAbout(vscode.Uri.file(yaml));
+			const explainCheck = path.join(bundledSkillsDir(vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri), 'skills', 'rpcn-explain', 'scripts', 'rpcn_check.py');
+			const listing = () => fs.readdirSync(h.ws, { recursive: true }).map(String).sort();
+			const files = listing();
+			fakeApi.turns = [
+				{ tool: 'Bash', input: { command: `uv run ${explainCheck} binary` } },
+				{ tool: 'Write', input: { file_path: path.join(h.ws, 'answer.md'), content: 'x' } },
+				{ tool: 'WebSearch', input: { query: 'redpanda cache source' } },
+				{ tool: 'Bash', input: { command: 'ls' } },
+				{ tool: 'mcp__rpcn__rpcn_run', input: { file: 'flows/a.yaml', input: 'm' } },
+				{ tool: 'Read', input: { file_path: yaml } },
+			];
+			assert.strictEqual(await view().run('/ask how does the redpanda cache update its topic?'), 'done', JSON.stringify(state()));
+			assert.deepStrictEqual(cards, [], 'nothing asks');
+			const result = (i: number) => fakeApi.results.get(toolUseId(i));
+			assert.ok(result(0) && !result(0)!.isError && /\\?"ok\\?":\s*true/.test(result(0)!.text), `rpcn-explain's own check ran: ${JSON.stringify(result(0))}`);
+			for (const [i, text] of [[1, ASK_NO_WRITE_TEXT], [2, ASK_NO_WEB_TEXT], [3, ASK_NO_SHELL_TEXT], [4, ASK_NO_RUN_TEXT]] as const) {
+				assert.ok(result(i)?.isError && result(i)!.text.includes(text), `${i}: ${JSON.stringify(result(i))}`);
+			}
+			assert.strictEqual(result(5)?.isError, false, 'a read needs no card');
+			assert.deepStrictEqual(listing(), files, 'nothing written');
+			const body = fakeApi.mainCalls[0].body;
+			assert.ok(body.includes('Use the rpcn-explain skill (rpcn-skills:rpcn-explain) for this request.') && body.includes('how does the redpanda cache update its topic?'), 'the ask prompt');
+			assert.ok(!body.includes('Explain the pipeline'), 'the attachment not named');
+			// LISTING: an /ask run's skill listing offers rpcn-explain with the other three.
+			for (const skill of ['rpcn-design', 'rpcn-author', 'rpcn-test', 'rpcn-explain']) {
+				assert.ok(body.includes(`rpcn-skills:${skill}`), `the /ask listing names ${skill}`);
+			}
+			assert.deepStrictEqual([turn().command, turn().skill], ['ask', 'rpcn-explain']);
+			assert.deepStrictEqual(state().attachment, { file: 'flows/a.yaml', name: 'a.yaml', hint: null });
 		});
 
 		test('story 14 APPLY, SKIP, WHOLE_FILE, NEW_FILE, NOTE_EDIT, UNDO (fake model): /change on the attached pipeline: diff cards applied or skipped; whole-file writes denied with no card; a new mapping asks as normal; the note\'s row and updated: need none; Undo restores', async () => {

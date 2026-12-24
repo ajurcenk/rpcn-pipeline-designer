@@ -373,6 +373,34 @@ describe('Turn', () => {
 		expect(splitCommand('/unittests now')).toEqual({ command: '/unittests', rest: ' now' });
 	});
 
+	it('story 86 ASK and LABELS: an /ask turn: the command highlighted, the header names rpcn-explain; the claim labels as written, not links; the issue block has Copy', async () => {
+		const reply = [
+			'The redpanda cache writes each key to its topic [binary 4.123.0], lets a dedupe\'s repeats through [curated fact dedupe-redpanda-lets-repeats-through 4.100.0–4.123.0], compacted [source connect internal/impl/redpanda/cache.go], and never expires one [not known].',
+			'',
+			'```text',
+			'rpcn-explain: is a redpanda cache entry ever expired?',
+			'```',
+		].join('\n');
+		await render({
+			...DONE_TURN, command: 'ask', text: '/ask how does the redpanda cache update its topic?', skill: 'rpcn-explain', reply,
+			steps: [{ id: 's1', label: 'Running the rpcn-explain skill', mark: 'ok', result: '' }], files: [], review: 'none', note: null, actions: [], chips: [],
+		});
+		expect(host.querySelector('.rpcn-assistant-command')?.textContent).toBe('/ask');
+		expect(host.querySelector('.rpcn-assistant-rpcn-header')?.textContent).toBe('rpcn· rpcn-explain· claude-sonnet-4-6');
+		const text = host.querySelector('.rpcn-assistant-reply')?.textContent ?? '';
+		for (const label of ['[binary 4.123.0]', '[curated fact dedupe-redpanda-lets-repeats-through 4.100.0–4.123.0]', '[source connect internal/impl/redpanda/cache.go]', '[not known]']) {
+			expect(text).toContain(label);
+		}
+		expect(host.querySelector('.rpcn-assistant-reply a, .rpcn-assistant-reply .rpcn-assistant-link')).toBeNull();
+		const block = host.querySelector('.rpcn-assistant-reply .rpcn-assistant-code-block');
+		expect(block?.querySelector('code')?.textContent).toBe('rpcn-explain: is a redpanda cache entry ever expired?');
+		const copy = block?.querySelector('button') as HTMLButtonElement;
+		expect(copy).toBeTruthy();
+		await click(copy);
+		expect(posted.at(-1)).toEqual({ type: 'copyText', text: 'rpcn-explain: is a redpanda cache entry ever expired?' });
+		expect(splitCommand('/ask x')).toEqual({ command: '/ask', rest: ' x' });
+	});
+
 	it('PLAIN: a message with no command shows as typed, nothing highlighted', async () => {
 		await render({ ...DONE_TURN, text: 'orders to an API' });
 		expect(host.querySelector('.rpcn-assistant-command')).toBeNull();

@@ -826,6 +826,9 @@ describe('story 14: change an existing pipeline', () => {
 		const s = { ...ATTACHED, status: 'approval' as const, turns: [turn] };
 		expect(parseAssistantHostMessage(s)).toEqual(s);
 		expect(parseAssistantHostMessage({ ...s, changeHint: 1 })).toBeUndefined();
+		// Story 86: the /ask hint.
+		expect(parseAssistantHostMessage({ ...s, askHint: 'x' })).toEqual({ ...s, askHint: 'x' });
+		expect(parseAssistantHostMessage({ ...s, askHint: 1 })).toBeUndefined();
 		const { changeHint: _h, ...noHint } = s;
 		expect(parseAssistantHostMessage(noHint)).toEqual(noHint);
 		expect(parseAssistantHostMessage({ ...s, turns: [{ ...turn, approvals: [{ ...EDIT_CARD, edit: { ...EDIT_CARD.edit, index: 0 } }] }] })).toBeUndefined();

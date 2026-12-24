@@ -45,6 +45,13 @@
 //   - `AskUserQuestion` becomes a question card.
 //   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key. Story 85: but an
 //     explain run's WebFetch and WebSearch are denied (`EXPLAIN_NO_WEB_TEXT`): Explain never reaches the network.
+//   - Story 86, `ask` (`/ask`: rpcn-explain on a component question, no pipeline; `decideAsk`): only the skills'
+//     `rpcn_check` binary, list, fields, lint and source checks run (`source`, the one download rpcn-explain makes, with
+//     no card in `ask` only), and of the extension's own tools only rpcn_binary, rpcn_list, rpcn_fields, rpcn_lint,
+//     pipeline_model, problems and env_names; reads and Claude Code's own tools as in any run. Every write
+//     (`ASK_NO_WRITE_TEXT`, even in its TMPDIR), WebSearch and WebFetch (`ASK_NO_WEB_TEXT`), every other shell command
+//     or check, `run` included (`ASK_NO_SHELL_TEXT`), `rpcn_run` (`ASK_NO_RUN_TEXT`) and every other tool (Task,
+//     rpcn_test, rpcn_blobl, the Cloud tools, an unknown tool: `ASK_NO_TOOL_TEXT`) is denied with no card.
 // The hook says `ask` for every ask, so none is left to Claude Code's own allow rules.
 // The session memory (which keys the user allowed for this session) is the view's; the adapter asks it.
 // Bug 77: a write of an existing pipeline file (`isExistingPipelineFile`) asks with no session key in every
@@ -88,9 +95,10 @@ export interface BoundaryContext {
 	 * Story 13: a run on an attached pipeline: `describe` (rpcn-design's describe mode: only the pipeline's
 	 * `<name>.design.md` beside it is its artifact; the pipeline's own files are denied) or `explain` (every
 	 * write and every shell command but the skills' `rpcn_check.py` denied). Story 14: or `change`
-	 * (rpcn-author's change mode: one approved Edit per hunk). Absent: none of them.
+	 * (rpcn-author's change mode: one approved Edit per hunk). Story 86: or `ask` (`/ask`, rpcn-explain, no pipeline:
+	 * read-only and offline but for `rpcn_check source`). Absent: none of them.
 	 */
-	readonly mode?: 'describe' | 'explain' | 'change';
+	readonly mode?: 'describe' | 'explain' | 'change' | 'ask';
 	/** Story 13: the attached pipeline (absolute), with `mode`. */
 	readonly pipelineFile?: string;
 	/** Story 72: a fix's test report (absolute), with `mode: 'change'`: never written, nor named by a shell command. */
@@ -346,6 +354,20 @@ export const EXPLAIN_NO_SHELL_TEXT = 'Not run: Explain runs no shell command but
 export const EXPLAIN_NO_RUN_TEXT = 'Explain runs no pipeline: answer from the files.';
 /** Story 85: the deny of an explain run's WebSearch or WebFetch call (Explain never reaches the network). */
 export const EXPLAIN_NO_WEB_TEXT = 'Not run: Explain never reaches the network (no web search or fetch); it reads only the workspace and the rpcn tools. Answer from the files (Read, Glob and Grep, no card) and the rpcn tools.';
+/** Story 86: the deny of every write of an ask run (`/ask`). */
+export const ASK_NO_WRITE_TEXT = 'Not written: /ask writes nothing; answer the question in the reply.';
+/** Story 86: the deny of an ask run's shell command (other than the skills' own rpcn_check.py), its `run` included. */
+export const ASK_NO_SHELL_TEXT = 'Not run: /ask runs no shell command but the skills\' rpcn_check.py binary, list, fields, lint and source checks, so nothing is running. To list or read files, use Read, Glob and Grep (no card), or the rpcn tools.';
+/** Story 86: the deny of an ask run's `rpcn_run` tool call. */
+export const ASK_NO_RUN_TEXT = 'Not run: /ask runs no pipeline; answer from the checks, the source and the files.';
+/** Story 86: the deny of any other tool in an ask run (Task, the test and Cloud tools, an unknown tool). */
+export const ASK_NO_TOOL_TEXT = 'Not run: /ask uses only Read, Glob and Grep, the rpcn_binary, rpcn_list, rpcn_fields and rpcn_lint tools, pipeline_model, problems and env_names, and the skills\' rpcn_check.py checks.';
+/** Story 86: the `rpcn_check.py` subcommands an ask run runs (no card). */
+const ASK_SUBCOMMANDS: ReadonlySet<string> = new Set(['binary', 'list', 'fields', 'lint', 'source']);
+/** Story 86: the extension's own tools an ask run uses (no card); the rest (`rpcn_test`, `rpcn_blobl`, the Cloud ones, …) are denied. */
+const ASK_OWN_TOOLS: ReadonlySet<string> = new Set(['rpcn_binary', 'rpcn_list', 'rpcn_fields', 'rpcn_lint', 'pipeline_model', 'problems', 'env_names'].map((t) => `${OWN_TOOL_PREFIX}${t}`));
+/** Story 86: the deny of an ask run's WebSearch or WebFetch call. */
+export const ASK_NO_WEB_TEXT = 'Not run: /ask makes no web search or fetch; for Redpanda Connect\'s source use rpcn_check.py source, and answer from it, the other checks and the files.';
 /** Story 85: the web tools an explain run is denied. */
 const WEB_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'WebFetch']);
 /** The extension's own dry-run tool, as the model calls it. */
@@ -606,9 +628,42 @@ function expandHome(p: string, home: string = os.homedir()): string {
 	return p === '~' ? home : p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
 }
 
+/**
+ * Story 86: an ask run's decision (`/ask`, rpcn-explain): only the checks in `ASK_SUBCOMMANDS` and the tools in
+ * `ASK_OWN_TOOLS` run, with no card; reads and Claude Code's own tools as in any run; everything else is denied with no card.
+ */
+function decideAsk(tool: string, input: Record<string, unknown>, ctx: BoundaryContext): ToolDecision {
+	if (tool === 'Bash') {
+		const sub = rpcnCheckSubcommand(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir);
+		return sub !== undefined && ASK_SUBCOMMANDS.has(sub) ? { kind: 'allow', reason: 'the skills\' own rpcn_check call' } : { kind: 'deny', message: ASK_NO_SHELL_TEXT };
+	}
+	if (WRITE_TOOLS.has(tool)) {
+		return { kind: 'deny', message: ASK_NO_WRITE_TEXT };
+	}
+	if (WEB_TOOLS.has(tool)) {
+		return { kind: 'deny', message: ASK_NO_WEB_TEXT };
+	}
+	if (tool === RPCN_RUN_TOOL) {
+		return { kind: 'deny', message: ASK_NO_RUN_TEXT };
+	}
+	if (ASK_OWN_TOOLS.has(tool)) {
+		return { kind: 'allow', reason: 'the extension\'s own tools' };
+	}
+	if (INTERNAL_TOOLS.has(tool)) {
+		return { kind: 'allow', reason: 'Claude Code\'s own tool' };
+	}
+	if (READ_TOOLS.has(tool)) {
+		return readStaysInside(tool, input, ctx) ? { kind: 'allow', reason: 'a read inside the workspace or the skills copy' } : { kind: 'ask', sessionKey: null };
+	}
+	return { kind: 'deny', message: ASK_NO_TOOL_TEXT };
+}
+
 export function decide(tool: string, input: Record<string, unknown>, ctx: BoundaryContext): ToolDecision {
 	if (tool === QUESTION_TOOL) {
 		return { kind: 'question' };
+	}
+	if (ctx.mode === 'ask') {
+		return decideAsk(tool, input, ctx);
 	}
 	if (tool === 'Bash') {
 		const sub = rpcnCheckSubcommand(input.command, ctx.workspace, ctx.skillsDir, ctx.agentTmpDir);

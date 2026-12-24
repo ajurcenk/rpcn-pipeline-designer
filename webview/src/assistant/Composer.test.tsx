@@ -6,20 +6,20 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ATTACHED_PLACEHOLDER, ATTACHMENT_GONE_HINT, DETACH_LABEL, REQUEST_PLACEHOLDER, COMMAND_DESCRIPTIONS, COMMAND_HINTS, commandHints, existingTestsText, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
+import { ATTACHED_PLACEHOLDER, ATTACHMENT_GONE_HINT, DETACH_LABEL, REQUEST_PLACEHOLDER, COMMAND_DESCRIPTIONS, COMMAND_HINTS, commandHints, existingTestsText, NO_EXPLAIN_SKILL_TEXT, NO_PIPELINE_TEST_HINT, PIPELINE_OUTSIDE_HINT, type AssistantWebviewMessage } from '../../../src/shared/assistantProtocol';
 import { commandsFor, Composer, MODEL_CHIP_LABEL, SEND_LABEL, sendable, STOP_LABEL } from './Composer';
 
 let host: HTMLDivElement;
 let root: Root;
 let posted: AssistantWebviewMessage[];
 
-function Harness({ busy, model, testHint, unitTestsNote }: { readonly busy: boolean; readonly model?: string; readonly testHint?: string | null; readonly unitTestsNote?: string | null }) {
+function Harness({ busy, model, testHint, unitTestsNote, askHint }: { readonly busy: boolean; readonly model?: string; readonly testHint?: string | null; readonly unitTestsNote?: string | null; readonly askHint?: string | null }) {
 	const [text, setText] = useState('');
-	return <Composer text={text} setText={setText} busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} post={(m) => posted.push(m)} />;
+	return <Composer text={text} setText={setText} busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} askHint={askHint} post={(m) => posted.push(m)} />;
 }
-const render = async (busy = false, model?: string, testHint?: string | null, unitTestsNote?: string | null) => {
+const render = async (busy = false, model?: string, testHint?: string | null, unitTestsNote?: string | null, askHint?: string | null) => {
 	await act(async () => {
-		root.render(<Harness busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} />);
+		root.render(<Harness busy={busy} model={model} testHint={testHint} unitTestsNote={unitTestsNote} askHint={askHint} />);
 	});
 };
 const area = () => host.querySelector('textarea') as HTMLTextAreaElement;
@@ -62,10 +62,10 @@ describe('Composer', () => {
 		expect(posted.at(-1)).toEqual({ type: 'runRequested', command: 'design', request: '/design  clicks' });
 	});
 
-	it('SLASH: / opens the five commands (story 14: /change last; epic 9: /unittests after /test); ↓ then Enter inserts "/build " and closes the list', async () => {
+	it('SLASH: / opens the six commands (story 14: /change; epic 9: /unittests after /test; story 86: /ask last); ↓ then Enter inserts "/build " and closes the list', async () => {
 		await render();
 		await type('/');
-		expect(options()).toEqual(['/design', '/build', '/test', '/unittests', '/change']);
+		expect(options()).toEqual(['/design', '/build', '/test', '/unittests', '/change', '/ask']);
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/design');
 		await key('ArrowDown');
 		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/build');
@@ -83,7 +83,7 @@ describe('Composer', () => {
 		expect(area().value).toBe('/test ');
 		await type('/');
 		await key('ArrowUp');
-		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/change');
+		expect(host.querySelector('[aria-selected="true"] .rpcn-assistant-command-name')?.textContent).toBe('/ask');
 		await key('Escape');
 		expect(options()).toEqual([]);
 		await type('/x');
@@ -99,7 +99,7 @@ describe('Composer', () => {
 		await key('Enter');
 		expect(posted).toEqual([]);
 		expect(commandHints(null, PIPELINE_OUTSIDE_HINT).test).toBe(PIPELINE_OUTSIDE_HINT);
-		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null, unittests: null, change: null });
+		expect(commandHints('x', null)).toEqual({ design: null, build: 'x', test: null, unittests: null, change: null, ask: null });
 	});
 
 	it('epic 9 story 2 COMMAND: /unittests is listed with its description; off with /test\'s hint; alone it sends; with a test file there it says rpcn-test only runs it, and still sends', async () => {
@@ -169,6 +169,39 @@ describe('Composer', () => {
 		expect(sendable('/test x')).toEqual({ command: 'test', ok: true, hint: null });
 		expect(sendable('/test', commandHints(null, NO_PIPELINE_TEST_HINT))).toEqual({ command: 'test', ok: false, hint: NO_PIPELINE_TEST_HINT });
 		expect(commandsFor('/design x')).toBeUndefined();
+	});
+
+	it('story 86 ASK and ASK_EMPTY: /ask is listed with its description; alone Send stays off; with a question it sends as typed', async () => {
+		await render();
+		await type('/a');
+		expect(options()).toEqual(['/ask']);
+		expect(host.querySelector('.rpcn-assistant-command-description')?.textContent).toBe(COMMAND_DESCRIPTIONS.ask);
+		await key('Enter');
+		expect(area().value).toBe('/ask ');
+		expect(button(SEND_LABEL)?.disabled).toBe(true);
+		await key('Enter');
+		expect(posted).toEqual([]);
+		expect(sendable('/ask')).toEqual({ command: 'ask', ok: false, hint: null });
+		expect(sendable('/ask   ')).toEqual({ command: 'ask', ok: false, hint: null });
+		await type('/ask how does the redpanda cache update its topic?');
+		expect(button(SEND_LABEL)?.disabled).toBe(false);
+		await key('Enter');
+		expect(posted).toEqual([{ type: 'runRequested', command: 'ask', request: '/ask how does the redpanda cache update its topic?' }]);
+		expect(sendable('/askme x')).toEqual({ command: 'design', ok: true, hint: null });
+	});
+
+	it('story 86 NO_EXPLAIN_COPY: with the state\'s /ask hint (no rpcn-explain in the copy), /ask shows it and Send stays off; the text stays', async () => {
+		await render(false, undefined, undefined, undefined, NO_EXPLAIN_SKILL_TEXT);
+		await type('/a');
+		expect(host.querySelector('.rpcn-assistant-command-description')?.textContent).toBe(NO_EXPLAIN_SKILL_TEXT);
+		await type('/ask how does the redpanda cache update its topic?');
+		expect(host.querySelector('.rpcn-assistant-hint')?.textContent).toBe(NO_EXPLAIN_SKILL_TEXT);
+		expect(button(SEND_LABEL)?.disabled).toBe(true);
+		await key('Enter');
+		expect(posted).toEqual([]);
+		expect(area().value).toBe('/ask how does the redpanda cache update its topic?');
+		expect(commandHints(null, null, null, NO_EXPLAIN_SKILL_TEXT).ask).toBe(NO_EXPLAIN_SKILL_TEXT);
+		expect(commandHints(null, null, null, NO_EXPLAIN_SKILL_TEXT).design).toBeNull();
 	});
 
 	it('busy: the composer stays, Send becomes Stop, Enter sends nothing', async () => {

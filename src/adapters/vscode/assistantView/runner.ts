@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	COMMAND_HINTS, COMMAND_SKILLS, existingTestsText, formatDuration, lintRoundLabel, MAX_LINT_REVISIONS, MAX_TURNS, parseCommand,
+	COMMAND_HINTS, COMMAND_SKILLS, existingTestsText, NO_EXPLAIN_SKILL_TEXT, formatDuration, lintRoundLabel, MAX_LINT_REVISIONS, MAX_TURNS, parseCommand,
 	type AssistantCommand, type AssistantMode, type AssistantOutcome, type AssistantStatus,
 } from '../../../shared/assistantProtocol';
 import { errorText } from '../../../shared/errorText';
@@ -18,7 +18,7 @@ import { addedDeviations, isDesignNote } from '../../../core/designNote';
 import { testFileOf } from '../../../core/testCases';
 import { noteOfFile } from '../assistantStage';
 import { deleteSession, recordSession, staleSessions } from '../../assistant/env';
-import type { AssistantEvent, AssistantHost, AssistantHostFactory } from '../../assistant/host';
+import { hasExplainSkill, type AssistantEvent, type AssistantHost, type AssistantHostFactory } from '../../assistant/host';
 import { isInside, relativePosix } from '../../assistant/rules';
 import { hostOf } from '../assistantAccess';
 import type { Approvals } from './approvals';
@@ -114,7 +114,9 @@ export class Runner {
 	 * 8.7: `build` runs `rpcn-author` on the stage's note, with or without text after it, while the stage's
 	 * build hint is none); settles when the run ends (or did not start). Never throws. Story 13: `start`, a
 	 * describe or explain run on the attached pipeline (a start chip); with a pipeline attached, a message with
-	 * no slash command is an explain run.
+	 * no slash command is an explain run. Story 86: `/ask <question>` runs rpcn-explain (the host's `ask` mode) on the
+	 * question as typed: never on the attached pipeline (none needed, none named; the attachment stays), and only with
+	 * a skills copy that has rpcn-explain (else `NO_EXPLAIN_SKILL_TEXT`, and no run).
 	 */
 	run(request: string, command: AssistantCommand = 'design', fromTurn?: string, start?: AssistantRunStart): Promise<AssistantRunOutcome> {
 		const text = request.trim();
@@ -216,8 +218,16 @@ export class Runner {
 			this.ctx.post();
 			return 'disabled';
 		}
+		// Story 86: `/ask` needs rpcn-explain in the copy in use (a `path` or `latest` copy may not have it). The composer's
+		// `/ask` hint says so first; this is the fallback (the copy changed since): logged, and nothing runs.
+		if (command === 'ask' && !hasExplainSkill(skills.dir)) {
+			this.ctx.options.log(`Assistant: /ask: ${NO_EXPLAIN_SKILL_TEXT}`);
+			this.ctx.post();
+			return 'disabled';
+		}
 		// Story 9: a test runs on the stage's pipeline (a turn's: its own), in the workspace folder the agent writes in.
 		// Story 13: a describe or explain run, on the attached pipeline (story 14: and a change run).
+		// Story 86: an ask run has no pipeline (`mode` is only a run on the attachment).
 		// Epic 9, story 2: `/unittests` takes its pipeline as `/test` does.
 		const changing = command === 'change';
 		const testing = isTestCommand(command);
@@ -306,19 +316,20 @@ export class Runner {
 		this.ctx.post();
 		// Review 3: "started" only once the host takes the run (its first event that is not `unavailable`).
 		let accepted = false;
-		// Story 13: an explain run names no skill.
+		// Story 13: an explain run names no skill. Story 86: an ask run, rpcn-explain in the host's `ask` mode.
 		const skill = mode === 'explain' ? undefined : COMMAND_SKILLS[command];
+		const asking = command === 'ask';
 		const copyName = skills.kind === 'local' ? 'the local skills copy' : skills.kind === 'latest' ? `the latest skills ${skills.sha.slice(0, 7)}` : 'the bundled skills';
 		const kind = mode ?? command;
-		const started = `Assistant: ${kind === 'explain' ? 'an' : 'a'} ${kind} run started (${skill ?? 'no skill'}, ${settings.model}, ${copyName}).`;
+		const started = `Assistant: ${kind === 'explain' || kind === 'ask' ? 'an' : 'a'} ${kind} run started (${skill ?? 'no skill'}, ${settings.model}, ${copyName}).`;
 		const noteRel = note ? relativePosix(workspace, note) : undefined;
 		const pipelineRel = pipeline ? relativePosix(workspace, pipeline) : undefined;
 		// Story 72: a fix's change run names the report, and the item picked (none: every item).
 		const fixRequest = fix ? { report: relativePosix(workspace, fix.report), ...(fix.item ? { reportItem: { number: fix.item.number, title: fix.item.title } } : {}) } : {};
 		try {
-			// Story 6: a follow-up resumes the conversation's session. Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
+			// Story 6: a follow-up resumes the conversation's session (story 86: never an ask run: a fresh session each time). Story 8.7: the command's skill; a build names its note (story 9: a test its pipeline).
 			await host.start({
-				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : changing ? { mode: 'change' as const } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+				prompt, ...(skill !== undefined ? { skill } : {}), ...(mode !== undefined ? { mode } : changing ? { mode: 'change' as const } : asking ? { mode: 'ask' as const } : {}), ...(noteRel !== undefined ? { note: noteRel } : {}), ...(pipelineRel !== undefined ? { pipeline: pipelineRel } : {}), ...(this.sessionId && !asking ? { sessionId: this.sessionId } : {}),
 				...(command === 'unittests' ? { unitTests: true } : {}), ...fixRequest,
 			}, (event) => {
 				if (this.host === host) {
@@ -461,6 +472,18 @@ export class Runner {
 	private event(host: AssistantHost, turn: Turn, event: AssistantEvent): void {
 		switch (event.type) {
 			case 'session':
+				// Story 86: an ask run's own fresh session leaves the conversation's as it was; it goes when the run ends.
+				if (turn.command === 'ask') {
+					if (event.id !== this.sessionId) {
+						this.retiredSessions.add(event.id);
+						try {
+							recordSession(this.ctx.options.storageDir, event.id, process.pid);
+						} catch (err) {
+							this.ctx.options.log(`Assistant: could not record the session: ${this.ctx.mask(errorText(err))}`);
+						}
+					}
+					return;
+				}
 				// Story 6: the conversation's session; a new one (a resume that could not be) replaces the old.
 				if (event.id !== this.sessionId) {
 					if (this.sessionId) {

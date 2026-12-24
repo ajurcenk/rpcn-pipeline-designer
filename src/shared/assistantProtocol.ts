@@ -169,10 +169,11 @@ export interface AssistantStartChipView {
 /**
  * Story 8.12: the composer's slash commands (`design` the default; story 8.7: `build` runs `rpcn-author`; story 9: `test` runs `rpcn-test`;
  * story 14: `change` runs rpcn-author's change mode on the attached pipeline; epic 9 story 2: `unittests` runs `rpcn-test`
- * as `/test` does, asking it for the pipeline's `rpk connect test` unit tests).
+ * as `/test` does, asking it for the pipeline's `rpk connect test` unit tests; story 86: `ask` runs rpcn-explain on a component
+ * question, read-only, never on the attached pipeline).
  */
-export type AssistantCommand = 'design' | 'build' | 'test' | 'unittests' | 'change';
-export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test', 'unittests', 'change'];
+export type AssistantCommand = 'design' | 'build' | 'test' | 'unittests' | 'change' | 'ask';
+export const ASSISTANT_COMMANDS: readonly AssistantCommand[] = ['design', 'build', 'test', 'unittests', 'change', 'ask'];
 
 /** Story 8.12: a step row's mark (`info`: a line that is no tool call, such as "Started (model)" or "Allowed"). */
 export type AssistantStepMark = 'running' | 'ok' | 'failed' | 'info';
@@ -421,6 +422,8 @@ export interface AssistantStateMessage {
 	 * hint when it is gone or outside the folder); `null`: it runs. Absent: as `null`.
 	 */
 	readonly changeHint?: string | null;
+	/** Story 86: why `/ask` is off (`NO_EXPLAIN_SKILL_TEXT`: the skills copy in use has no rpcn-explain); `null` or absent: it runs. */
+	readonly askHint?: string | null;
 	/**
 	 * Epic 9, story 2: what `/unittests` says while it runs on a pipeline whose test file exists (`existingTestsText`:
 	 * rpcn-test only runs it, it adds no cases); `null` or absent: none there (or `/test`'s hint holds it off).
@@ -762,6 +765,7 @@ export const COMMAND_HINTS: Readonly<Record<AssistantCommand, string | null>> = 
 	test: null,
 	unittests: null,
 	change: null,
+	ask: null,
 };
 /** Story 6: `/build`'s hint while the latest note has a `[blocking]` decision or is not `ready`. */
 export const BUILD_BLOCKED_HINT = 'A blocking decision is open: answer it first';
@@ -777,12 +781,13 @@ export const PIPELINE_OUTSIDE_HINT = 'The pipeline is outside the folder the ass
  * Story 6: the commands' hints with `/build`'s (story 9: and `/test`'s; epic 9 story 2: `/unittests` takes `/test`'s) as the
  * state gives it. A command off by its own hint stays off whatever the state says.
  */
-export function commandHints(buildHint: string | null | undefined, testHint?: string | null, changeHint?: string | null): Readonly<Record<AssistantCommand, string | null>> {
+export function commandHints(buildHint: string | null | undefined, testHint?: string | null, changeHint?: string | null, askHint?: string | null): Readonly<Record<AssistantCommand, string | null>> {
 	return {
 		...COMMAND_HINTS,
 		...(buildHint === undefined || buildHint === null ? {} : { build: buildHint }),
 		...(testHint === undefined || testHint === null ? {} : { test: testHint, unittests: testHint }),
 		...(changeHint === undefined || changeHint === null ? {} : { change: changeHint }),
+		...(askHint === undefined || askHint === null ? {} : { ask: askHint }),
 	};
 }
 /** Story 6: the note preview card. */
@@ -830,18 +835,24 @@ export const COMMAND_DESCRIPTIONS: Readonly<Record<AssistantCommand, string>> = 
 	test: 'Test the built pipeline',
 	unittests: 'Write and run the pipeline\'s unit tests (rpk connect test)',
 	change: 'Change the attached pipeline, one approved edit at a time',
+	ask: 'Ask how a component works: rpcn-explain answers, writing nothing',
 };
-/** Story 8.12: the skill each command runs (story 14: `/change`, rpcn-author's change mode; epic 9 story 2: `/unittests`, rpcn-test). */
-export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, 'rpcn-design' | 'rpcn-author' | 'rpcn-test'>> = {
-	design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test', unittests: 'rpcn-test', change: 'rpcn-author',
+/**
+ * Story 8.12: the skill each command runs (story 14: `/change`, rpcn-author's change mode; epic 9 story 2: `/unittests`, rpcn-test;
+ * story 86: `/ask`, rpcn-explain).
+ */
+export const COMMAND_SKILLS: Readonly<Record<AssistantCommand, 'rpcn-design' | 'rpcn-author' | 'rpcn-test' | 'rpcn-explain'>> = {
+	design: 'rpcn-design', build: 'rpcn-author', test: 'rpcn-test', unittests: 'rpcn-test', change: 'rpcn-author', ask: 'rpcn-explain',
 };
+/** Story 86: what `/ask` says, with no run, when the skills copy in use has no rpcn-explain (a `path` or `latest` copy). */
+export const NO_EXPLAIN_SKILL_TEXT = 'rpcn-explain is not in this skills copy: /ask needs a copy that has skills/rpcn-explain.';
 
 /**
- * Story 8.12: a message's slash command, if it starts with one (`/design`, `/build`, `/test`, story 14 `/change`, epic 9 `/unittests`, alone or
+ * Story 8.12: a message's slash command, if it starts with one (`/design`, `/build`, `/test`, story 14 `/change`, epic 9 `/unittests`, story 86 `/ask`, alone or
  * followed by whitespace), and the text after it; else `command` `null` and the text trimmed.
  */
 export function parseCommand(text: string): { readonly command: AssistantCommand | null; readonly rest: string } {
-	const m = /^\s*\/(design|build|test|unittests|change)(?=\s|$)/.exec(text);
+	const m = /^\s*\/(design|build|test|unittests|change|ask)(?=\s|$)/.exec(text);
 	return m ? { command: m[1] as AssistantCommand, rest: text.slice(m[0].length).trim() } : { command: null, rest: text.trim() };
 }
 
@@ -1104,7 +1115,7 @@ function parseTurn(v: unknown): AssistantTurnView | undefined {
 export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | undefined {
 	if (!isObject(v) || v.type !== 'state' || !isString(v.access) || !ACCESS.includes(v.access) || !isString(v.status) || !STATUS.includes(v.status)
 		|| !isNullableString(v.error) || !isNullableString(v.folder) || !isNullableString(v.buildHint) || !isNullableString(v.testHint)
-		|| (v.changeHint !== undefined && !isNullableString(v.changeHint)) || (v.unitTestsNote !== undefined && !isNullableString(v.unitTestsNote))
+		|| (v.changeHint !== undefined && !isNullableString(v.changeHint)) || (v.askHint !== undefined && !isNullableString(v.askHint)) || (v.unitTestsNote !== undefined && !isNullableString(v.unitTestsNote))
 		|| !isNullableString(v.platform) || (v.skills !== 'bundled' && v.skills !== 'local' && v.skills !== 'latest' && v.skills !== null)
 		|| !(v.skillsProblem === null || (isString(v.skillsProblem) && Object.hasOwn(BAD_SKILLS_PATH_TEXTS, v.skillsProblem)))
 		|| !isString(v.model) || !isNullableString(v.modelNotAllowed) || !isNullableString(v.host) || !isNullableString(v.accessMessage)
@@ -1132,6 +1143,7 @@ export function parseAssistantHostMessage(v: unknown): AssistantHostMessage | un
 		status: v.status as AssistantStatus, turns, folder: v.folder, stage, buildHint: v.buildHint, testHint: v.testHint, questions, error: v.error,
 		model: v.model, modelNotAllowed: v.modelNotAllowed, host: v.host, accessMessage: v.accessMessage, accessOrigin: v.accessOrigin, attachment, startChips,
 		...(v.changeHint !== undefined ? { changeHint: v.changeHint as string | null } : {}),
+		...(v.askHint !== undefined ? { askHint: v.askHint as string | null } : {}),
 		...(v.unitTestsNote !== undefined ? { unitTestsNote: v.unitTestsNote as string | null } : {}),
 	};
 }

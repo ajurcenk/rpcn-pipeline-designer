@@ -134,13 +134,13 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	MAX_REQUEST_CHARS, orderOptions, parseAssistantWebviewMessage,
+	MAX_REQUEST_CHARS, NO_EXPLAIN_SKILL_TEXT, orderOptions, parseAssistantWebviewMessage,
 	ASK_ASSISTANT_COMMAND, FIX_FROM_REPORT_LABEL, type AssistantApprovalDecision, type AssistantCommand, type AssistantQuestionsView, type AssistantStartChipId,
 	type AssistantStateMessage, type AssistantHostMessage, type AssistantAccess as AccessState,
 } from '../../shared/assistantProtocol';
 import { errorText } from '../../shared/errorText';
 import { removeStaleAgentTmps } from '../assistant/env';
-import type { AssistantHostFactory } from '../assistant/host';
+import { hasExplainSkill, type AssistantHostFactory } from '../assistant/host';
 import type { RuntimeView } from './assistantRuntime';
 import type { BinaryState } from '../redpandaConnect/binary';
 import { INSTALL_RUNTIME_COMMAND, UPDATE_RUNTIME_COMMAND } from './assistantRuntime';
@@ -460,6 +460,8 @@ export class AssistantView implements vscode.WebviewViewProvider, vscode.Disposa
 			buildHint: buildHint === null ? null : this.mask(buildHint),
 			testHint: testHint === null ? null : this.mask(testHint),
 			changeHint: ((h) => (h === null ? null : this.mask(h)))(this.attachments.changeHint()),
+			// Story 86: `/ask` is off while the copy in use has no rpcn-explain.
+			askHint: access.skills.kind !== 'bad' && !hasExplainSkill(access.skills.dir) ? NO_EXPLAIN_SKILL_TEXT : null,
 			unitTestsNote: unitTestsNote === null ? null : this.mask(unitTestsNote),
 			questions,
 			error: this.store.error === null ? null : this.mask(this.store.error),

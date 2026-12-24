@@ -238,6 +238,25 @@ export function explainScript(options: { readonly pipeline?: string; readonly di
 	];
 }
 
+/** Story 86: rpcn-explain's labelled answer (a claim from the binary, a curated fact, one from source, one not known, and its issue text block). */
+export const ASK_REPLY = 'The redpanda cache writes each key to its topic [binary 4.123.0], lets a dedupe\'s repeats through [curated fact dedupe-redpanda-lets-repeats-through 4.100.0–4.123.0], compacted [source connect internal/impl/redpanda/cache.go], and never expires one [not known].\n\n```text\nrpcn-explain: is a redpanda cache entry ever expired?\n```\n';
+/** Story 86 OFFLINE: the same answer when `source` could not fetch: its claims not known. */
+export const ASK_OFFLINE_REPLY = 'The redpanda cache writes each key to its topic [binary 4.123.0]; whether it is compacted, or ever expires one, is [not known] (source could not be fetched).\n';
+
+/**
+ * Story 86: an `/ask` run (rpcn-explain): the skill, its `binary` and `source` checks (`offline`: the source fetch fails,
+ * no network), then its reply as the skill writes it.
+ */
+export function askScript(options: { readonly offline?: boolean } = {}): FakeAssistantStep[] {
+	return [
+		step('k1', 'Running the rpcn-explain skill'), stepDone('k1'),
+		step('k2', 'Checking with rpcn_check binary'), stepDone('k2', true, 'redpanda-connect 4.123.0'),
+		step('k3', 'Checking with rpcn_check source'), stepDone('k3', !options.offline, options.offline ? 'could not reach GitHub' : 'cache.go'),
+		reply(options.offline ? ASK_OFFLINE_REPLY : ASK_REPLY),
+		{ emit: { type: 'result', stopped: false, text: 'Answered.' } },
+	];
+}
+
 /** Story 14: a hand-written pipeline with test orders to drop (`/change drop test orders`). */
 export const CHANGE_PIPELINE = 'input:\n  kafka_franz:\n    seed_brokers: [ "${BROKERS}" ]\n    topics: [ orders ]\npipeline:\n  processors:\n    - mapping: root = this\noutput:\n  stdout: {}\n';
 /** Story 14: the two hunks `changeScript` asks to apply: a filter after the mapping, and a label on the output. */

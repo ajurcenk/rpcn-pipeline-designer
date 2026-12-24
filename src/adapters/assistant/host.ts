@@ -11,15 +11,42 @@
 // request with `sessionId` resumes that session (a follow-up in the same conversation). Story 8.5: a call whose session key the view's session
 // memory holds (`isRemembered`) does not ask: a `remembered` event instead.
 
+import * as fs from 'fs';
+import * as path from 'path';
 import type { FeatureData } from './featureTools';
 import type { RuntimeFiles } from './runtime';
 
-/** The skills the bundled `rpcn-skills` plugin gives the model (the `skills` allowlist). */
+/**
+ * The skills every `rpcn-skills` copy must have (a `path` or `latest` copy without one is refused), and that the
+ * model is always offered (the `skills` allowlist).
+ */
 export const RPCN_SKILLS = ['rpcn-design', 'rpcn-author', 'rpcn-test'] as const;
-export type RpcnSkill = typeof RPCN_SKILLS[number];
+/** Story 86: the skill `/ask` runs: offered when the copy has it, never required. */
+export const EXPLAIN_SKILL = 'rpcn-explain';
+export type RpcnSkill = typeof RPCN_SKILLS[number] | typeof EXPLAIN_SKILL;
 
-/** Story 13: the run kinds on an attached pipeline (see `AssistantRequest.mode`; story 14: `change`). */
-export type AssistantMode = 'describe' | 'explain' | 'change';
+/** Story 86: whether the skills copy `skillsDir` has rpcn-explain (its `SKILL.md` and its `scripts/rpcn_check.py`, which an ask run uses). */
+export function hasExplainSkill(skillsDir: string): boolean {
+	const isFile = (rel: string) => {
+		try {
+			return fs.statSync(path.join(skillsDir, 'skills', EXPLAIN_SKILL, rel)).isFile();
+		} catch {
+			return false;
+		}
+	};
+	return isFile('SKILL.md') && isFile(path.join('scripts', 'rpcn_check.py'));
+}
+
+/** Story 86: the skills the model is offered from the copy `skillsDir`: the required three, and rpcn-explain when the copy has it. */
+export function offeredSkills(skillsDir: string): string[] {
+	return [...RPCN_SKILLS, ...(hasExplainSkill(skillsDir) ? [EXPLAIN_SKILL] : [])];
+}
+
+/**
+ * Story 13: the run kinds on an attached pipeline (see `AssistantRequest.mode`; story 14: `change`). Story 86: `ask`,
+ * rpcn-explain on a component question (`/ask`), never on the attached pipeline.
+ */
+export type AssistantMode = 'describe' | 'explain' | 'change' | 'ask';
 
 /** How the key is sent: `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKEN`) or `x-api-key` (`ANTHROPIC_API_KEY`). */
 export type AssistantAuth = 'bearer' | 'x-api-key';
@@ -132,7 +159,7 @@ export interface AssistantRequest {
 	readonly prompt: string;
 	/**
 	 * The skill the request runs (story 8.1: `rpcn-design`; story 8.7: `rpcn-author` for `/build`; story 9: `rpcn-test` for `/test`).
-	 * Story 13: absent only with `mode: 'explain'` (a run that names no skill).
+	 * Story 13: absent only with `mode: 'explain'` (a run that names no skill). Story 86: `rpcn-explain` with `mode: 'ask'`.
 	 */
 	readonly skill?: RpcnSkill;
 	/**
@@ -141,7 +168,9 @@ export interface AssistantRequest {
 	 * read-only answer with no skill named (every write, and every shell command but the skills' own
 	 * `rpcn_check.py`, is denied). Story 14: `change`, rpcn-author's change mode on the attached pipeline (each
 	 * Edit of an existing file asks with its own diff card; a whole-file write over a pipeline file is denied).
-	 * Absent: the request as its skill runs it.
+	 * Story 86: `ask`, rpcn-explain on the question as typed (no pipeline: never the attached one): every write, WebSearch and
+	 * WebFetch, every shell command but the skills' own `rpcn_check.py` (its `source` included, with no card), and every
+	 * `run` are denied. Absent: the request as its skill runs it.
 	 */
 	readonly mode?: AssistantMode;
 	/** Story 8.7: the ready design note a build runs from (workspace-relative, `/`-separated); absent: none. */

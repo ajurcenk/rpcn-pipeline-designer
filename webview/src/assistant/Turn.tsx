@@ -80,7 +80,7 @@ function RpcnBadge() {
 
 /** The message as typed, with its leading slash command apart (`null`: none). */
 export function splitCommand(text: string): { readonly command: string | null; readonly rest: string } {
-	const m = /^(\s*)(\/(?:design|build|test|unittests|change))(?=\s|$)/.exec(text);
+	const m = /^(\s*)(\/(?:design|build|test|unittests|change|ask))(?=\s|$)/.exec(text);
 	return m ? { command: m[2], rest: text.slice(m[0].length) } : { command: null, rest: text };
 }
 

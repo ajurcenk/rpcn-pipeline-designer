@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	applyEdit, isExistingPipelineFile, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_REPORT_SHELL_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
-	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WEB_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
+	approvalDetail, approvalSummary, ASK_NO_RUN_TEXT, ASK_NO_SHELL_TEXT, ASK_NO_TOOL_TEXT, ASK_NO_WEB_TEXT, ASK_NO_WRITE_TEXT, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WEB_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 import { RUN_MAX_TIMEOUT_S as RPCN_TOOLS_RUN_MAX } from '../../../adapters/assistant/rpcnTools';
 
@@ -638,6 +638,81 @@ suite('assistant rules (story 8.1)', () => {
 			assert.deepStrictEqual(decide('Bash', { command: bounded }, withMode(mode)),
 				mode === 'explain' ? { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT } : { kind: 'allow', reason: 'the skills\' own rpcn_check call' }, `${mode} run`);
 		}
+	});
+
+	test('story 86: /ask (rpcn-explain, no pipeline) runs only binary, list, fields, lint and source, and its few own tools, with no card; denies the rest with no card', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp');
+		fs.mkdirSync(tmp, { recursive: true });
+		const explainScript = path.join(skills, 'skills', 'rpcn-explain', 'scripts', 'rpcn_check.py');
+		fs.mkdirSync(path.dirname(explainScript), { recursive: true });
+		fs.writeFileSync(explainScript, 'print("ok")\n');
+		const asker = { workspace: ws, skillsDir: skills, skill: 'rpcn-explain', mode: 'ask' as const, agentTmpDir: tmp, agentConfigDir: path.join(root, 'storage', 'assistant', 'claude-config') };
+		const same = (tool: string, input: Record<string, unknown>, expected: { kind: 'allow' } | { kind: 'deny'; message: string }) => {
+			const d = decide(tool, input, asker);
+			const hook = preToolUseDecision(tool, input, asker);
+			if (expected.kind === 'allow') {
+				assert.strictEqual(d.kind, 'allow', `${tool} ${JSON.stringify(input)}`);
+				assert.strictEqual(hook?.decision, 'allow', `${tool} ${JSON.stringify(input)}`);
+			} else {
+				assert.deepStrictEqual(d, expected, `${tool} ${JSON.stringify(input)}`);
+				assert.deepStrictEqual(hook, { decision: 'deny', reason: expected.message }, `${tool} ${JSON.stringify(input)}`);
+			}
+			assert.strictEqual(canUseToolDecision(tool, input, asker).kind, d.kind, `${tool} canUseTool`);
+		};
+		// SOURCE_ASK and CHECKS_ASK: rpcn-explain's own script and any other skill's in the copy, with no card.
+		for (const s of [explainScript, script]) {
+			for (const rest of ['source caches redpanda', 'source --path connect internal/impl/redis/cache.go', 'binary', 'list caches', 'fields caches redpanda', 'lint orders.yaml']) {
+				same('Bash', { command: `uv run ${s} ${rest}` }, { kind: 'allow' });
+			}
+			// Every other check (a test, a mapping run, a hash, a run) is denied.
+			for (const rest of ['test orders_benthos_test.yaml', 'blobl --mapping m.blobl', 'hash orders.yaml', 'run orders.yaml --bounded --input m', 'version']) {
+				same('Bash', { command: `uv run ${s} ${rest}` }, { kind: 'deny', message: ASK_NO_SHELL_TEXT });
+			}
+		}
+		// DENY_ASK: writes (even in its TMPDIR), the web, any other command, and run in both forms.
+		for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+			for (const p of [path.join(ws, 'a.design.md'), path.join(ws, 'orders.yaml'), path.join(tmp, 'x.txt'), path.join(root, 'outside.txt')]) {
+				same(tool, { file_path: p, content: 'x', old_string: 'a', new_string: 'b' }, { kind: 'deny', message: ASK_NO_WRITE_TEXT });
+			}
+		}
+		for (const [tool, input] of [['WebSearch', { query: 'redpanda cache source' }], ['WebSearch', {}], ['WebFetch', { url: 'https://example.com', prompt: 'x' }]] as [string, Record<string, unknown>][]) {
+			same(tool, input, { kind: 'deny', message: ASK_NO_WEB_TEXT });
+		}
+		for (const command of ['ls', 'ls -la', 'cat orders.yaml', 'rpk connect list', `uv run ${explainScript} binary; echo chained`, 'uv run evil/rpcn_check.py list',
+			`uv run ${explainScript} run orders.yaml --bounded --input m`, `uv run ${explainScript} run orders.yaml`, `uv run ${script} run orders.yaml --bounded --input m`]) {
+			same('Bash', { command }, { kind: 'deny', message: ASK_NO_SHELL_TEXT });
+		}
+		same('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, { kind: 'deny', message: ASK_NO_RUN_TEXT });
+		// Reads, Glob, Grep and the other rpcn tools need no card, as in Explain.
+		same('Read', { file_path: path.join(ws, 'orders.yaml') }, { kind: 'allow' });
+		same('Read', { file_path: path.join(skills, 'skills', 'rpcn-explain', 'SKILL.md') }, { kind: 'allow' });
+		same('Glob', { pattern: '**/*.yaml' }, { kind: 'allow' });
+		same('Grep', { pattern: 'cache', path: ws }, { kind: 'allow' });
+		for (const tool of ['mcp__rpcn__rpcn_fields', 'mcp__rpcn__rpcn_list', 'mcp__rpcn__rpcn_binary', 'mcp__rpcn__rpcn_lint', 'mcp__rpcn__pipeline_model', 'mcp__rpcn__problems', 'mcp__rpcn__env_names', 'Skill', 'TodoWrite', 'ToolSearch']) {
+			same(tool, {}, { kind: 'allow' });
+		}
+		// A read outside asks, as in any run.
+		assert.deepStrictEqual(decide('Read', { file_path: path.join(root, 'outside.txt') }, asker), { kind: 'ask', sessionKey: null });
+		// The test, mapping, hash and Cloud tools, Task and any unknown tool: denied with no card.
+		for (const tool of ['mcp__rpcn__rpcn_test', 'mcp__rpcn__rpcn_blobl', 'mcp__rpcn__rpcn_hash', 'mcp__rpcn__cloud_pipelines', 'mcp__rpcn__metrics', 'mcp__rpcn__log_errors', 'mcp__rpcn__something_new', 'Task', 'SomethingNew', 'mcp__other__x']) {
+			same(tool, {}, { kind: 'deny', message: ASK_NO_TOOL_TEXT });
+		}
+		assert.strictEqual(decide('AskUserQuestion', { questions: [] }, asker).kind, 'question');
+		assert.ok(ASK_NO_SHELL_TEXT.includes('source') && ASK_NO_SHELL_TEXT.includes('Read, Glob and Grep'), ASK_NO_SHELL_TEXT);
+		// Explain keeps its own decisions for the same tools.
+		const explainer = { workspace: ws, skillsDir: skills, pipeline: 'orders', mode: 'explain' as const, pipelineFile: path.join(ws, 'orders.yaml') };
+		assert.strictEqual(decide('mcp__rpcn__rpcn_test', {}, explainer).kind, 'allow');
+		assert.deepStrictEqual(decide('Task', {}, explainer), { kind: 'ask', sessionKey: null });
+		assert.strictEqual(decide('Bash', { command: `uv run ${script} test orders_benthos_test.yaml` }, explainer).kind, 'allow');
+		assert.ok(![ASK_NO_WRITE_TEXT, ASK_NO_SHELL_TEXT, ASK_NO_RUN_TEXT, ASK_NO_WEB_TEXT].some((t) => [EXPLAIN_NO_WRITE_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_WEB_TEXT].includes(t)), 'its own texts');
+		// OTHER_MODES: unchanged. source: denied in explain, asks in design (no mode) and change; WebSearch: denied in explain, asks in design.
+		const withMode = (mode?: 'explain' | 'describe' | 'change') => ({ ...ctx(), pipeline: 'orders', pipelineFile: path.join(ws, 'orders.yaml'), agentTmpDir: tmp, ...(mode ? { mode } : {}) });
+		const source = `uv run ${script} source caches redpanda`;
+		assert.deepStrictEqual(decide('Bash', { command: source }, withMode('explain')), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT });
+		assert.deepStrictEqual(decide('Bash', { command: source }, withMode()), { kind: 'ask', sessionKey: 'rpcn_check source' });
+		assert.deepStrictEqual(decide('Bash', { command: source }, { ...withMode('change'), skill: 'rpcn-author' }), { kind: 'ask', sessionKey: 'rpcn_check source' });
+		assert.deepStrictEqual(decide('WebSearch', { query: 'x' }, withMode('explain')), { kind: 'deny', message: EXPLAIN_NO_WEB_TEXT });
+		assert.deepStrictEqual(decide('WebSearch', { query: 'x' }, withMode()), { kind: 'ask', sessionKey: null });
 	});
 
 	test('story 8.5: the hook and canUseTool give the same answer for the same call', () => {

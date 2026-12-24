@@ -5,11 +5,11 @@ against (AD-7). Its format is `design-format.md` (in this folder): exactly
 eleven `##` sections, with those headings, in that order. Write it in one
 Write call, from the request and the Step 3 and 4 results only. State no
 component, field or behaviour that the request, `list` or `fields` did not
-give you. A behaviour may also come from a `patterns.md` entry's Basis (its
-`SOURCES.md` row), a `caches.md` entry, or a labelled rpcn-explain answer
-(`rerun.md`). One the design relies on that none of these settles is an
-open decision naming rpcn-explain (`questions.md`, "A component question
-nothing settles"), never a claim from memory.
+give you. A behaviour may also come from a `patterns.md` entry's Note and
+Basis (the Note claiming nothing beyond its Basis), a `caches.md` entry,
+or a labelled rpcn-explain answer (`rerun.md`). One the request states or
+relies on that none of these (nor `list` or `fields`) settles is an open decision naming rpcn-explain (`questions.md`, "A
+component question nothing settles"), never a claim from memory.
 
 ## Header and title
 

@@ -13,6 +13,8 @@
 // state's (no attached pipeline: "Attach a pipeline first …"), and it sends only with a request after it. Epic 9,
 // story 2: `/unittests` in the list, off with `/test`'s hint and sent alone as `/test` is; with the pipeline's test
 // file there, its line and the hint row say rpcn-test only runs it (the state's `unitTestsNote`; it still sends).
+// Story 86: `/ask` in the list (rpcn-explain on a component question); like `/design`, it sends only with text after it;
+// off with the state's hint while the skills copy has no rpcn-explain.
 
 import { useState, type KeyboardEvent } from 'react';
 import {
@@ -40,7 +42,7 @@ export function sendable(text: string, hints: Readonly<Record<AssistantCommand, 
 	return { command, ok: hint === null && (parsed.rest !== '' || command === 'build' || command === 'test' || command === 'unittests'), hint };
 }
 
-export function Composer({ text, setText, busy, model, buildHint, testHint, changeHint, unitTestsNote = null, attachment = null, post }: {
+export function Composer({ text, setText, busy, model, buildHint, testHint, changeHint, askHint, unitTestsNote = null, attachment = null, post }: {
 	readonly text: string; readonly setText: (text: string) => void; readonly busy: boolean;
 	/** Story 6: why `/build` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly buildHint?: string | null;
@@ -48,6 +50,8 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 	readonly testHint?: string | null;
 	/** Story 14: why `/change` is off, as the state gives it (`undefined`: the command's own hint). */
 	readonly changeHint?: string | null;
+	/** Story 86: why `/ask` is off, as the state gives it (the copy has no rpcn-explain). */
+	readonly askHint?: string | null;
 	/** Epic 9, story 2: what `/unittests` says while on (the pipeline's test file is there); `null`: nothing. */
 	readonly unitTestsNote?: string | null;
 	/** Story 8.3: the model setting, on the chip (`undefined`: no chip). */
@@ -61,7 +65,7 @@ export function Composer({ text, setText, busy, model, buildHint, testHint, chan
 	const offered = closed ? undefined : commandsFor(text);
 	const list = offered && offered.length > 0 ? offered : undefined;
 	const at = list ? Math.min(index, list.length - 1) : 0;
-	const hints = commandHints(buildHint, testHint, changeHint);
+	const hints = commandHints(buildHint, testHint, changeHint, askHint);
 	// Story 13: a plain message explains the attachment: not while it has a hint (gone, outside the folder).
 	const plain = parseCommand(text).command === null;
 	const send = attachment?.hint && plain ? { command: 'design' as const, ok: false, hint: attachment.hint } : sendable(text, hints);

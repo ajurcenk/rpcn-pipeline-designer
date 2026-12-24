@@ -122,26 +122,41 @@ config) settles the ask (by the inferences in "The four asks"):
 
 ## A component question nothing settles
 
-In both modes. A behaviour of a listed component that the design relies
-on (such as whether a cache honours the `ttl` the `cache` output gives it)
-is settled only by Steps 3 and 4 (what `list` and `fields` report), a
-`caches.md` entry or a `patterns.md` Basis. When none of them settles it,
-never state it from memory, and never call rpcn-explain yourself: it is
-an open decision naming rpcn-explain, holding the exact question:
+In both modes. The outcome the request wants is intent: write it in its
+section, in the request's words, whether the request states it or relies
+on it. The only question is whether the component chosen to deliver it
+does. That is settled by Steps 3 and 4 (what `list` and `fields`
+report), a `caches.md` entry, or a `patterns.md` entry: its Note, written
+as the entry says and claiming nothing beyond its Basis. A settled
+outcome is no question, and the note can be ready:
 
-It is never a behaviour the request states as intent. "A message that
-fails is logged and dropped" is pattern 1's intent: write it as intent
-(no `fallback`, as `patterns.md` says), with no component chosen to
-carry it and no question about one. Only a behaviour the request relies
-on without stating it is a component question.
+- **No question:** "A message that fails is logged and dropped" is
+  pattern 1's intent: write it as intent (no `fallback`, as `patterns.md`
+  says), with no component chosen to carry it. Likewise "keep each
+  customer's orders in order" (pattern 6's Note and its `max_in_flight:
+  1` recommendation) and "failed writes go to the DLQ" (pattern 1's
+  `fallback`).
+- **A question:** "each key expires 24 hours after it is written", on a
+  `nats_kv` cache: whether it honours the `ttl` the `cache` output gives
+  it is a behaviour no `fields` output, `caches.md` entry or Basis
+  settles.
 
-- **The request relies on it** (the answer could change a component, or
-  whether the pipeline does what the request asks):
-  `[blocking] <the exact question>? (ask rpcn-explain).` The note is
-  `draft`, and its section says the behaviour is not settled yet.
-- **Else** (the design holds either way): `[non-blocking] <the exact
+When nothing settles it, never state it from memory, and never call
+rpcn-explain yourself: it is an open decision naming rpcn-explain,
+holding the exact question:
+
+- **The request needs it** (it states or relies on the outcome, and the
+  answer could change a component, or whether the pipeline does what the
+  request asks): `[blocking] <the exact question>? (ask rpcn-explain).`
+  The note is `draft`, and its section says the behaviour is not settled
+  yet. An outcome the request says it can do without is not this case:
+  see Else.
+- **Else** (the design holds either way): an outcome the request states
+  but says it can do without is written as `[non-blocking] <the exact
   question>? (ask rpcn-explain) Picked: <the pick>.`, the pick written as
-  intent, with no claim about the behaviour. The note stays ready.
+  intent, with no claim about the behaviour. A component detail the
+  request never states (the form a failed batch takes in the DLQ) is left
+  out, or at most that line. The note stays ready.
 
 **The design-time check (interactive).** A `[blocking]` one is an ask in
 round 1, after the four asks, labelled `Component`, its pick the check:
