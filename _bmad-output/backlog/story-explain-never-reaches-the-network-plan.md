@@ -3,7 +3,7 @@ title: 'Explain never reaches the network'
 type: 'feature'
 ticket: '85'
 created: '2026-12-24'
-status: 'built'
+status: done
 baseline_revision: '1c4cc56d022177fcd0551f42775611617e2ffee8'
 route: 'oneshot'
 route_source: 'auto'
