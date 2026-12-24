@@ -3,7 +3,7 @@ title: 'The bundled rpcn-skills are re-pinned to a revision with rpcn-explain'
 type: 'chore'
 ticket: '84'
 created: '2026-12-24'
-status: 'built'
+status: done
 baseline_revision: '8c89a87626b57712d36b09c6f8478b01f5ea57d1'
 route: 'full'
 route_source: 'auto'
