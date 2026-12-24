@@ -6,7 +6,10 @@ eleven `##` sections, with those headings, in that order. Write it in one
 Write call, from the request and the Step 3 and 4 results only. State no
 component, field or behaviour that the request, `list` or `fields` did not
 give you. A behaviour may also come from a `patterns.md` entry's Basis (its
-`SOURCES.md` row).
+`SOURCES.md` row), a `caches.md` entry, or a labelled rpcn-explain answer
+(`rerun.md`). One the design relies on that none of these settles is an
+open decision naming rpcn-explain (`questions.md`, "A component question
+nothing settles"), never a claim from memory.
 
 ## Header and title
 
@@ -51,7 +54,10 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py hash <file>
    the Step 3 category (`input`, `output`, `processor`, `cache`,
    `rate_limit`, `buffer`, `metrics`, `tracer`). Every component that
    Inputs, Outputs or Error handling names has a row. A role is one short
-   phrase, with no `|`.
+   phrase, with no `|`. A `redpanda` cache's role names its topic as
+   compacted, as in `Keys in compacted topic ${CACHE_TOPIC}`
+   (`caches.md`, `redpanda-cache-reads-the-whole-partition`); lint can't
+   check it.
 5. **Error handling:** as below, with `patterns.md` patterns 1 to 3.
 6. **Delivery and ordering:** what the request says about the delivery
    guarantee and ordering, with `patterns.md` pattern 6, else `None.`
@@ -126,12 +132,23 @@ choice still open that changes the design, pick the answer and write it in:
     `fallback` is added for it. Headless, the failure target's line may
     suggest the default: `[blocking] Where do failed messages go?
     (Suggested: <the DLQ>.)`
+  - a component behaviour the request relies on that nothing settles:
+    `[blocking] <the exact question>? (ask rpcn-explain).` (`questions.md`,
+    "A component question nothing settles").
 
   The note is then `draft`.
 
 A detail the request leaves out that changes nothing in the pipeline (a
 rate, a message size) is not an open decision: leave it out of its
 section, or write `None.`
+
+## The reply's Next
+
+Give the user the words to use: for a ready note not yet built, build it
+with rpcn-author ("build the pipeline from `<note>`"), then test with
+rpcn-test; for a note changed for a built pipeline, "apply the design
+change" with rpcn-author; for a `[blocking]` decision naming
+rpcn-explain, the Next `questions.md` gives ("Ask rpcn-explain …").
 
 ## Step 6: checking the note
 

@@ -579,6 +579,40 @@ suite('assistant rules (story 8.1)', () => {
 		assert.strictEqual(decide('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, tester).kind, 'allow');
 	});
 
+	test('story 84: rpcn_check source (a download from GitHub) is denied in Explain and asks elsewhere, keyed rpcn_check source; the other subcommands keep their decision', () => {
+		const tmp = path.join(root, 'storage', 'assistant', 'tmp');
+		fs.mkdirSync(tmp, { recursive: true });
+		const sources = [`uv run ${script} source caches redpanda`, `uv run ${script} source --path connect internal/impl/redis/cache.go`];
+		const withMode = (mode?: 'explain' | 'describe' | 'change') => ({ ...ctx(), pipeline: 'orders', pipelineFile: path.join(ws, 'orders.yaml'), agentTmpDir: tmp, ...(mode ? { mode } : {}) });
+		// SOURCE_EXPLAIN: denied with Explain's refusal text, which names source as not run.
+		assert.ok(EXPLAIN_NO_SHELL_TEXT.includes('source'), EXPLAIN_NO_SHELL_TEXT);
+		for (const command of sources) {
+			assert.deepStrictEqual(decide('Bash', { command }, withMode('explain')), { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT }, command);
+			assert.deepStrictEqual(preToolUseDecision('Bash', { command }, withMode('explain')), { decision: 'deny', reason: EXPLAIN_NO_SHELL_TEXT }, command);
+		}
+		// SOURCE_OTHER: the normal card in design/build/test (no mode), describe and change, remembered as rpcn_check source.
+		for (const mode of [undefined, 'describe', 'change'] as const) {
+			for (const skill of ['rpcn-design', 'rpcn-author', 'rpcn-test']) {
+				const c = { ...withMode(mode), skill };
+				assert.deepStrictEqual(decide('Bash', { command: sources[0] }, c), { kind: 'ask', sessionKey: 'rpcn_check source' }, `${mode} ${skill}`);
+				assert.strictEqual(canUseToolDecision('Bash', { command: sources[0] }, c).kind, 'ask', `${mode} ${skill}`);
+				assert.deepStrictEqual(preToolUseDecision('Bash', { command: sources[0] }, c), { decision: 'ask', reason: 'this call asks first' }, `${mode} ${skill}`);
+				assert.strictEqual(decide('Bash', { command: sources[1] }, c).kind, 'ask', `${mode} ${skill} --path`);
+			}
+		}
+		assert.strictEqual(shellKey(sources[0], ws, skills, root, tmp), 'rpcn_check source');
+		// OTHER_SUBCOMMANDS: the same decision as before story 84, per mode.
+		const others = ['binary', 'list inputs', 'fields inputs kafka_franz', 'lint orders.yaml', 'blobl --mapping m.blobl', 'test orders_benthos_test.yaml', 'hash orders.yaml'].map((rest) => `uv run ${script} ${rest}`);
+		const bounded = `uv run ${script} run orders.yaml --bounded --input m`;
+		for (const mode of [undefined, 'explain', 'describe', 'change'] as const) {
+			for (const command of others) {
+				assert.deepStrictEqual(decide('Bash', { command }, withMode(mode)), { kind: 'allow', reason: 'the skills\' own rpcn_check call' }, `${mode} ${command}`);
+			}
+			assert.deepStrictEqual(decide('Bash', { command: bounded }, withMode(mode)),
+				mode === 'explain' ? { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT } : { kind: 'allow', reason: 'the skills\' own rpcn_check call' }, `${mode} run`);
+		}
+	});
+
 	test('story 8.5: the hook and canUseTool give the same answer for the same call', () => {
 		const calls: [string, Record<string, unknown>][] = [
 			['Bash', { command: `uv run ${script} binary` }], ['Bash', { command: 'ls' }], ['Write', { file_path: path.join(ws, 'a.design.md') }],
@@ -978,7 +1012,7 @@ suite('assistant rules (story 8.1)', () => {
 		assert.ok(EXPLAIN_NO_SHELL_TEXT.startsWith('Not run:'), EXPLAIN_NO_SHELL_TEXT);
 		assert.ok(/nothing is running/.test(EXPLAIN_NO_SHELL_TEXT), EXPLAIN_NO_SHELL_TEXT);
 		// Review: a refused rpcn_check.py run gets the same text, so it says the run is not the allowed call.
-		assert.ok(EXPLAIN_NO_SHELL_TEXT.includes('never its run'), EXPLAIN_NO_SHELL_TEXT);
+		assert.ok(EXPLAIN_NO_SHELL_TEXT.includes('never its run or source'), EXPLAIN_NO_SHELL_TEXT);
 		for (const tool of ['Read', 'Glob', 'Grep', 'rpcn tools', 'rpcn_check.py']) {
 			assert.ok(EXPLAIN_NO_SHELL_TEXT.includes(tool), tool);
 		}

@@ -9,8 +9,9 @@ failed:
 1. Write the fixed file, under its own name, into the temp folder
    `<system temp dir>/rpcn-test-${CLAUDE_SESSION_ID}/` (if the variable is
    not expanded, end the folder name in 8 random letters), with every
-   earlier fix to that file in it too. `<system temp dir>` is `/tmp` (on
-   Windows, `%TEMP%`): never run a command to learn the temp dir or the
+   earlier fix to that file in it too. `<system temp dir>` is the temp
+   folder the host names (such as a `TMPDIR` its prompt gives), else `/tmp`
+   (on Windows, `%TEMP%`): never run a command to learn the temp dir or the
    session ID. Never write a fixed copy beside the pipeline.
 2. Re-run the check that failed on the copy, with the same flags as the
    original run; each check's reference says how. It passes when that check

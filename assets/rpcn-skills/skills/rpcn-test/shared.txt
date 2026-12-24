@@ -8,3 +8,4 @@ formats/design-format.md references/design-format.md
 formats/test-report-format.md references/test-report-format.md
 formats/samples-format.md references/samples-format.md
 formats/blobl-files.md references/blobl-files.md
+failure-modes/author-test.md references/failure-modes.md

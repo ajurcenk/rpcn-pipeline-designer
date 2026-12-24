@@ -107,6 +107,13 @@ suite('RPCN AI assistant (integration, story 8.1) · the Agent SDK', function ()
 			assert.ok(messages.every((r) => r.headers.authorization === `Bearer ${KEY}` && r.headers['x-api-key'] === undefined), 'bearer only');
 			assert.ok(messages.every((r) => r.model === 'claude-opus-5-5'), JSON.stringify(messages.map((r) => r.model)));
 			assert.ok(fakeApi.mainCalls[0].body.includes('rpcn-design'), 'the model sees the rpcn skills');
+			// Story 84 HIDDEN_SKILL: the bundled copy holds rpcn-explain, but the model's skill listing names only the three.
+			for (const skill of ['rpcn-design', 'rpcn-author', 'rpcn-test']) {
+				assert.ok(fakeApi.mainCalls[0].body.includes(`rpcn-skills:${skill}`), `the listing names ${skill}`);
+			}
+			assert.ok(fs.existsSync(path.join(bundledSkillsDir(vscode.extensions.getExtension(EXTENSION_ID)!.extensionUri), 'skills', 'rpcn-explain', 'SKILL.md')), 'rpcn-explain is bundled');
+			// The other skills' descriptions name it ("use rpcn-explain"), but no listing entry offers it.
+			assert.ok(fakeApi.mainCalls.every((c) => !c.body.includes('rpcn-skills:rpcn-explain')), 'the model is never offered rpcn-explain');
 
 			assertNoLeak();
 			const config = vscode.workspace.getConfiguration('redpandaConnect.assistant');

@@ -5,7 +5,8 @@
 //     metacharacter, where the script is an absolute path that resolves (symlinks followed) to an
 //     `rpcn_check.py` inside the skills copy in use, and every path argument resolves inside the
 //     workspace or the skills. Bug 76: a `run` only bounded (`boundedRunArgs`); any other `run` asks, never
-//     remembered. Anything else asks, with its `shellKey` (or none: it always asks). Story 70:
+//     remembered. Story 84: a `source` (a download from GitHub) always asks, keyed `rpcn_check source`, and
+//     is denied in Explain. Anything else asks, with its `shellKey` (or none: it always asks). Story 70:
 //     a redirect into the agent's own temporary folder (`> TMPDIR`) and a chain of keyed parts can have one.
 //   - Reads (Read, Glob, Grep) inside the workspace or the skills copy, or the agent's own
 //     `<CLAUDE_CONFIG_DIR>/projects/` (tool results Claude Code spilled there), are allowed without asking;
@@ -29,7 +30,8 @@
 //     with no card (another note asks); a write of the pipeline, its resources, any `.blobl` or `.env.example`
 //     is denied (`NO_DESCRIBE_EDIT_TEXT`). `explain` denies every write (`EXPLAIN_NO_WRITE_TEXT`, even in its
 //     TMPDIR) and every shell command but the skills' own `rpcn_check` call (`EXPLAIN_NO_SHELL_TEXT`); bug 76:
-//     its `run` is denied too.
+//     its `run` is denied too. Story 84: its `source` (a download of Redpanda Connect source from GitHub) is
+//     denied in Explain and asks, with the normal card (`rpcn_check source`), in every other mode.
 //   - Story 14, `change` (rpcn-author's change mode on the attached pipeline): a Write, MultiEdit or NotebookEdit
 //     of an existing pipeline file (the pipeline, its resources, any `.blobl` or `.env.example`), and an Edit
 //     whose `old_string` is the whole file, are denied (`NO_CHANGE_OVERWRITE_TEXT`); a Write over the pipeline's
@@ -337,7 +339,7 @@ export const NO_DESCRIBE_EDIT_TEXT = 'The pipeline is never changed in describe:
 /** Story 13: the deny of every write of an explain run. */
 export const EXPLAIN_NO_WRITE_TEXT = 'Explain writes nothing: answer from the files.';
 /** Story 13: the deny of an explain run's shell command (other than the skills' own rpcn_check.py). Bug 74: it says the command did not run, and names the tools that list and read files. */
-export const EXPLAIN_NO_SHELL_TEXT = 'Not run: Explain runs no shell command but the skills\' rpcn_check.py checks (never its run), so nothing is running. To list or read the workspace\'s files, use Read, Glob and Grep (no card), or the rpcn tools.';
+export const EXPLAIN_NO_SHELL_TEXT = 'Not run: Explain runs no shell command but the skills\' rpcn_check.py checks (never its run or source), so nothing is running. To list or read the workspace\'s files, use Read, Glob and Grep (no card), or the rpcn tools.';
 
 /** Bug 76 (review loop 1): the deny of an explain run's `rpcn_run` tool call. */
 export const EXPLAIN_NO_RUN_TEXT = 'Explain runs no pipeline: answer from the files.';
@@ -609,6 +611,13 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 		// unbounded one is refused by the story 13 fallback below.
 		if (sub === 'run' && ctx.mode === 'explain') {
 			return { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT };
+		}
+		// Story 84: `source` reaches the network (Redpanda Connect source from GitHub): denied in Explain,
+		// asked elsewhere (its session key is `rpcn_check source`).
+		if (sub === 'source') {
+			return ctx.mode === 'explain'
+				? { kind: 'deny', message: EXPLAIN_NO_SHELL_TEXT }
+				: { kind: 'ask', sessionKey: shellKey(input.command as string, ctx.workspace, ctx.skillsDir, undefined, ctx.agentTmpDir) };
 		}
 		if (sub !== undefined) {
 			return { kind: 'allow', reason: 'the skills\' own rpcn_check call' };

@@ -1,8 +1,8 @@
 // Ticket 6.2 (AC 2), story 8.2: checks what the VSIX holds. There is one VSIX, for every platform; it
 // never carries Anthropic's code (the user installs the assistant runtime from VS Code):
 //   - the @platformatic/kafka CRC-32C wasm (`extension/dist/native.wasm`) and no native module (`.node`);
-//   - the bundled skills (`extension/assets/rpcn-skills/PIN`, `.claude-plugin/plugin.json` and the three
-//     `skills/<name>/SKILL.md`);
+//   - the bundled skills (`extension/assets/rpcn-skills/PIN`, `.claude-plugin/plugin.json` and the four
+//     `skills/<name>/SKILL.md`; story 84: rpcn-explain's too, bundled though the model is not offered it);
 //   - the runtime manifest (`extension/assets/agent-runtime.json`), for the exact `x.y.z` SDK pin of the
 //     VSIX's own `package.json`, listing the platform packages at that version with sha512 integrities;
 //   - no `@anthropic-ai/claude-agent-sdk*` file anywhere, no `claude` binary, no `node_modules/`, and no
@@ -103,7 +103,7 @@ export function problemsOf(entries) {
 		'extension/package.json',
 		'extension/assets/rpcn-skills/PIN',
 		'extension/assets/rpcn-skills/.claude-plugin/plugin.json',
-		...['rpcn-design', 'rpcn-author', 'rpcn-test'].map((skill) => `extension/assets/rpcn-skills/skills/${skill}/SKILL.md`),
+		...['rpcn-design', 'rpcn-author', 'rpcn-test', 'rpcn-explain'].map((skill) => `extension/assets/rpcn-skills/skills/${skill}/SKILL.md`),
 		'extension/assets/agent-runtime.json',
 	];
 	for (const file of required.filter((f) => !names.includes(f))) {

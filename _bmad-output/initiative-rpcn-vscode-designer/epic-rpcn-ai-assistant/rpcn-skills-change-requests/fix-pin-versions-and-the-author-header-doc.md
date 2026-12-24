@@ -1,6 +1,6 @@
 # Change request: one set of tested pins, and rpcn-author carries the hand-off header rules
 
-> **Status (2026-12-18): open, not yet sent.** No sign of it in the rpcn-skills checkout at `9555d68`. To send to the rpcn-skills project.
+> **Status (2026-12-24): landed in rpcn-skills `ec6aa38`** (bundled since story 84). One newest pin everywhere (`REFS_VERSION = "4.123.0"`, the references name the floor and the newest pin); rpcn-author's `shared.txt` maps `handoff-header.md`; rpcn-author's and rpcn-test's copies go in the temp folder the host names (such as a `TMPDIR` its prompt gives), else `/tmp` (rpcn-skills `520e76b`). The extension keeps its own TMPDIR prompt line (`tmpDirRule`): it names that folder. Nothing left to send.
 
 ## Context
 

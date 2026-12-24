@@ -39,7 +39,7 @@ passes with a made-up value:
   (`meta error = error()`), never a `mapping` with `root = this`: on a
   non-JSON payload that mapping fails and the metadata is lost.
 
-These facts are proved on both pins, 4.100.0 and 4.120.0, each by a
+These facts are proved on both pins, 4.100.0 and 4.123.0, each by a
 `RealBinaryCommandsTest` test with a `SOURCES.md` row:
 
 - the `.lowercase()` and `.string()` behaviour:
@@ -72,6 +72,22 @@ one message:
 Ask only about choices that change what the pipeline does. Never ask what
 the binary (Steps 3 and 4), a ready design note or the request already
 answers. With nothing to ask, write without a question.
+
+## A component's behaviour nothing settles
+
+A behaviour of a listed component that the pipeline relies on (such as
+whether a cache honours the `ttl` the `cache` output gives it) is settled
+only by Step 4's `fields` output, `caches.md`, a fact this file or
+`pipeline-files.md` cites, or a ready design note (an rpcn-explain
+answer it records, with its label, counts). When none of them settles
+it, never state it from memory, and never call rpcn-explain yourself:
+
+- It is not a question for the round, and it never blocks: build as the
+  request asks, and claim nothing about the behaviour in the reply or
+  any file.
+- Say it as an open question naming rpcn-explain, with the exact
+  question: `Not settled: <the question>. Ask rpcn-explain.` Interactive,
+  it goes in the reply; headless, it is one `open_questions` line.
 
 Asking (interactive):
 
@@ -107,4 +123,5 @@ picks never block: the run ends `complete`. These still end `blocked`,
 with nothing written: an existing pipeline on a write request (Step 2
 stops there; a change request is `change.md`'s), an
 existing resources or `.blobl` file, and no listed component that fits
-(never write one that doesn't), as `status-block.md` says.
+(never write one that doesn't), as `status-block.md` says. For an existing
+file, the reply's Next is: re-run with a new name.

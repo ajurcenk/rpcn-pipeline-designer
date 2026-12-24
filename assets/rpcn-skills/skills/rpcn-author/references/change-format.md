@@ -31,13 +31,14 @@ major they do not know, through `rpcn_check.py hash --check`.
     changes it, recorded relative to the proposal's folder (such as
     `<name>.resources.yaml` or `../resources.yaml`).
 
-  - then the design note `<name>.design.md` when a diff changes it (a
-    departure's Deviations row, below), recorded relative to the
+  - then, last, the design note `<name>.design.md` when the change was
+    read against it (a ready note) or a diff changes it (a departure's
+    Deviations row, below), listed once and recorded relative to the
     proposal's folder.
 
   A file a diff creates (`--- /dev/null`) is not an input: there is nothing
-  to hash. A design note the change was only read against, with no diff
-  against it, is not an input either.
+  to hash. A note that is missing or not ready is not an input: the change
+  was not made from it.
 
 When any input changes, `hash --check` reports the proposal as not ready,
 so a proposal is never applied to a file it was not made against.
@@ -50,7 +51,9 @@ so a proposal is never applied to a file it was not made against.
   binary doesn't list), and a `[blocking]` item says why. A draft is never
   applied.
 - `superseded` is not used: rpcn-author writes a new proposal over its own
-  old one.
+  old one. When the old one was never applied (every input still matches),
+  the writer reports it in the reply and in `open_questions`
+  (`change.md` §5).
 
 ## Sections
 
@@ -120,8 +123,10 @@ nothing.
 
 ## Example
 
-The pipeline is the example `orders.yaml` in `test-report-format.md`. The
-request: "drop test orders before posting". The proposal:
+The pipeline is the example `orders.yaml` in `test-report-format.md`. In
+this example no design note sits beside `orders.yaml`, so `inputs` is the
+pipeline alone. The request: "drop test orders before posting". The
+proposal:
 
 <!-- The sha256 is the real hash of the example orders.yaml in test-report-format.md, and
      the diff applies to it; the rpcn_check tests check both. -->

@@ -7,3 +7,6 @@ formats/test-report-format.md references/test-report-format.md
 formats/design-format.md references/design-format.md
 formats/blobl-files.md references/blobl-files.md
 formats/change-format.md references/change-format.md
+formats/handoff-header.md references/handoff-header.md
+failure-modes/author-test.md references/failure-modes.md
+facts/caches.md references/caches.md

@@ -27,6 +27,27 @@ delivery guarantee, ordering, the idempotency key) counts as given by the
 request, so `questions.md` asks only what the change leaves open. Its rules
 for headless and interactive runs apply to the rewrite as to a new note.
 
+## An rpcn-explain answer
+
+A request may give rpcn-explain's answer to an open decision that names
+it (`questions.md`, "A component question nothing settles"). Each claim
+in that answer carries one of rpcn-explain's labels: `binary <version>`,
+`curated fact <low>–<high>`, `source <repo> <tag>`, or `not known`.
+
+- **A labelled answer** (any label but `not known`) settles that
+  decision. Keep everything else the note decided ("The starting
+  point"). Drop the decision from Open decisions, and write the answer
+  in the section it decides (such as Outputs, or Idempotency), claiming
+  no more than it says, followed by its label:
+  `(rpcn-explain: source connect v4.123.0)`. A part the answer adds or
+  removes is picked and checked in Steps 3 and 4. The note is `ready` if
+  nothing else blocks (the Ready rule).
+- **A `not known` answer** settles nothing: the decision stays
+  `[blocking]`, with `rpcn-explain: not known` after its question, and the
+  note stays `draft` (headless: `blocked`, as `status-block.md` says).
+- **An answer with no label** is the user's own: as `questions.md` says
+  for one ("you said …").
+
 ## Steps 3 to 6
 
 - **Steps 3 and 4:** run `list` and `fields` for every component the

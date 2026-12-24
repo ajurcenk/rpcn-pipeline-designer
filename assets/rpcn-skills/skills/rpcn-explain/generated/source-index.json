@@ -1,0 +1,2558 @@
+{
+  "generated_by": "tools/gen_refs.py",
+  "pins": {
+    "4.100.0": {
+      "benthos_version": "4.76.0",
+      "components": {
+        "buffers": {
+          "memory": {
+            "path": "internal/impl/pure/buffer_memory.go",
+            "repo": "benthos"
+          },
+          "none": {
+            "path": "internal/impl/pure/buffer_none.go",
+            "repo": "benthos"
+          },
+          "sqlite": {
+            "path": "internal/impl/sql/buffer_sqlite.go",
+            "repo": "connect"
+          },
+          "system_window": {
+            "path": "internal/impl/pure/buffer_system_window.go",
+            "repo": "benthos"
+          }
+        },
+        "caches": {
+          "aws_dynamodb": {
+            "path": "internal/impl/aws/dynamodb/cache.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/cache.go",
+            "repo": "connect"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/cache.go",
+            "repo": "connect"
+          },
+          "file": {
+            "path": "internal/impl/io/cache_file.go",
+            "repo": "benthos"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/cache_cloud_storage.go",
+            "repo": "connect"
+          },
+          "lru": {
+            "path": "internal/impl/pure/cache_lru.go",
+            "repo": "benthos"
+          },
+          "memcached": {
+            "path": "internal/impl/memcached/cache.go",
+            "repo": "connect"
+          },
+          "memory": {
+            "path": "internal/impl/pure/cache_memory.go",
+            "repo": "benthos"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/cache.go",
+            "repo": "connect"
+          },
+          "multilevel": {
+            "path": "internal/impl/pure/cache_multilevel.go",
+            "repo": "benthos"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/cache_kv.go",
+            "repo": "connect"
+          },
+          "noop": {
+            "path": "internal/impl/pure/cache_noop.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/cache.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/cache_redpanda.go",
+            "repo": "connect"
+          },
+          "ristretto": {
+            "path": "internal/impl/dgraph/cache_ristretto.go",
+            "repo": "connect"
+          },
+          "sql": {
+            "path": "internal/impl/sql/cache_sql.go",
+            "repo": "connect"
+          },
+          "ttlru": {
+            "path": "internal/impl/pure/cache_ttlru.go",
+            "repo": "benthos"
+          }
+        },
+        "inputs": {
+          "amqp_0_9": {
+            "path": "internal/impl/amqp09/input.go",
+            "repo": "connect"
+          },
+          "amqp_1": {
+            "path": "internal/impl/amqp1/input.go",
+            "repo": "connect"
+          },
+          "aws_cloudwatch_logs": {
+            "path": "internal/impl/aws/cloudwatch/input_logs.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb_cdc": {
+            "path": "internal/impl/aws/dynamodb/input_cdc.go",
+            "repo": "connect"
+          },
+          "aws_kinesis": {
+            "path": "internal/impl/aws/kinesis/input.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/input.go",
+            "repo": "connect"
+          },
+          "aws_sqs": {
+            "path": "internal/impl/aws/sqs/input.go",
+            "repo": "connect"
+          },
+          "azure_blob_storage": {
+            "path": "internal/impl/azure/input_blob_storage.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/input_cosmosdb.go",
+            "repo": "connect"
+          },
+          "azure_queue_storage": {
+            "path": "internal/impl/azure/input_queue_storage.go",
+            "repo": "connect"
+          },
+          "azure_table_storage": {
+            "path": "internal/impl/azure/input_table_storage.go",
+            "repo": "connect"
+          },
+          "batched": {
+            "path": "internal/impl/pure/input_batched.go",
+            "repo": "benthos"
+          },
+          "beanstalkd": {
+            "path": "internal/impl/beanstalkd/input.go",
+            "repo": "connect"
+          },
+          "broker": {
+            "path": "internal/impl/pure/input_broker.go",
+            "repo": "benthos"
+          },
+          "cassandra": {
+            "path": "internal/impl/cassandra/input.go",
+            "repo": "connect"
+          },
+          "cockroachdb_changefeed": {
+            "path": "internal/impl/cockroachdb/input_changefeed.go",
+            "repo": "connect"
+          },
+          "csv": {
+            "path": "internal/impl/io/input_csv.go",
+            "repo": "benthos"
+          },
+          "discord": {
+            "path": "internal/impl/discord/input.go",
+            "repo": "connect"
+          },
+          "dynamic": {
+            "path": "internal/impl/io/input_dynamic.go",
+            "repo": "benthos"
+          },
+          "file": {
+            "path": "internal/impl/io/input_file.go",
+            "repo": "benthos"
+          },
+          "gateway": {
+            "path": "internal/impl/gateway/input.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery_select": {
+            "path": "internal/impl/gcp/input_bigquery_select.go",
+            "repo": "connect"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/input_cloud_storage.go",
+            "repo": "connect"
+          },
+          "gcp_pubsub": {
+            "path": "internal/impl/gcp/input_pubsub.go",
+            "repo": "connect"
+          },
+          "gcp_spanner_cdc": {
+            "path": "internal/impl/gcp/enterprise/input_spanner_cdc.go",
+            "repo": "connect"
+          },
+          "generate": {
+            "path": "internal/impl/pure/input_generate.go",
+            "repo": "benthos"
+          },
+          "git": {
+            "path": "internal/impl/git/input.go",
+            "repo": "connect"
+          },
+          "hdfs": {
+            "path": "internal/impl/hdfs/input.go",
+            "repo": "connect"
+          },
+          "http_client": {
+            "path": "internal/impl/io/input_http_client.go",
+            "repo": "benthos"
+          },
+          "http_server": {
+            "path": "internal/impl/io/input_http_server.go",
+            "repo": "benthos"
+          },
+          "inproc": {
+            "path": "internal/impl/pure/input_inproc.go",
+            "repo": "benthos"
+          },
+          "jira": {
+            "path": "internal/impl/jira/input_jira.go",
+            "repo": "connect"
+          },
+          "kafka": {
+            "path": "internal/impl/kafka/input_sarama_kafka.go",
+            "repo": "connect"
+          },
+          "kafka_franz": {
+            "path": "internal/impl/kafka/input_kafka_franz.go",
+            "repo": "connect"
+          },
+          "microsoft_sql_server_cdc": {
+            "path": "internal/impl/mssqlserver/input_mssqlserver_cdc.go",
+            "repo": "connect"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/input.go",
+            "repo": "connect"
+          },
+          "mongodb_cdc": {
+            "path": "internal/impl/mongodb/cdc/input.go",
+            "repo": "connect"
+          },
+          "mqtt": {
+            "path": "internal/impl/mqtt/input.go",
+            "repo": "connect"
+          },
+          "mysql_cdc": {
+            "path": "internal/impl/mysql/input_mysql_stream.go",
+            "repo": "connect"
+          },
+          "nanomsg": {
+            "path": "internal/impl/nanomsg/input.go",
+            "repo": "connect"
+          },
+          "nats": {
+            "path": "internal/impl/nats/input.go",
+            "repo": "connect"
+          },
+          "nats_jetstream": {
+            "path": "internal/impl/nats/input_jetstream.go",
+            "repo": "connect"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/input_kv.go",
+            "repo": "connect"
+          },
+          "nats_stream": {
+            "path": "internal/impl/nats/input_stream.go",
+            "repo": "connect"
+          },
+          "nsq": {
+            "path": "internal/impl/nsq/input.go",
+            "repo": "connect"
+          },
+          "ockam_kafka": {
+            "path": "internal/impl/ockam/input_kafka.go",
+            "repo": "connect"
+          },
+          "oracledb_cdc": {
+            "path": "internal/impl/oracledb/input_oracledb_cdc.go",
+            "repo": "connect"
+          },
+          "otlp_grpc": {
+            "path": "internal/impl/otlp/input_grpc.go",
+            "repo": "connect"
+          },
+          "otlp_http": {
+            "path": "internal/impl/otlp/input_http.go",
+            "repo": "connect"
+          },
+          "parquet": {
+            "path": "internal/impl/parquet/input_parquet.go",
+            "repo": "connect"
+          },
+          "pg_stream": {
+            "path": "internal/impl/postgresql/input_pg_stream.go",
+            "repo": "connect"
+          },
+          "postgres_cdc": {
+            "path": "internal/impl/postgresql/input_pg_stream.go",
+            "repo": "connect"
+          },
+          "pulsar": {
+            "path": "internal/impl/pulsar/input.go",
+            "repo": "connect"
+          },
+          "read_until": {
+            "path": "internal/impl/pure/input_read_until.go",
+            "repo": "benthos"
+          },
+          "redis_list": {
+            "path": "internal/impl/redis/input_list.go",
+            "repo": "connect"
+          },
+          "redis_pubsub": {
+            "path": "internal/impl/redis/input_pubsub.go",
+            "repo": "connect"
+          },
+          "redis_scan": {
+            "path": "internal/impl/redis/input_scan.go",
+            "repo": "connect"
+          },
+          "redis_streams": {
+            "path": "internal/impl/redis/input_streams.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/input_redpanda.go",
+            "repo": "connect"
+          },
+          "redpanda_common": {
+            "path": "internal/impl/kafka/enterprise/redpanda_common_input.go",
+            "repo": "connect"
+          },
+          "redpanda_migrator": {
+            "path": "internal/impl/redpanda/migrator/migrator.go",
+            "repo": "connect"
+          },
+          "resource": {
+            "path": "internal/impl/pure/input_resource.go",
+            "repo": "benthos"
+          },
+          "salesforce": {
+            "path": "internal/impl/salesforce/input_salesforce.go",
+            "repo": "connect"
+          },
+          "salesforce_cdc": {
+            "path": "internal/impl/salesforce/input_salesforce_cdc.go",
+            "repo": "connect"
+          },
+          "salesforce_graphql": {
+            "path": "internal/impl/salesforce/input_salesforce_graphql.go",
+            "repo": "connect"
+          },
+          "schema_registry": {
+            "path": "internal/impl/kafka/input_schema_registry.go",
+            "repo": "connect"
+          },
+          "sequence": {
+            "path": "internal/impl/pure/input_sequence.go",
+            "repo": "benthos"
+          },
+          "sftp": {
+            "path": "internal/impl/sftp/input.go",
+            "repo": "connect"
+          },
+          "slack": {
+            "path": "internal/impl/slack/input.go",
+            "repo": "connect"
+          },
+          "slack_users": {
+            "path": "internal/impl/slack/input_users.go",
+            "repo": "connect"
+          },
+          "socket": {
+            "path": "internal/impl/io/input_socket.go",
+            "repo": "benthos"
+          },
+          "socket_server": {
+            "path": "internal/impl/io/input_socket_server.go",
+            "repo": "benthos"
+          },
+          "spicedb_watch": {
+            "path": "internal/impl/spicedb/watch_input.go",
+            "repo": "connect"
+          },
+          "splunk": {
+            "path": "internal/impl/splunk/input.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/input_sql_raw.go",
+            "repo": "connect"
+          },
+          "sql_select": {
+            "path": "internal/impl/sql/input_sql_select.go",
+            "repo": "connect"
+          },
+          "stdin": {
+            "path": "internal/impl/io/input_stdin.go",
+            "repo": "benthos"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/input_subprocess.go",
+            "repo": "benthos"
+          },
+          "timeplus": {
+            "path": "internal/impl/timeplus/input.go",
+            "repo": "connect"
+          },
+          "twitter_search": {
+            "path": "internal/impl/twitter/search_input.tmpl.yaml",
+            "repo": "connect"
+          },
+          "websocket": {
+            "path": "internal/impl/io/input_websocket.go",
+            "repo": "benthos"
+          }
+        },
+        "metrics": {
+          "aws_cloudwatch": {
+            "path": "internal/impl/aws/cloudwatch/metrics.go",
+            "repo": "connect"
+          },
+          "influxdb": {
+            "path": "internal/impl/influxdb/metrics_influxdb.go",
+            "repo": "connect"
+          },
+          "json_api": {
+            "path": "internal/impl/io/metrics_json_api.go",
+            "repo": "benthos"
+          },
+          "logger": {
+            "path": "internal/impl/pure/metrics_logger.go",
+            "repo": "benthos"
+          },
+          "none": {
+            "path": "internal/impl/pure/metrics_none.go",
+            "repo": "benthos"
+          },
+          "open_telemetry_collector": {
+            "path": "internal/impl/otlp/metrics_otlp.go",
+            "repo": "connect"
+          },
+          "prometheus": {
+            "path": "internal/impl/prometheus/metrics_prometheus.go",
+            "repo": "connect"
+          },
+          "statsd": {
+            "path": "internal/impl/statsd/metrics_statsd.go",
+            "repo": "connect"
+          }
+        },
+        "outputs": {
+          "amqp_0_9": {
+            "path": "internal/impl/amqp09/output.go",
+            "repo": "connect"
+          },
+          "amqp_1": {
+            "path": "internal/impl/amqp1/output.go",
+            "repo": "connect"
+          },
+          "arc": {
+            "path": "internal/impl/arc/output.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb": {
+            "path": "internal/impl/aws/dynamodb/output.go",
+            "repo": "connect"
+          },
+          "aws_kinesis": {
+            "path": "internal/impl/aws/kinesis/output.go",
+            "repo": "connect"
+          },
+          "aws_kinesis_firehose": {
+            "path": "internal/impl/aws/kinesis/output_firehose.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/output.go",
+            "repo": "connect"
+          },
+          "aws_sns": {
+            "path": "internal/impl/aws/sns/output.go",
+            "repo": "connect"
+          },
+          "aws_sqs": {
+            "path": "internal/impl/aws/sqs/output.go",
+            "repo": "connect"
+          },
+          "azure_blob_storage": {
+            "path": "internal/impl/azure/output_blob_storage.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/output_cosmosdb.go",
+            "repo": "connect"
+          },
+          "azure_data_lake_gen2": {
+            "path": "internal/impl/azure/output_data_lake.go",
+            "repo": "connect"
+          },
+          "azure_queue_storage": {
+            "path": "internal/impl/azure/output_queue_storage.go",
+            "repo": "connect"
+          },
+          "azure_table_storage": {
+            "path": "internal/impl/azure/output_table_storage.go",
+            "repo": "connect"
+          },
+          "beanstalkd": {
+            "path": "internal/impl/beanstalkd/output.go",
+            "repo": "connect"
+          },
+          "broker": {
+            "path": "internal/impl/pure/output_broker.go",
+            "repo": "benthos"
+          },
+          "cache": {
+            "path": "internal/impl/pure/output_cache.go",
+            "repo": "benthos"
+          },
+          "cassandra": {
+            "path": "internal/impl/cassandra/output.go",
+            "repo": "connect"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/output.go",
+            "repo": "connect"
+          },
+          "cyborgdb": {
+            "path": "internal/impl/cyborgdb/output.go",
+            "repo": "connect"
+          },
+          "cypher": {
+            "path": "internal/impl/cypher/output.go",
+            "repo": "connect"
+          },
+          "discord": {
+            "path": "internal/impl/discord/output.go",
+            "repo": "connect"
+          },
+          "doris_stream_load": {
+            "path": "internal/impl/doris/output_stream_load.go",
+            "repo": "connect"
+          },
+          "drop": {
+            "path": "internal/impl/pure/output_drop.go",
+            "repo": "benthos"
+          },
+          "drop_on": {
+            "path": "internal/impl/pure/output_drop_on.go",
+            "repo": "benthos"
+          },
+          "dynamic": {
+            "path": "internal/impl/io/output_dynamic.go",
+            "repo": "benthos"
+          },
+          "elasticsearch_v8": {
+            "path": "internal/impl/elasticsearch/v8/output.go",
+            "repo": "connect"
+          },
+          "elasticsearch_v9": {
+            "path": "internal/impl/elasticsearch/v9/output.go",
+            "repo": "connect"
+          },
+          "fallback": {
+            "path": "internal/impl/pure/output_fallback.go",
+            "repo": "benthos"
+          },
+          "file": {
+            "path": "internal/impl/io/output_file.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery": {
+            "path": "internal/impl/gcp/output_bigquery.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery_write_api": {
+            "path": "internal/impl/gcp/enterprise/bigquery/output.go",
+            "repo": "connect"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/output_cloud_storage.go",
+            "repo": "connect"
+          },
+          "gcp_pubsub": {
+            "path": "internal/impl/gcp/output_pubsub.go",
+            "repo": "connect"
+          },
+          "hdfs": {
+            "path": "internal/impl/hdfs/output.go",
+            "repo": "connect"
+          },
+          "http_client": {
+            "path": "internal/impl/io/output_http_client.go",
+            "repo": "benthos"
+          },
+          "http_server": {
+            "path": "internal/impl/io/output_http_server.go",
+            "repo": "benthos"
+          },
+          "iceberg": {
+            "path": "internal/impl/iceberg/output_iceberg.go",
+            "repo": "connect"
+          },
+          "inproc": {
+            "path": "internal/impl/pure/output_inproc.go",
+            "repo": "benthos"
+          },
+          "kafka": {
+            "path": "internal/impl/kafka/output_sarama_kafka.go",
+            "repo": "connect"
+          },
+          "kafka_franz": {
+            "path": "internal/impl/kafka/output_kafka_franz.go",
+            "repo": "connect"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/output.go",
+            "repo": "connect"
+          },
+          "mqtt": {
+            "path": "internal/impl/mqtt/output.go",
+            "repo": "connect"
+          },
+          "nanomsg": {
+            "path": "internal/impl/nanomsg/output.go",
+            "repo": "connect"
+          },
+          "nats": {
+            "path": "internal/impl/nats/output.go",
+            "repo": "connect"
+          },
+          "nats_jetstream": {
+            "path": "internal/impl/nats/output_jetstream.go",
+            "repo": "connect"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/output_kv.go",
+            "repo": "connect"
+          },
+          "nats_stream": {
+            "path": "internal/impl/nats/output_stream.go",
+            "repo": "connect"
+          },
+          "nsq": {
+            "path": "internal/impl/nsq/output.go",
+            "repo": "connect"
+          },
+          "ockam_kafka": {
+            "path": "internal/impl/ockam/output_kafka.go",
+            "repo": "connect"
+          },
+          "opensearch": {
+            "path": "internal/impl/opensearch/output.go",
+            "repo": "connect"
+          },
+          "otlp_grpc": {
+            "path": "internal/impl/otlp/output_grpc.go",
+            "repo": "connect"
+          },
+          "otlp_http": {
+            "path": "internal/impl/otlp/output_http.go",
+            "repo": "connect"
+          },
+          "pinecone": {
+            "path": "internal/impl/pinecone/output.go",
+            "repo": "connect"
+          },
+          "pulsar": {
+            "path": "internal/impl/pulsar/output.go",
+            "repo": "connect"
+          },
+          "pusher": {
+            "path": "internal/impl/pusher/output_pusher.go",
+            "repo": "connect"
+          },
+          "qdrant": {
+            "path": "internal/impl/qdrant/output.go",
+            "repo": "connect"
+          },
+          "questdb": {
+            "path": "internal/impl/questdb/output.go",
+            "repo": "connect"
+          },
+          "redis_hash": {
+            "path": "internal/impl/redis/output_hash.go",
+            "repo": "connect"
+          },
+          "redis_list": {
+            "path": "internal/impl/redis/output_list.go",
+            "repo": "connect"
+          },
+          "redis_pubsub": {
+            "path": "internal/impl/redis/output_pubsub.go",
+            "repo": "connect"
+          },
+          "redis_streams": {
+            "path": "internal/impl/redis/output_streams.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/output_redpanda.go",
+            "repo": "connect"
+          },
+          "redpanda_common": {
+            "path": "internal/impl/kafka/enterprise/redpanda_common_output.go",
+            "repo": "connect"
+          },
+          "redpanda_migrator": {
+            "path": "internal/impl/redpanda/migrator/migrator.go",
+            "repo": "connect"
+          },
+          "reject": {
+            "path": "internal/impl/pure/output_reject.go",
+            "repo": "benthos"
+          },
+          "reject_errored": {
+            "path": "internal/impl/pure/output_reject_errored.go",
+            "repo": "benthos"
+          },
+          "resource": {
+            "path": "internal/impl/pure/output_resource.go",
+            "repo": "benthos"
+          },
+          "retry": {
+            "path": "internal/impl/pure/output_retry.go",
+            "repo": "benthos"
+          },
+          "salesforce_sink": {
+            "path": "internal/impl/salesforce/output_salesforce.go",
+            "repo": "connect"
+          },
+          "schema_registry": {
+            "path": "internal/impl/kafka/output_schema_registry.go",
+            "repo": "connect"
+          },
+          "sftp": {
+            "path": "internal/impl/sftp/output.go",
+            "repo": "connect"
+          },
+          "slack_post": {
+            "path": "internal/impl/slack/output_post.go",
+            "repo": "connect"
+          },
+          "slack_reaction": {
+            "path": "internal/impl/slack/output_reaction.go",
+            "repo": "connect"
+          },
+          "snowflake_put": {
+            "path": "internal/impl/snowflake/output_snowflake_put.go",
+            "repo": "connect"
+          },
+          "snowflake_streaming": {
+            "path": "internal/impl/snowflake/output_snowflake_streaming.go",
+            "repo": "connect"
+          },
+          "socket": {
+            "path": "internal/impl/io/output_socket.go",
+            "repo": "benthos"
+          },
+          "splunk_hec": {
+            "path": "internal/impl/splunk/output.go",
+            "repo": "connect"
+          },
+          "sql": {
+            "path": "internal/impl/sql/output_sql_deprecated.go",
+            "repo": "connect"
+          },
+          "sql_insert": {
+            "path": "internal/impl/sql/output_sql_insert.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/output_sql_raw.go",
+            "repo": "connect"
+          },
+          "stdout": {
+            "path": "internal/impl/io/output_stdout.go",
+            "repo": "benthos"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/output_subprocess.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/output_switch.go",
+            "repo": "benthos"
+          },
+          "sync_response": {
+            "path": "internal/impl/pure/output_sync_response.go",
+            "repo": "benthos"
+          },
+          "websocket": {
+            "path": "internal/impl/io/output_websocket.go",
+            "repo": "benthos"
+          }
+        },
+        "processors": {
+          "archive": {
+            "path": "internal/impl/pure/processor_archive.go",
+            "repo": "benthos"
+          },
+          "avro": {
+            "path": "internal/impl/avro/processor.go",
+            "repo": "connect"
+          },
+          "awk": {
+            "path": "internal/impl/awk/processor.go",
+            "repo": "connect"
+          },
+          "aws_bedrock_chat": {
+            "path": "internal/impl/aws/bedrock/processor_chat.go",
+            "repo": "connect"
+          },
+          "aws_bedrock_embeddings": {
+            "path": "internal/impl/aws/bedrock/processor_embeddings.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb_partiql": {
+            "path": "internal/impl/aws/dynamodb/processor_partiql.go",
+            "repo": "connect"
+          },
+          "aws_lambda": {
+            "path": "internal/impl/aws/lambda/processor.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/processor_cosmosdb.go",
+            "repo": "connect"
+          },
+          "benchmark": {
+            "path": "internal/impl/pure/processor_benchmark.go",
+            "repo": "benthos"
+          },
+          "bloblang": {
+            "path": "internal/impl/pure/processor_bloblang.go",
+            "repo": "benthos"
+          },
+          "bounds_check": {
+            "path": "internal/impl/pure/processor_bounds_check.go",
+            "repo": "benthos"
+          },
+          "branch": {
+            "path": "internal/impl/pure/processor_branch.go",
+            "repo": "benthos"
+          },
+          "cache": {
+            "path": "internal/impl/pure/processor_cache.go",
+            "repo": "benthos"
+          },
+          "cached": {
+            "path": "internal/impl/pure/processor_cached.go",
+            "repo": "benthos"
+          },
+          "catch": {
+            "path": "internal/impl/pure/processor_catch.go",
+            "repo": "benthos"
+          },
+          "cohere_chat": {
+            "path": "internal/impl/cohere/chat_processor.go",
+            "repo": "connect"
+          },
+          "cohere_embeddings": {
+            "path": "internal/impl/cohere/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "cohere_rerank": {
+            "path": "internal/impl/cohere/rerank_processor.go",
+            "repo": "connect"
+          },
+          "command": {
+            "path": "internal/impl/io/processor_command.go",
+            "repo": "benthos"
+          },
+          "compress": {
+            "path": "internal/impl/pure/processor_compress.go",
+            "repo": "benthos"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/processor.go",
+            "repo": "connect"
+          },
+          "crash": {
+            "path": "internal/impl/pure/processor_crash.go",
+            "repo": "benthos"
+          },
+          "decompress": {
+            "path": "internal/impl/pure/processor_decompress.go",
+            "repo": "benthos"
+          },
+          "dedupe": {
+            "path": "internal/impl/pure/processor_dedupe.go",
+            "repo": "benthos"
+          },
+          "for_each": {
+            "path": "internal/impl/pure/processor_for_each.go",
+            "repo": "benthos"
+          },
+          "gcp_bigquery_select": {
+            "path": "internal/impl/gcp/processor_bigquery_select.go",
+            "repo": "connect"
+          },
+          "gcp_vertex_ai_chat": {
+            "path": "internal/impl/gcp/processor_vertex_ai_chat.go",
+            "repo": "connect"
+          },
+          "gcp_vertex_ai_embeddings": {
+            "path": "internal/impl/gcp/processor_vertex_ai_embeddings.go",
+            "repo": "connect"
+          },
+          "google_drive_download": {
+            "path": "internal/impl/google/drive_download.go",
+            "repo": "connect"
+          },
+          "google_drive_list_labels": {
+            "path": "internal/impl/google/drive_file_labels.go",
+            "repo": "connect"
+          },
+          "google_drive_search": {
+            "path": "internal/impl/google/drive_search.go",
+            "repo": "connect"
+          },
+          "grok": {
+            "path": "internal/impl/pure/processor_grok.go",
+            "repo": "benthos"
+          },
+          "group_by": {
+            "path": "internal/impl/pure/processor_group_by.go",
+            "repo": "benthos"
+          },
+          "group_by_value": {
+            "path": "internal/impl/pure/processor_group_by_value.go",
+            "repo": "benthos"
+          },
+          "http": {
+            "path": "internal/impl/io/processor_http.go",
+            "repo": "benthos"
+          },
+          "insert_part": {
+            "path": "internal/impl/pure/processor_insert_part.go",
+            "repo": "benthos"
+          },
+          "javascript": {
+            "path": "internal/impl/javascript/processor.go",
+            "repo": "connect"
+          },
+          "jira": {
+            "path": "internal/impl/jira/processor_jira.go",
+            "repo": "connect"
+          },
+          "jmespath": {
+            "path": "internal/impl/pure/processor_jmespath.go",
+            "repo": "benthos"
+          },
+          "jq": {
+            "path": "internal/impl/pure/processor_jq.go",
+            "repo": "benthos"
+          },
+          "json_schema": {
+            "path": "internal/impl/pure/processor_jsonschema.go",
+            "repo": "benthos"
+          },
+          "log": {
+            "path": "internal/impl/pure/processor_log.go",
+            "repo": "benthos"
+          },
+          "mapping": {
+            "path": "internal/impl/pure/processor_mapping.go",
+            "repo": "benthos"
+          },
+          "metric": {
+            "path": "internal/impl/pure/processor_metric.go",
+            "repo": "benthos"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/processor.go",
+            "repo": "connect"
+          },
+          "msgpack": {
+            "path": "internal/impl/msgpack/processor.go",
+            "repo": "connect"
+          },
+          "mutation": {
+            "path": "internal/impl/pure/processor_mutation.go",
+            "repo": "benthos"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/processor_kv.go",
+            "repo": "connect"
+          },
+          "nats_request_reply": {
+            "path": "internal/impl/nats/processor_request_reply.go",
+            "repo": "connect"
+          },
+          "noop": {
+            "path": "internal/impl/pure/processor_noop.go",
+            "repo": "benthos"
+          },
+          "ollama_chat": {
+            "path": "internal/impl/ollama/chat_processor.go",
+            "repo": "connect"
+          },
+          "ollama_embeddings": {
+            "path": "internal/impl/ollama/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "ollama_moderation": {
+            "path": "internal/impl/ollama/moderation_processor.go",
+            "repo": "connect"
+          },
+          "openai_chat_completion": {
+            "path": "internal/impl/openai/chat_processor.go",
+            "repo": "connect"
+          },
+          "openai_embeddings": {
+            "path": "internal/impl/openai/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "openai_image_generation": {
+            "path": "internal/impl/openai/image_processor.go",
+            "repo": "connect"
+          },
+          "openai_speech": {
+            "path": "internal/impl/openai/speech_processor.go",
+            "repo": "connect"
+          },
+          "openai_transcription": {
+            "path": "internal/impl/openai/transcription_processor.go",
+            "repo": "connect"
+          },
+          "openai_translation": {
+            "path": "internal/impl/openai/translation_processor.go",
+            "repo": "connect"
+          },
+          "parallel": {
+            "path": "internal/impl/pure/processor_parallel.go",
+            "repo": "benthos"
+          },
+          "parquet": {
+            "path": "internal/impl/parquet/processor.go",
+            "repo": "connect"
+          },
+          "parquet_decode": {
+            "path": "internal/impl/parquet/processor_decode.go",
+            "repo": "connect"
+          },
+          "parquet_encode": {
+            "path": "internal/impl/parquet/processor_encode.go",
+            "repo": "connect"
+          },
+          "parse_log": {
+            "path": "internal/impl/pure/processor_parse_log.go",
+            "repo": "benthos"
+          },
+          "processors": {
+            "path": "internal/impl/pure/processor_processors.go",
+            "repo": "benthos"
+          },
+          "protobuf": {
+            "path": "internal/impl/protobuf/processor_protobuf.go",
+            "repo": "connect"
+          },
+          "qdrant": {
+            "path": "internal/impl/qdrant/processor.go",
+            "repo": "connect"
+          },
+          "rate_limit": {
+            "path": "internal/impl/pure/processor_rate_limit.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/processor.go",
+            "repo": "connect"
+          },
+          "redis_script": {
+            "path": "internal/impl/redis/script_processor.go",
+            "repo": "connect"
+          },
+          "redpanda_data_transform": {
+            "path": "internal/impl/redpanda/processor_data_transform.go",
+            "repo": "connect"
+          },
+          "resource": {
+            "path": "internal/impl/pure/processor_resource.go",
+            "repo": "benthos"
+          },
+          "retry": {
+            "path": "internal/impl/pure/processor_retry.go",
+            "repo": "benthos"
+          },
+          "schema_registry_decode": {
+            "path": "internal/impl/confluent/processor_schema_registry_decode.go",
+            "repo": "connect"
+          },
+          "schema_registry_encode": {
+            "path": "internal/impl/confluent/processor_schema_registry_encode.go",
+            "repo": "connect"
+          },
+          "select_parts": {
+            "path": "internal/impl/pure/processor_select_parts.go",
+            "repo": "benthos"
+          },
+          "sentry_capture": {
+            "path": "internal/impl/sentry/processor_capture.go",
+            "repo": "connect"
+          },
+          "slack_thread": {
+            "path": "internal/impl/slack/processor_thread.go",
+            "repo": "connect"
+          },
+          "sleep": {
+            "path": "internal/impl/pure/processor_sleep.go",
+            "repo": "benthos"
+          },
+          "split": {
+            "path": "internal/impl/pure/processor_split.go",
+            "repo": "benthos"
+          },
+          "sql": {
+            "path": "internal/impl/sql/processor_sql_deprecated.go",
+            "repo": "connect"
+          },
+          "sql_insert": {
+            "path": "internal/impl/sql/processor_sql_insert.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/processor_sql_raw.go",
+            "repo": "connect"
+          },
+          "sql_select": {
+            "path": "internal/impl/sql/processor_sql_select.go",
+            "repo": "connect"
+          },
+          "string_split": {
+            "path": "internal/impl/text/processor_string_split.go",
+            "repo": "connect"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/processor_subprocess.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/processor_switch.go",
+            "repo": "benthos"
+          },
+          "sync_response": {
+            "path": "internal/impl/pure/processor_sync_response.go",
+            "repo": "benthos"
+          },
+          "text_chunker": {
+            "path": "internal/impl/text/text_chunker_processor.go",
+            "repo": "connect"
+          },
+          "try": {
+            "path": "internal/impl/pure/processor_try.go",
+            "repo": "benthos"
+          },
+          "try_catch": {
+            "path": "internal/impl/pure/processor_try_catch.go",
+            "repo": "benthos"
+          },
+          "unarchive": {
+            "path": "internal/impl/pure/processor_unarchive.go",
+            "repo": "benthos"
+          },
+          "wasm": {
+            "path": "internal/impl/wasm/processor_wazero.go",
+            "repo": "connect"
+          },
+          "while": {
+            "path": "internal/impl/pure/processor_while.go",
+            "repo": "benthos"
+          },
+          "workflow": {
+            "path": "internal/impl/pure/processor_workflow.go",
+            "repo": "benthos"
+          },
+          "xml": {
+            "path": "internal/impl/xml/processor.go",
+            "repo": "connect"
+          }
+        },
+        "rate-limits": {
+          "local": {
+            "path": "internal/impl/pure/rate_limit_local.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/rate_limit.go",
+            "repo": "connect"
+          }
+        },
+        "scanners": {
+          "avro": {
+            "path": "internal/impl/avro/scanner.go",
+            "repo": "connect"
+          },
+          "chunker": {
+            "path": "internal/impl/pure/scanner_chunker.go",
+            "repo": "benthos"
+          },
+          "csv": {
+            "path": "internal/impl/pure/scanner_csv.go",
+            "repo": "benthos"
+          },
+          "decompress": {
+            "path": "internal/impl/pure/scanner_decompress.go",
+            "repo": "benthos"
+          },
+          "json_array": {
+            "path": "internal/impl/pure/scanner_json_array.go",
+            "repo": "benthos"
+          },
+          "json_documents": {
+            "path": "internal/impl/pure/scanner_json.go",
+            "repo": "benthos"
+          },
+          "lines": {
+            "path": "internal/impl/pure/scanner_lines.go",
+            "repo": "benthos"
+          },
+          "re_match": {
+            "path": "internal/impl/pure/scanner_re_match.go",
+            "repo": "benthos"
+          },
+          "skip_bom": {
+            "path": "internal/impl/pure/scanner_skip_bom.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/scanner_switch.go",
+            "repo": "benthos"
+          },
+          "tar": {
+            "path": "internal/impl/pure/scanner_tar.go",
+            "repo": "benthos"
+          },
+          "to_the_end": {
+            "path": "internal/impl/pure/scanner_to_the_end.go",
+            "repo": "benthos"
+          }
+        },
+        "tracers": {
+          "gcp_cloudtrace": {
+            "path": "internal/impl/gcp/tracer_cloudtrace.go",
+            "repo": "connect"
+          },
+          "jaeger": {
+            "path": "internal/impl/jaeger/tracer_jaeger.go",
+            "repo": "connect"
+          },
+          "none": {
+            "path": "internal/impl/pure/tracer_none.go",
+            "repo": "benthos"
+          },
+          "open_telemetry_collector": {
+            "path": "internal/impl/otlp/tracer_otlp.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/redpanda/tracer_redpanda.go",
+            "repo": "connect"
+          }
+        }
+      },
+      "connect_tag": "v4.100.0"
+    },
+    "4.123.0": {
+      "benthos_version": "4.86.0",
+      "components": {
+        "buffers": {
+          "memory": {
+            "path": "internal/impl/pure/buffer_memory.go",
+            "repo": "benthos"
+          },
+          "none": {
+            "path": "internal/impl/pure/buffer_none.go",
+            "repo": "benthos"
+          },
+          "sqlite": {
+            "path": "internal/impl/sql/buffer_sqlite.go",
+            "repo": "connect"
+          },
+          "system_window": {
+            "path": "internal/impl/pure/buffer_system_window.go",
+            "repo": "benthos"
+          }
+        },
+        "caches": {
+          "aws_dynamodb": {
+            "path": "internal/impl/aws/dynamodb/cache.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/cache.go",
+            "repo": "connect"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/cache.go",
+            "repo": "connect"
+          },
+          "file": {
+            "path": "internal/impl/io/cache_file.go",
+            "repo": "benthos"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/cache_cloud_storage.go",
+            "repo": "connect"
+          },
+          "lru": {
+            "path": "internal/impl/pure/cache_lru.go",
+            "repo": "benthos"
+          },
+          "memcached": {
+            "path": "internal/impl/memcached/cache.go",
+            "repo": "connect"
+          },
+          "memory": {
+            "path": "internal/impl/pure/cache_memory.go",
+            "repo": "benthos"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/cache.go",
+            "repo": "connect"
+          },
+          "multilevel": {
+            "path": "internal/impl/pure/cache_multilevel.go",
+            "repo": "benthos"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/cache_kv.go",
+            "repo": "connect"
+          },
+          "noop": {
+            "path": "internal/impl/pure/cache_noop.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/cache.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/cache_redpanda.go",
+            "repo": "connect"
+          },
+          "ristretto": {
+            "path": "internal/impl/dgraph/cache_ristretto.go",
+            "repo": "connect"
+          },
+          "sql": {
+            "path": "internal/impl/sql/cache_sql.go",
+            "repo": "connect"
+          },
+          "ttlru": {
+            "path": "internal/impl/pure/cache_ttlru.go",
+            "repo": "benthos"
+          }
+        },
+        "inputs": {
+          "amqp_0_9": {
+            "path": "internal/impl/amqp09/input.go",
+            "repo": "connect"
+          },
+          "amqp_1": {
+            "path": "internal/impl/amqp1/input.go",
+            "repo": "connect"
+          },
+          "aws_cloudwatch_logs": {
+            "path": "internal/impl/aws/cloudwatch/input_logs.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb_cdc": {
+            "path": "internal/impl/aws/dynamodb/input_cdc.go",
+            "repo": "connect"
+          },
+          "aws_kinesis": {
+            "path": "internal/impl/aws/kinesis/input.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/input.go",
+            "repo": "connect"
+          },
+          "aws_sqs": {
+            "path": "internal/impl/aws/sqs/input.go",
+            "repo": "connect"
+          },
+          "azure_blob_storage": {
+            "path": "internal/impl/azure/input_blob_storage.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/input_cosmosdb.go",
+            "repo": "connect"
+          },
+          "azure_queue_storage": {
+            "path": "internal/impl/azure/input_queue_storage.go",
+            "repo": "connect"
+          },
+          "azure_table_storage": {
+            "path": "internal/impl/azure/input_table_storage.go",
+            "repo": "connect"
+          },
+          "batched": {
+            "path": "internal/impl/pure/input_batched.go",
+            "repo": "benthos"
+          },
+          "beanstalkd": {
+            "path": "internal/impl/beanstalkd/input.go",
+            "repo": "connect"
+          },
+          "broker": {
+            "path": "internal/impl/pure/input_broker.go",
+            "repo": "benthos"
+          },
+          "cassandra": {
+            "path": "internal/impl/cassandra/input.go",
+            "repo": "connect"
+          },
+          "cockroachdb_changefeed": {
+            "path": "internal/impl/cockroachdb/input_changefeed.go",
+            "repo": "connect"
+          },
+          "csv": {
+            "path": "internal/impl/io/input_csv.go",
+            "repo": "benthos"
+          },
+          "discord": {
+            "path": "internal/impl/discord/input.go",
+            "repo": "connect"
+          },
+          "dynamic": {
+            "path": "internal/impl/io/input_dynamic.go",
+            "repo": "benthos"
+          },
+          "file": {
+            "path": "internal/impl/io/input_file.go",
+            "repo": "benthos"
+          },
+          "gateway": {
+            "path": "internal/impl/gateway/input.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery_select": {
+            "path": "internal/impl/gcp/input_bigquery_select.go",
+            "repo": "connect"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/input_cloud_storage.go",
+            "repo": "connect"
+          },
+          "gcp_pubsub": {
+            "path": "internal/impl/gcp/input_pubsub.go",
+            "repo": "connect"
+          },
+          "gcp_spanner_cdc": {
+            "path": "internal/impl/gcp/enterprise/input_spanner_cdc.go",
+            "repo": "connect"
+          },
+          "generate": {
+            "path": "internal/impl/pure/input_generate.go",
+            "repo": "benthos"
+          },
+          "git": {
+            "path": "internal/impl/git/input.go",
+            "repo": "connect"
+          },
+          "hdfs": {
+            "path": "internal/impl/hdfs/input.go",
+            "repo": "connect"
+          },
+          "http_client": {
+            "path": "internal/impl/io/input_http_client.go",
+            "repo": "benthos"
+          },
+          "http_server": {
+            "path": "internal/impl/io/input_http_server.go",
+            "repo": "benthos"
+          },
+          "inproc": {
+            "path": "internal/impl/pure/input_inproc.go",
+            "repo": "benthos"
+          },
+          "jira": {
+            "path": "internal/impl/jira/input_jira.go",
+            "repo": "connect"
+          },
+          "kafka": {
+            "path": "internal/impl/kafka/input_sarama_kafka.go",
+            "repo": "connect"
+          },
+          "kafka_franz": {
+            "path": "internal/impl/kafka/input_kafka_franz.go",
+            "repo": "connect"
+          },
+          "microsoft_sql_server_cdc": {
+            "path": "internal/impl/mssqlserver/input_mssqlserver_cdc.go",
+            "repo": "connect"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/input.go",
+            "repo": "connect"
+          },
+          "mongodb_cdc": {
+            "path": "internal/impl/mongodb/cdc/input.go",
+            "repo": "connect"
+          },
+          "mqtt": {
+            "path": "internal/impl/mqtt/input.go",
+            "repo": "connect"
+          },
+          "mysql_cdc": {
+            "path": "internal/impl/mysql/input_mysql_stream.go",
+            "repo": "connect"
+          },
+          "nanomsg": {
+            "path": "internal/impl/nanomsg/input.go",
+            "repo": "connect"
+          },
+          "nats": {
+            "path": "internal/impl/nats/input.go",
+            "repo": "connect"
+          },
+          "nats_jetstream": {
+            "path": "internal/impl/nats/input_jetstream.go",
+            "repo": "connect"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/input_kv.go",
+            "repo": "connect"
+          },
+          "nats_stream": {
+            "path": "internal/impl/nats/input_stream.go",
+            "repo": "connect"
+          },
+          "nsq": {
+            "path": "internal/impl/nsq/input.go",
+            "repo": "connect"
+          },
+          "ockam_kafka": {
+            "path": "internal/impl/ockam/input_kafka.go",
+            "repo": "connect"
+          },
+          "oracledb_cdc": {
+            "path": "internal/impl/oracledb/input_oracledb_cdc.go",
+            "repo": "connect"
+          },
+          "otlp_grpc": {
+            "path": "internal/impl/otlp/input_grpc.go",
+            "repo": "connect"
+          },
+          "otlp_http": {
+            "path": "internal/impl/otlp/input_http.go",
+            "repo": "connect"
+          },
+          "parquet": {
+            "path": "internal/impl/parquet/input_parquet.go",
+            "repo": "connect"
+          },
+          "pg_stream": {
+            "path": "internal/impl/postgresql/input_pg_stream.go",
+            "repo": "connect"
+          },
+          "postgres_cdc": {
+            "path": "internal/impl/postgresql/input_pg_stream.go",
+            "repo": "connect"
+          },
+          "pulsar": {
+            "path": "internal/impl/pulsar/input.go",
+            "repo": "connect"
+          },
+          "read_until": {
+            "path": "internal/impl/pure/input_read_until.go",
+            "repo": "benthos"
+          },
+          "redis_list": {
+            "path": "internal/impl/redis/input_list.go",
+            "repo": "connect"
+          },
+          "redis_pubsub": {
+            "path": "internal/impl/redis/input_pubsub.go",
+            "repo": "connect"
+          },
+          "redis_scan": {
+            "path": "internal/impl/redis/input_scan.go",
+            "repo": "connect"
+          },
+          "redis_streams": {
+            "path": "internal/impl/redis/input_streams.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/input_redpanda.go",
+            "repo": "connect"
+          },
+          "redpanda_common": {
+            "path": "internal/impl/kafka/enterprise/redpanda_common_input.go",
+            "repo": "connect"
+          },
+          "redpanda_migrator": {
+            "path": "internal/impl/redpanda/migrator/migrator.go",
+            "repo": "connect"
+          },
+          "resource": {
+            "path": "internal/impl/pure/input_resource.go",
+            "repo": "benthos"
+          },
+          "salesforce": {
+            "path": "internal/impl/salesforce/input_salesforce.go",
+            "repo": "connect"
+          },
+          "salesforce_cdc": {
+            "path": "internal/impl/salesforce/input_salesforce_cdc.go",
+            "repo": "connect"
+          },
+          "salesforce_graphql": {
+            "path": "internal/impl/salesforce/input_salesforce_graphql.go",
+            "repo": "connect"
+          },
+          "sap_hana": {
+            "path": "internal/impl/saphana/config.go",
+            "repo": "connect"
+          },
+          "schema_registry": {
+            "path": "internal/impl/kafka/input_schema_registry.go",
+            "repo": "connect"
+          },
+          "sequence": {
+            "path": "internal/impl/pure/input_sequence.go",
+            "repo": "benthos"
+          },
+          "sftp": {
+            "path": "internal/impl/sftp/input.go",
+            "repo": "connect"
+          },
+          "slack": {
+            "path": "internal/impl/slack/input.go",
+            "repo": "connect"
+          },
+          "slack_users": {
+            "path": "internal/impl/slack/input_users.go",
+            "repo": "connect"
+          },
+          "socket": {
+            "path": "internal/impl/io/input_socket.go",
+            "repo": "benthos"
+          },
+          "socket_server": {
+            "path": "internal/impl/io/input_socket_server.go",
+            "repo": "benthos"
+          },
+          "spicedb_watch": {
+            "path": "internal/impl/spicedb/watch_input.go",
+            "repo": "connect"
+          },
+          "splunk": {
+            "path": "internal/impl/splunk/input.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/input_sql_raw.go",
+            "repo": "connect"
+          },
+          "sql_select": {
+            "path": "internal/impl/sql/input_sql_select.go",
+            "repo": "connect"
+          },
+          "stdin": {
+            "path": "internal/impl/io/input_stdin.go",
+            "repo": "benthos"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/input_subprocess.go",
+            "repo": "benthos"
+          },
+          "timeplus": {
+            "path": "internal/impl/timeplus/input.go",
+            "repo": "connect"
+          },
+          "twitter_search": {
+            "path": "internal/impl/twitter/search_input.tmpl.yaml",
+            "repo": "connect"
+          },
+          "websocket": {
+            "path": "internal/impl/io/input_websocket.go",
+            "repo": "benthos"
+          }
+        },
+        "metrics": {
+          "aws_cloudwatch": {
+            "path": "internal/impl/aws/cloudwatch/metrics.go",
+            "repo": "connect"
+          },
+          "influxdb": {
+            "path": "internal/impl/influxdb/metrics_influxdb.go",
+            "repo": "connect"
+          },
+          "json_api": {
+            "path": "internal/impl/io/metrics_json_api.go",
+            "repo": "benthos"
+          },
+          "logger": {
+            "path": "internal/impl/pure/metrics_logger.go",
+            "repo": "benthos"
+          },
+          "none": {
+            "path": "internal/impl/pure/metrics_none.go",
+            "repo": "benthos"
+          },
+          "open_telemetry_collector": {
+            "path": "internal/impl/otlp/metrics_otlp.go",
+            "repo": "connect"
+          },
+          "prometheus": {
+            "path": "internal/impl/prometheus/metrics_prometheus.go",
+            "repo": "connect"
+          },
+          "statsd": {
+            "path": "internal/impl/statsd/metrics_statsd.go",
+            "repo": "connect"
+          }
+        },
+        "outputs": {
+          "aerospike": {
+            "path": "internal/impl/aerospike/output_writer.go",
+            "repo": "connect"
+          },
+          "amqp_0_9": {
+            "path": "internal/impl/amqp09/output.go",
+            "repo": "connect"
+          },
+          "amqp_1": {
+            "path": "internal/impl/amqp1/output.go",
+            "repo": "connect"
+          },
+          "arc": {
+            "path": "internal/impl/arc/output.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb": {
+            "path": "internal/impl/aws/dynamodb/output.go",
+            "repo": "connect"
+          },
+          "aws_kinesis": {
+            "path": "internal/impl/aws/kinesis/output.go",
+            "repo": "connect"
+          },
+          "aws_kinesis_firehose": {
+            "path": "internal/impl/aws/kinesis/output_firehose.go",
+            "repo": "connect"
+          },
+          "aws_s3": {
+            "path": "internal/impl/aws/s3/output.go",
+            "repo": "connect"
+          },
+          "aws_sns": {
+            "path": "internal/impl/aws/sns/output.go",
+            "repo": "connect"
+          },
+          "aws_sqs": {
+            "path": "internal/impl/aws/sqs/output.go",
+            "repo": "connect"
+          },
+          "azure_blob_storage": {
+            "path": "internal/impl/azure/output_blob_storage.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/output_cosmosdb.go",
+            "repo": "connect"
+          },
+          "azure_data_lake_gen2": {
+            "path": "internal/impl/azure/output_data_lake.go",
+            "repo": "connect"
+          },
+          "azure_queue_storage": {
+            "path": "internal/impl/azure/output_queue_storage.go",
+            "repo": "connect"
+          },
+          "azure_table_storage": {
+            "path": "internal/impl/azure/output_table_storage.go",
+            "repo": "connect"
+          },
+          "beanstalkd": {
+            "path": "internal/impl/beanstalkd/output.go",
+            "repo": "connect"
+          },
+          "broker": {
+            "path": "internal/impl/pure/output_broker.go",
+            "repo": "benthos"
+          },
+          "cache": {
+            "path": "internal/impl/pure/output_cache.go",
+            "repo": "benthos"
+          },
+          "cassandra": {
+            "path": "internal/impl/cassandra/output.go",
+            "repo": "connect"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/output.go",
+            "repo": "connect"
+          },
+          "cyborgdb": {
+            "path": "internal/impl/cyborgdb/output.go",
+            "repo": "connect"
+          },
+          "cypher": {
+            "path": "internal/impl/cypher/output.go",
+            "repo": "connect"
+          },
+          "discord": {
+            "path": "internal/impl/discord/output.go",
+            "repo": "connect"
+          },
+          "doris_stream_load": {
+            "path": "internal/impl/doris/output_stream_load.go",
+            "repo": "connect"
+          },
+          "drop": {
+            "path": "internal/impl/pure/output_drop.go",
+            "repo": "benthos"
+          },
+          "drop_on": {
+            "path": "internal/impl/pure/output_drop_on.go",
+            "repo": "benthos"
+          },
+          "dynamic": {
+            "path": "internal/impl/io/output_dynamic.go",
+            "repo": "benthos"
+          },
+          "elasticsearch_v8": {
+            "path": "internal/impl/elasticsearch/v8/output.go",
+            "repo": "connect"
+          },
+          "elasticsearch_v9": {
+            "path": "internal/impl/elasticsearch/v9/output.go",
+            "repo": "connect"
+          },
+          "fallback": {
+            "path": "internal/impl/pure/output_fallback.go",
+            "repo": "benthos"
+          },
+          "file": {
+            "path": "internal/impl/io/output_file.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery": {
+            "path": "internal/impl/gcp/output_bigquery.go",
+            "repo": "connect"
+          },
+          "gcp_bigquery_write_api": {
+            "path": "internal/impl/gcp/enterprise/bigquery/output.go",
+            "repo": "connect"
+          },
+          "gcp_cloud_storage": {
+            "path": "internal/impl/gcp/output_cloud_storage.go",
+            "repo": "connect"
+          },
+          "gcp_pubsub": {
+            "path": "internal/impl/gcp/output_pubsub.go",
+            "repo": "connect"
+          },
+          "hdfs": {
+            "path": "internal/impl/hdfs/output.go",
+            "repo": "connect"
+          },
+          "http_client": {
+            "path": "internal/impl/io/output_http_client.go",
+            "repo": "benthos"
+          },
+          "http_server": {
+            "path": "internal/impl/io/output_http_server.go",
+            "repo": "benthos"
+          },
+          "iceberg": {
+            "path": "internal/impl/iceberg/output_iceberg.go",
+            "repo": "connect"
+          },
+          "inproc": {
+            "path": "internal/impl/pure/output_inproc.go",
+            "repo": "benthos"
+          },
+          "kafka": {
+            "path": "internal/impl/kafka/output_sarama_kafka.go",
+            "repo": "connect"
+          },
+          "kafka_franz": {
+            "path": "internal/impl/kafka/output_kafka_franz.go",
+            "repo": "connect"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/output.go",
+            "repo": "connect"
+          },
+          "mqtt": {
+            "path": "internal/impl/mqtt/output.go",
+            "repo": "connect"
+          },
+          "nanomsg": {
+            "path": "internal/impl/nanomsg/output.go",
+            "repo": "connect"
+          },
+          "nats": {
+            "path": "internal/impl/nats/output.go",
+            "repo": "connect"
+          },
+          "nats_jetstream": {
+            "path": "internal/impl/nats/output_jetstream.go",
+            "repo": "connect"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/output_kv.go",
+            "repo": "connect"
+          },
+          "nats_stream": {
+            "path": "internal/impl/nats/output_stream.go",
+            "repo": "connect"
+          },
+          "nsq": {
+            "path": "internal/impl/nsq/output.go",
+            "repo": "connect"
+          },
+          "ockam_kafka": {
+            "path": "internal/impl/ockam/output_kafka.go",
+            "repo": "connect"
+          },
+          "opensearch": {
+            "path": "internal/impl/opensearch/output.go",
+            "repo": "connect"
+          },
+          "otlp_grpc": {
+            "path": "internal/impl/otlp/output_grpc.go",
+            "repo": "connect"
+          },
+          "otlp_http": {
+            "path": "internal/impl/otlp/output_http.go",
+            "repo": "connect"
+          },
+          "pinecone": {
+            "path": "internal/impl/pinecone/output.go",
+            "repo": "connect"
+          },
+          "pulsar": {
+            "path": "internal/impl/pulsar/output.go",
+            "repo": "connect"
+          },
+          "pusher": {
+            "path": "internal/impl/pusher/output_pusher.go",
+            "repo": "connect"
+          },
+          "qdrant": {
+            "path": "internal/impl/qdrant/output.go",
+            "repo": "connect"
+          },
+          "questdb": {
+            "path": "internal/impl/questdb/output.go",
+            "repo": "connect"
+          },
+          "redis_hash": {
+            "path": "internal/impl/redis/output_hash.go",
+            "repo": "connect"
+          },
+          "redis_list": {
+            "path": "internal/impl/redis/output_list.go",
+            "repo": "connect"
+          },
+          "redis_pubsub": {
+            "path": "internal/impl/redis/output_pubsub.go",
+            "repo": "connect"
+          },
+          "redis_streams": {
+            "path": "internal/impl/redis/output_streams.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/kafka/output_redpanda.go",
+            "repo": "connect"
+          },
+          "redpanda_common": {
+            "path": "internal/impl/kafka/enterprise/redpanda_common_output.go",
+            "repo": "connect"
+          },
+          "redpanda_migrator": {
+            "path": "internal/impl/redpanda/migrator/migrator.go",
+            "repo": "connect"
+          },
+          "reject": {
+            "path": "internal/impl/pure/output_reject.go",
+            "repo": "benthos"
+          },
+          "reject_errored": {
+            "path": "internal/impl/pure/output_reject_errored.go",
+            "repo": "benthos"
+          },
+          "resource": {
+            "path": "internal/impl/pure/output_resource.go",
+            "repo": "benthos"
+          },
+          "retry": {
+            "path": "internal/impl/pure/output_retry.go",
+            "repo": "benthos"
+          },
+          "salesforce_sink": {
+            "path": "internal/impl/salesforce/output_salesforce.go",
+            "repo": "connect"
+          },
+          "schema_registry": {
+            "path": "internal/impl/kafka/output_schema_registry.go",
+            "repo": "connect"
+          },
+          "sftp": {
+            "path": "internal/impl/sftp/output.go",
+            "repo": "connect"
+          },
+          "slack_post": {
+            "path": "internal/impl/slack/output_post.go",
+            "repo": "connect"
+          },
+          "slack_reaction": {
+            "path": "internal/impl/slack/output_reaction.go",
+            "repo": "connect"
+          },
+          "snowflake_put": {
+            "path": "internal/impl/snowflake/output_snowflake_put.go",
+            "repo": "connect"
+          },
+          "snowflake_streaming": {
+            "path": "internal/impl/snowflake/output_snowflake_streaming.go",
+            "repo": "connect"
+          },
+          "snowflake_streaming_pipe": {
+            "path": "internal/impl/snowflake/output_snowflake_streaming_pipe.go",
+            "repo": "connect"
+          },
+          "socket": {
+            "path": "internal/impl/io/output_socket.go",
+            "repo": "benthos"
+          },
+          "splunk_hec": {
+            "path": "internal/impl/splunk/output.go",
+            "repo": "connect"
+          },
+          "sql": {
+            "path": "internal/impl/sql/output_sql_deprecated.go",
+            "repo": "connect"
+          },
+          "sql_insert": {
+            "path": "internal/impl/sql/output_sql_insert.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/output_sql_raw.go",
+            "repo": "connect"
+          },
+          "stdout": {
+            "path": "internal/impl/io/output_stdout.go",
+            "repo": "benthos"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/output_subprocess.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/output_switch.go",
+            "repo": "benthos"
+          },
+          "sync_response": {
+            "path": "internal/impl/pure/output_sync_response.go",
+            "repo": "benthos"
+          },
+          "timeplus": {
+            "path": "internal/impl/timeplus/output.go",
+            "repo": "connect"
+          },
+          "websocket": {
+            "path": "internal/impl/io/output_websocket.go",
+            "repo": "benthos"
+          }
+        },
+        "processors": {
+          "archive": {
+            "path": "internal/impl/pure/processor_archive.go",
+            "repo": "benthos"
+          },
+          "avro": {
+            "path": "internal/impl/avro/processor.go",
+            "repo": "connect"
+          },
+          "awk": {
+            "path": "internal/impl/awk/processor.go",
+            "repo": "connect"
+          },
+          "aws_bedrock_chat": {
+            "path": "internal/impl/aws/bedrock/processor_chat.go",
+            "repo": "connect"
+          },
+          "aws_bedrock_embeddings": {
+            "path": "internal/impl/aws/bedrock/processor_embeddings.go",
+            "repo": "connect"
+          },
+          "aws_dynamodb_partiql": {
+            "path": "internal/impl/aws/dynamodb/processor_partiql.go",
+            "repo": "connect"
+          },
+          "aws_lambda": {
+            "path": "internal/impl/aws/lambda/processor.go",
+            "repo": "connect"
+          },
+          "azure_cosmosdb": {
+            "path": "internal/impl/azure/processor_cosmosdb.go",
+            "repo": "connect"
+          },
+          "benchmark": {
+            "path": "internal/impl/pure/processor_benchmark.go",
+            "repo": "benthos"
+          },
+          "bloblang": {
+            "path": "internal/impl/pure/processor_bloblang.go",
+            "repo": "benthos"
+          },
+          "bounds_check": {
+            "path": "internal/impl/pure/processor_bounds_check.go",
+            "repo": "benthos"
+          },
+          "branch": {
+            "path": "internal/impl/pure/processor_branch.go",
+            "repo": "benthos"
+          },
+          "cache": {
+            "path": "internal/impl/pure/processor_cache.go",
+            "repo": "benthos"
+          },
+          "cached": {
+            "path": "internal/impl/pure/processor_cached.go",
+            "repo": "benthos"
+          },
+          "catch": {
+            "path": "internal/impl/pure/processor_catch.go",
+            "repo": "benthos"
+          },
+          "cohere_chat": {
+            "path": "internal/impl/cohere/chat_processor.go",
+            "repo": "connect"
+          },
+          "cohere_embeddings": {
+            "path": "internal/impl/cohere/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "cohere_rerank": {
+            "path": "internal/impl/cohere/rerank_processor.go",
+            "repo": "connect"
+          },
+          "command": {
+            "path": "internal/impl/io/processor_command.go",
+            "repo": "benthos"
+          },
+          "compress": {
+            "path": "internal/impl/pure/processor_compress.go",
+            "repo": "benthos"
+          },
+          "couchbase": {
+            "path": "internal/impl/couchbase/processor.go",
+            "repo": "connect"
+          },
+          "crash": {
+            "path": "internal/impl/pure/processor_crash.go",
+            "repo": "benthos"
+          },
+          "decompress": {
+            "path": "internal/impl/pure/processor_decompress.go",
+            "repo": "benthos"
+          },
+          "dedupe": {
+            "path": "internal/impl/pure/processor_dedupe.go",
+            "repo": "benthos"
+          },
+          "for_each": {
+            "path": "internal/impl/pure/processor_for_each.go",
+            "repo": "benthos"
+          },
+          "gcp_bigquery_select": {
+            "path": "internal/impl/gcp/processor_bigquery_select.go",
+            "repo": "connect"
+          },
+          "gcp_vertex_ai_chat": {
+            "path": "internal/impl/gcp/processor_vertex_ai_chat.go",
+            "repo": "connect"
+          },
+          "gcp_vertex_ai_embeddings": {
+            "path": "internal/impl/gcp/processor_vertex_ai_embeddings.go",
+            "repo": "connect"
+          },
+          "google_drive_download": {
+            "path": "internal/impl/google/drive_download.go",
+            "repo": "connect"
+          },
+          "google_drive_list_labels": {
+            "path": "internal/impl/google/drive_file_labels.go",
+            "repo": "connect"
+          },
+          "google_drive_search": {
+            "path": "internal/impl/google/drive_search.go",
+            "repo": "connect"
+          },
+          "grok": {
+            "path": "internal/impl/pure/processor_grok.go",
+            "repo": "benthos"
+          },
+          "group_by": {
+            "path": "internal/impl/pure/processor_group_by.go",
+            "repo": "benthos"
+          },
+          "group_by_value": {
+            "path": "internal/impl/pure/processor_group_by_value.go",
+            "repo": "benthos"
+          },
+          "http": {
+            "path": "internal/impl/io/processor_http.go",
+            "repo": "benthos"
+          },
+          "insert_part": {
+            "path": "internal/impl/pure/processor_insert_part.go",
+            "repo": "benthos"
+          },
+          "javascript": {
+            "path": "internal/impl/javascript/processor.go",
+            "repo": "connect"
+          },
+          "jira": {
+            "path": "internal/impl/jira/processor_jira.go",
+            "repo": "connect"
+          },
+          "jmespath": {
+            "path": "internal/impl/pure/processor_jmespath.go",
+            "repo": "benthos"
+          },
+          "jq": {
+            "path": "internal/impl/pure/processor_jq.go",
+            "repo": "benthos"
+          },
+          "json_schema": {
+            "path": "internal/impl/pure/processor_jsonschema.go",
+            "repo": "benthos"
+          },
+          "log": {
+            "path": "internal/impl/pure/processor_log.go",
+            "repo": "benthos"
+          },
+          "mapping": {
+            "path": "internal/impl/pure/processor_mapping.go",
+            "repo": "benthos"
+          },
+          "metric": {
+            "path": "internal/impl/pure/processor_metric.go",
+            "repo": "benthos"
+          },
+          "mongodb": {
+            "path": "internal/impl/mongodb/processor.go",
+            "repo": "connect"
+          },
+          "msgpack": {
+            "path": "internal/impl/msgpack/processor.go",
+            "repo": "connect"
+          },
+          "mutation": {
+            "path": "internal/impl/pure/processor_mutation.go",
+            "repo": "benthos"
+          },
+          "nats_kv": {
+            "path": "internal/impl/nats/processor_kv.go",
+            "repo": "connect"
+          },
+          "nats_request_reply": {
+            "path": "internal/impl/nats/processor_request_reply.go",
+            "repo": "connect"
+          },
+          "noop": {
+            "path": "internal/impl/pure/processor_noop.go",
+            "repo": "benthos"
+          },
+          "ollama_chat": {
+            "path": "internal/impl/ollama/chat_processor.go",
+            "repo": "connect"
+          },
+          "ollama_embeddings": {
+            "path": "internal/impl/ollama/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "ollama_moderation": {
+            "path": "internal/impl/ollama/moderation_processor.go",
+            "repo": "connect"
+          },
+          "openai_chat_completion": {
+            "path": "internal/impl/openai/chat_processor.go",
+            "repo": "connect"
+          },
+          "openai_embeddings": {
+            "path": "internal/impl/openai/embeddings_processor.go",
+            "repo": "connect"
+          },
+          "openai_image_generation": {
+            "path": "internal/impl/openai/image_processor.go",
+            "repo": "connect"
+          },
+          "openai_speech": {
+            "path": "internal/impl/openai/speech_processor.go",
+            "repo": "connect"
+          },
+          "openai_transcription": {
+            "path": "internal/impl/openai/transcription_processor.go",
+            "repo": "connect"
+          },
+          "openai_translation": {
+            "path": "internal/impl/openai/translation_processor.go",
+            "repo": "connect"
+          },
+          "parallel": {
+            "path": "internal/impl/pure/processor_parallel.go",
+            "repo": "benthos"
+          },
+          "parquet": {
+            "path": "internal/impl/parquet/processor.go",
+            "repo": "connect"
+          },
+          "parquet_decode": {
+            "path": "internal/impl/parquet/processor_decode.go",
+            "repo": "connect"
+          },
+          "parquet_encode": {
+            "path": "internal/impl/parquet/processor_encode.go",
+            "repo": "connect"
+          },
+          "parse_log": {
+            "path": "internal/impl/pure/processor_parse_log.go",
+            "repo": "benthos"
+          },
+          "processors": {
+            "path": "internal/impl/pure/processor_processors.go",
+            "repo": "benthos"
+          },
+          "protobuf": {
+            "path": "internal/impl/protobuf/processor_protobuf.go",
+            "repo": "connect"
+          },
+          "qdrant": {
+            "path": "internal/impl/qdrant/processor.go",
+            "repo": "connect"
+          },
+          "rate_limit": {
+            "path": "internal/impl/pure/processor_rate_limit.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/processor.go",
+            "repo": "connect"
+          },
+          "redis_script": {
+            "path": "internal/impl/redis/script_processor.go",
+            "repo": "connect"
+          },
+          "redpanda_data_transform": {
+            "path": "internal/impl/redpanda/processor_data_transform.go",
+            "repo": "connect"
+          },
+          "resource": {
+            "path": "internal/impl/pure/processor_resource.go",
+            "repo": "benthos"
+          },
+          "retry": {
+            "path": "internal/impl/pure/processor_retry.go",
+            "repo": "benthos"
+          },
+          "schema_registry_decode": {
+            "path": "internal/impl/confluent/processor_schema_registry_decode.go",
+            "repo": "connect"
+          },
+          "schema_registry_encode": {
+            "path": "internal/impl/confluent/processor_schema_registry_encode.go",
+            "repo": "connect"
+          },
+          "select_parts": {
+            "path": "internal/impl/pure/processor_select_parts.go",
+            "repo": "benthos"
+          },
+          "sentry_capture": {
+            "path": "internal/impl/sentry/processor_capture.go",
+            "repo": "connect"
+          },
+          "slack_thread": {
+            "path": "internal/impl/slack/processor_thread.go",
+            "repo": "connect"
+          },
+          "sleep": {
+            "path": "internal/impl/pure/processor_sleep.go",
+            "repo": "benthos"
+          },
+          "split": {
+            "path": "internal/impl/pure/processor_split.go",
+            "repo": "benthos"
+          },
+          "sql": {
+            "path": "internal/impl/sql/processor_sql_deprecated.go",
+            "repo": "connect"
+          },
+          "sql_insert": {
+            "path": "internal/impl/sql/processor_sql_insert.go",
+            "repo": "connect"
+          },
+          "sql_raw": {
+            "path": "internal/impl/sql/processor_sql_raw.go",
+            "repo": "connect"
+          },
+          "sql_select": {
+            "path": "internal/impl/sql/processor_sql_select.go",
+            "repo": "connect"
+          },
+          "string_split": {
+            "path": "internal/impl/text/processor_string_split.go",
+            "repo": "connect"
+          },
+          "subprocess": {
+            "path": "internal/impl/io/processor_subprocess.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/processor_switch.go",
+            "repo": "benthos"
+          },
+          "sync_response": {
+            "path": "internal/impl/pure/processor_sync_response.go",
+            "repo": "benthos"
+          },
+          "text_chunker": {
+            "path": "internal/impl/text/text_chunker_processor.go",
+            "repo": "connect"
+          },
+          "try": {
+            "path": "internal/impl/pure/processor_try.go",
+            "repo": "benthos"
+          },
+          "try_catch": {
+            "path": "internal/impl/pure/processor_try_catch.go",
+            "repo": "benthos"
+          },
+          "unarchive": {
+            "path": "internal/impl/pure/processor_unarchive.go",
+            "repo": "benthos"
+          },
+          "wasm": {
+            "path": "internal/impl/wasm/processor_wazero.go",
+            "repo": "connect"
+          },
+          "while": {
+            "path": "internal/impl/pure/processor_while.go",
+            "repo": "benthos"
+          },
+          "workflow": {
+            "path": "internal/impl/pure/processor_workflow.go",
+            "repo": "benthos"
+          },
+          "xml": {
+            "path": "internal/impl/xml/processor.go",
+            "repo": "connect"
+          }
+        },
+        "rate-limits": {
+          "local": {
+            "path": "internal/impl/pure/rate_limit_local.go",
+            "repo": "benthos"
+          },
+          "redis": {
+            "path": "internal/impl/redis/rate_limit.go",
+            "repo": "connect"
+          }
+        },
+        "scanners": {
+          "avro": {
+            "path": "internal/impl/avro/scanner.go",
+            "repo": "connect"
+          },
+          "chunker": {
+            "path": "internal/impl/pure/scanner_chunker.go",
+            "repo": "benthos"
+          },
+          "csv": {
+            "path": "internal/impl/pure/scanner_csv.go",
+            "repo": "benthos"
+          },
+          "decompress": {
+            "path": "internal/impl/pure/scanner_decompress.go",
+            "repo": "benthos"
+          },
+          "json_array": {
+            "path": "internal/impl/pure/scanner_json_array.go",
+            "repo": "benthos"
+          },
+          "json_documents": {
+            "path": "internal/impl/pure/scanner_json.go",
+            "repo": "benthos"
+          },
+          "lines": {
+            "path": "internal/impl/pure/scanner_lines.go",
+            "repo": "benthos"
+          },
+          "re_match": {
+            "path": "internal/impl/pure/scanner_re_match.go",
+            "repo": "benthos"
+          },
+          "skip_bom": {
+            "path": "internal/impl/pure/scanner_skip_bom.go",
+            "repo": "benthos"
+          },
+          "switch": {
+            "path": "internal/impl/pure/scanner_switch.go",
+            "repo": "benthos"
+          },
+          "tar": {
+            "path": "internal/impl/pure/scanner_tar.go",
+            "repo": "benthos"
+          },
+          "to_the_end": {
+            "path": "internal/impl/pure/scanner_to_the_end.go",
+            "repo": "benthos"
+          }
+        },
+        "tracers": {
+          "gcp_cloudtrace": {
+            "path": "internal/impl/gcp/tracer_cloudtrace.go",
+            "repo": "connect"
+          },
+          "jaeger": {
+            "path": "internal/impl/jaeger/tracer_jaeger.go",
+            "repo": "connect"
+          },
+          "none": {
+            "path": "internal/impl/pure/tracer_none.go",
+            "repo": "benthos"
+          },
+          "open_telemetry_collector": {
+            "path": "internal/impl/otlp/tracer_otlp.go",
+            "repo": "connect"
+          },
+          "redpanda": {
+            "path": "internal/impl/redpanda/tracer_redpanda.go",
+            "repo": "connect"
+          }
+        }
+      },
+      "connect_tag": "v4.123.0"
+    }
+  },
+  "schema": 1
+}

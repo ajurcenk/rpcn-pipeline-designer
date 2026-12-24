@@ -122,8 +122,11 @@ The config answers an ask (`questions.md`, "The four asks") this way:
    Must order hold, per key or overall? Picked: no ordering
    (unordered_processing.enabled: true on the input).`
 4. **The idempotency key:** a `dedupe` answers it: Idempotency names its
-   key and cache (pattern 5). With none, Idempotency says only that the
-   config has no `dedupe`, with no claim about redelivery, and the ask is
+   key and cache (pattern 5). For a cache `caches.md` puts under "Lets
+   every repeat through", such as `redpanda` (`caches.md`,
+   `dedupe-redpanda-lets-repeats-through`), say so and claim no
+   dropping. With none, Idempotency says only that the config has no
+   `dedupe`, with no claim about redelivery, and the ask is
    `[non-blocking]`:
    `[non-blocking] Can messages repeat, and which field identifies one?
    Picked: no dedupe (the config has none).`

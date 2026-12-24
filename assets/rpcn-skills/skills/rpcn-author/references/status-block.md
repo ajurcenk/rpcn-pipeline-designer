@@ -1,5 +1,21 @@
 # Status block
 
+## Newer binary (both modes)
+
+This applies in interactive and headless runs alike. When Step 1's `binary`
+call gives `data.newer_than_refs: true`, say this right after Step 1, before
+reading any other reference, then go on as usual (never ask about it):
+
+`Redpanda Connect <binary.version> is newer than <refs_version>, the release these skills' references were checked against; a component, field or error message added since may be missing from them.`
+
+`<binary.version>` is `binary.version` and `<refs_version>` is
+`data.refs_version`, from that call. Headless, the same line goes in
+`open_questions` verbatim. It never makes the run `blocked`, never changes
+`reason`, and never stops the run. When `newer_than_refs` is false or
+missing (`refs_version: null` included), say nothing about it.
+
+## The block (headless only)
+
 In headless mode, end the reply with exactly one fenced `json` block, then
 nothing:
 
@@ -10,7 +26,8 @@ nothing:
 Fill it this way:
 
 - `status`: `blocked` (with `reason`) only after:
-  - an exit 2, except from Step 2's note check (not ready, below)
+  - an exit 2, except from Step 2's note check (not ready, below) and
+    `change.md` §5's check on an existing proposal (it is written over)
   - an existing file on a write request (an existing pipeline stops at
     Step 2: nothing is written)
   - a component the binary doesn't list, or no listed one that fits
@@ -41,5 +58,7 @@ Fill it this way:
   writes only it). Never the test report, or a proposal being applied:
   rpcn-author doesn't edit them. A design note
   is listed only when Deviations rows were added to it.
-- Questions, and each pick from `questions.md` (`Assumed: …`), go in
-  `open_questions`.
+- Questions, each pick from `questions.md` (`Assumed: …`), each
+  component behaviour nothing settles (`questions.md`: `Not settled: <the
+  question>. Ask rpcn-explain.`), and the newer-binary warning (above), go
+  in `open_questions`. A `Not settled` line never blocks.

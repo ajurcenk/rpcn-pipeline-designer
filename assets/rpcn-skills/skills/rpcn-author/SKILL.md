@@ -1,10 +1,11 @@
 ---
 name: rpcn-author
-description: 'Writes new Redpanda Connect pipelines from a plain request, or builds from a ready <name>.design.md, using only components and fields the binary reports, and lints them until clean. Also applies a <name>.test-report.md''s or <name>.change.md''s proposed changes. Use when the user says "write me a Redpanda Connect pipeline", "create a pipeline that reads from … and writes to …", "build a Redpanda Connect config", "generate a pipeline YAML", "new pipeline", "change my pipeline to …", "apply the design change …", "build the pipeline from its design note", "apply the test report", "fix my pipeline from its test report" or "rpcn-author", and when the user describes a data flow (source, processing, sink) and asks for its Redpanda Connect config. Not for designing a pipeline before it is built or describing an existing pipeline as a design note (use rpcn-design), linting or testing it (use rpcn-test), or deploying it.'
+description: 'Writes new Redpanda Connect pipelines from a plain request, or builds from a ready <name>.design.md, using only components and fields the binary reports, and lints them until clean. Also applies a <name>.test-report.md''s or <name>.change.md''s proposed changes. Use when the user says "write me a Redpanda Connect pipeline", "create a pipeline that reads from … and writes to …", "build a Redpanda Connect config", "generate a pipeline YAML", "new pipeline", "change my pipeline to …", "apply the design change …", "build the pipeline from its design note", "apply the test report", "fix my pipeline from its test report" or "rpcn-author", and when the user describes a data flow (source, processing, sink) and asks for its Redpanda Connect config. Not for designing a pipeline before it is built or describing an existing pipeline as a design note (use rpcn-design), linting or testing it (use rpcn-test), component or field questions (use rpcn-explain), or deploying it.'
 compatibility: "Requires rpk with Redpanda Connect >= 4.100.0, and uv."
 license: Apache-2.0
 metadata:
   plugin-version: "0.1.0"
+  rpcn-refs-version: "4.123.0"
 ---
 
 # rpcn-author
@@ -24,9 +25,11 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py binary
 
 Unexpanded `${CLAUDE_SKILL_DIR}`: use this folder's absolute path.
 
-Calls print JSON (`ok`, `errors`, `data`). **Exit 2**
+Calls print JSON. **Exit 2**
 in any step (but Step 2's note check) means stop: write nothing,
 show each `errors[].message`.
+
+`newer_than_refs` true: warn as `references/status-block.md` says.
 
 ## Step 2: Name the files
 
@@ -82,7 +85,8 @@ component the binary doesn't list.
 First follow `references/questions.md`. Then write `<dir>/<pipeline>`:
 plain YAML, no comment block; secrets, addresses and credentials as
 `${ENV_VAR}`. For a resource, env var or mapping over 3 lines, follow
-`references/pipeline-files.md` (with `references/blobl-files.md`).
+`references/pipeline-files.md` (with `references/blobl-files.md`;
+a cache: `references/caches.md`).
 
 ## Step 6: Lint
 
@@ -110,9 +114,8 @@ Run Step 2's `hash --check` on the `.test-report.md` or
   with rpcn-test.
 - Lint failing: fix it, lint with rpcn-test.
 - Report or proposal not ready: re-run its writer.
-- Proposal written: review, then apply it.
 - Design note not ready: update it with rpcn-design.
-- File exists: re-run with a new name.
+- A component's behaviour unsettled: ask rpcn-explain.
 - Binary missing or old: fix, re-run.
 
 ## Status block (headless only)

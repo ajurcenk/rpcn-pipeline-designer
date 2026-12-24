@@ -1,10 +1,11 @@
 ---
 name: rpcn-design
-description: 'Designs Redpanda Connect pipelines before any YAML is written. From a plain request, writes a <name>.design.md design note (inputs, outputs, components the binary reports, error handling, DLQ, retries, ordering, idempotency, batching, open decisions) that rpcn-author builds from and rpcn-test checks against. Use when the user says "design a Redpanda Connect pipeline", "design a pipeline that reads from … and writes to …", "write a design note for my pipeline", "describe my pipeline orders.yaml", "plan my Redpanda Connect pipeline", "how should this data flow handle failures", "where should failed messages go", "update my design note" or "rpcn-design", and when the user wants a pipeline''s components, error handling or DLQ decided before it is built, or an existing note updated. Not for writing the pipeline YAML, changing an existing pipeline or applying a design change to it (use rpcn-author), linting or testing it (use rpcn-test), or deploying it.'
+description: 'Designs Redpanda Connect pipelines before any YAML is written. From a plain request, writes a <name>.design.md design note (inputs, outputs, components the binary reports, error handling, DLQ, retries, ordering, idempotency, batching, open decisions) that rpcn-author builds from and rpcn-test checks against. Use when the user says "design a Redpanda Connect pipeline", "design a pipeline that reads from … and writes to …", "write a design note for my pipeline", "describe my pipeline orders.yaml", "plan my Redpanda Connect pipeline", "how should this data flow handle failures", "where should failed messages go", "update my design note" or "rpcn-design", and when the user wants a pipeline''s components, error handling or DLQ decided before it is built, or an existing note updated. Not for writing the pipeline YAML, changing an existing pipeline or applying a design change to it (use rpcn-author), linting or testing it (use rpcn-test), component or field questions (use rpcn-explain), or deploying it.'
 compatibility: "Requires rpk with Redpanda Connect >= 4.100.0, and uv."
 license: Apache-2.0
 metadata:
   plugin-version: "0.1.0"
+  rpcn-refs-version: "4.123.0"
 ---
 
 # rpcn-design
@@ -28,10 +29,12 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/rpcn_check.py binary
 
 Unexpanded `${CLAUDE_SKILL_DIR}`: use this folder's absolute path.
 
-Calls print JSON (`ok`, `binary`, `errors`, `data`). Keep
+Calls print JSON. Keep
 `binary.version` and `data.plugin_version` for the header. **Exit 2** in
 any step (but Step 2's and Step 6's checks) means stop: write nothing,
 show each `errors[].message` (headless: `blocked`).
+
+`newer_than_refs` true: warn as `references/status-block.md` says.
 
 ## Step 2: Name the note
 
@@ -97,14 +100,13 @@ Reply with the note's path and status, its components, and each pick.
 
 ## Next
 
-- Note ready, pipeline not built: build it with rpcn-author ("build
-  the pipeline from `<note>`"), then test with rpcn-test.
-- Note changed for a built pipeline: "apply the design change" with
-  rpcn-author.
-- Note describes a pipeline: to change it, update the note, or change
-  it with rpcn-author.
-- Note draft: answer each `[blocking]` item in an update.
-- Note exists: ask to update it.
+- Note ready, pipeline not built: build it with rpcn-author, test
+  with rpcn-test.
+- Note changed for a built pipeline: apply it with rpcn-author.
+- Note describes a pipeline: change it with rpcn-author, or update
+  the note.
+- Note draft: answer each `[blocking]` item in an update; ask
+  rpcn-explain one that names it.
 - Note can't be read: fix it by hand, re-run.
 - Binary missing or old: fix, re-run.
 

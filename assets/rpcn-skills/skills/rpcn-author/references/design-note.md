@@ -27,6 +27,9 @@ Read the note and check each item of the readiness list in
 ## 2. Build from the note
 
 The note decides the design; the request may add to it or override it.
+A behaviour the note states with an rpcn-explain label (such as
+`(rpcn-explain: source connect v4.123.0)`) is settled: build on it, and
+never re-ask it.
 
 - **Components:** every Components row goes into the pipeline. Its `kind`
   gives the Step 3 category, in the plural (`input` is `inputs`, `processor`
@@ -37,7 +40,10 @@ The note decides the design; the request may add to it or override it.
 - **Error handling:** build in what it says: the retries, the fallback, the
   DLQ and its destination, the drop. Use the component fields `fields`
   reports for them (such as `retries` or `max_retries`, and a `fallback`
-  output whose last entry is the DLQ).
+  output whose last entry is the DLQ). A sink inside a `retry` output whose
+  own retry field the note leaves unset gets it set to `0` when `fields`
+  shows a default above 0 (`http_client`'s `retries`), so `max_retries` is
+  the only count. A value the note gives for that field is built as it is.
 - **Delivery and ordering:** build in the guarantee and the ordering. For
   example, ordering per key or per partition rules out an output
   `max_in_flight` above 1 on that path.

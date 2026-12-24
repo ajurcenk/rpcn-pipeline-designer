@@ -134,7 +134,11 @@ export function unitTestsPipelineText(pipeline: string): string {
 		+ `writing its unit tests \`${testFileOfPipelineText(pipeline)}\` only when that file does not exist yet; an existing test file is run as it is, never added to.`;
 }
 
-/** Story 9: the test run's rule on temporary files (the agent's own `TMPDIR`; writes under `/tmp` are denied). */
+/**
+ * Story 9: the test run's rule on temporary files (the agent's own `TMPDIR`; writes under `/tmp` are denied).
+ * Story 84: since rpcn-skills `ec6aa38` the skills put their copies in the temp folder the host names (change
+ * request fix-pin-versions-and-the-author-header-doc, landed), else `/tmp`; this rule is how the host names it.
+ */
 export function tmpDirRule(tmpDir: string): string {
 	return `Put temporary files (the dry run's, the fix checks' and the change copies) in \`${tmpDir}\`, this run's TMPDIR, never under /tmp: writes there are denied.`;
 }

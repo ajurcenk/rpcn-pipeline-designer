@@ -1,6 +1,6 @@
 # Change request: the skills call the host's `rpcn_*` tools when it offers them
 
-> **Status (2026-12-18): open, not yet sent; send first.** Not in the rpcn-skills checkout at `9555d68`. Until it lands, only a prompt hint steers the agent to the extension's in-process `rpcn_*` tools.
+> **Status (2026-12-24): not landed in rpcn-skills `ec6aa38`** (bundled since story 84): no skill names the host's `rpcn_*` tools. Open, not yet sent; send first. Until it lands, only a prompt hint (`PREFER_TOOLS_RULE`) steers the agent to the extension's in-process `rpcn_*` tools.
 
 ## Context
 

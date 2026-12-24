@@ -1,6 +1,6 @@
 # Change request: `rpcn_check.py links` carries what the assistant's cards show
 
-> **Status (2026-12-18): open, not yet sent** (written by 8.11, 2026-12-17). Not in the rpcn-skills checkout at `9555d68`. To send to the rpcn-skills project; the extension's card move waits for it.
+> **Status (2026-12-24): not landed in rpcn-skills `ec6aa38`** (bundled since story 84): `links`' `data` has no `open_decisions`, `proposed_changes` or `unit_tests`. Open, not yet sent (written by 8.11, 2026-12-17). To send to the rpcn-skills project; the extension's card move waits for it.
 
 ## Context
 

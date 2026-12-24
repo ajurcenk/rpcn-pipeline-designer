@@ -61,7 +61,21 @@ Short, with only what the user needs:
   question on a sample or unit case whose intent is unclear, or why a design
   note is not ready (`design-check.md` section 1). In headless mode these go
   in `open_questions` instead.
+- each component behaviour nothing settles, as below
 - Next, then the status block in headless mode
+
+## A component's behaviour nothing settles
+
+A cause, a fix or a Design check finding may rest on how a component
+behaves (such as whether a cache honours the `ttl` the `cache` output
+gives it). That is settled only by the binary (a `fields`, `lint`, `blobl`,
+`run` or `test` result), a reference this skill names, or a fact one of
+them cites. When none of
+them settles it, never state it from memory, and never call rpcn-explain
+yourself: claim nothing about it in the report or the reply, and write
+one open question naming rpcn-explain, with the exact question:
+`Not settled: <the question>. Ask rpcn-explain.` It goes in the reply
+(headless: in `open_questions`) and never changes the verdict.
 
 Otherwise leave out the checks that did not run: no `Not run:` line, and
 no note on why a check was skipped (such as "lint failed", "there is no

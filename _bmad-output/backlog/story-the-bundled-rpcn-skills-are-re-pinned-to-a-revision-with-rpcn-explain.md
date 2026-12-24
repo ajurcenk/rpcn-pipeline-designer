@@ -62,7 +62,8 @@ The assistant does not yet send component questions to rpcn-explain; that wiring
 ## Notes
 
 - Decision (the user, 2026-12-23): re-pin first, so the bundled copy has rpcn-explain; wiring component questions into the assistant is a later story.
-- Unknown: the rpcn-skills commit to pin. It gates the start, and the user names it (after the change requests they want have landed, or without them).
-- Open question: the agent loads every skill in the bundled plugin, so rpcn-explain becomes available to it as soon as it is bundled, before any wiring. Does a describe or explain request start to pick rpcn-explain on its own? Check this, and decide with the user whether that is acceptable or rpcn-explain stays out of reach until the wiring story.
-- Open question: since `3b66fdba`, rpcn-skills added `rpcn_check source` and a per-pin source index (story 9.2), rpcn-explain reading source at a tag (9.4), and offers of runs against outside systems (9.5). Check each against the assistant's rules and its in-process rpcn tools (criterion 3).
+- Decision (the user, 2026-12-24): pin rpcn-skills `ec6aa38` (its `skills/` are those of `96ff29f`, with rpcn-explain). Of the four change requests, `fix-pin-versions-and-the-author-header-doc` landed in it (all three items); the other three did not (rpcn-skills filed the rpcn-test one as its backlog bug 22) and stay open for a later re-pin.
+- Decision (the user, 2026-12-24): the new `rpcn_check.py source` (it fetches Redpanda Connect source from GitHub) is denied in Explain and asks with a card in the other modes.
+- Decision (the user, 2026-12-24): rpcn-explain stays off the assistant's skills allow-list (bundled, not usable) until the component-questions story; the `path` and `latest` sources are not made to require it.
+- Since `3b66fdba`, rpcn-skills added `rpcn_check source` and a per-pin source index (story 9.2) and rpcn-explain reading source at a tag (9.4); its offers of runs against outside systems (9.5) are text only, never run.
 - Since `3b66fdba`, 62 commits; the ones under `skills/` include rpcn-explain (stories 9.1 to 9.7), rpcn-author fixes (backlog stories 8 and 11), a rpcn-test fix and a pin roll to Redpanda Connect 4.123.0. The bundled copy's minimum version may move with them.

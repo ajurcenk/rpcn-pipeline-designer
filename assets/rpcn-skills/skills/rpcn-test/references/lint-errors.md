@@ -27,6 +27,10 @@ a diff against the file as it is now.
 | `required environment variables were not set: [<x>]` | `${<x>}` is unset. `rpcn_check` passes `--skip-env-var-check`, so this should not appear | Set `<x>` in the env file the user named, or give a default, `${<x>:value}` |
 | Any other message, often with no file or position | The binary printed something the script could not tie to a line | Show it as given. Propose a fix only when the cause is clear from the message |
 
+A cause that rests on a component behaviour the message, `fields` and
+this skill's references don't settle is never stated from memory: it is
+an open question naming rpcn-explain (`report-writing.md`).
+
 An unset `${VAR}` is not checked by lint, even in a numeric field: the
 pipeline lints clean and the problem shows up only at run time.
 

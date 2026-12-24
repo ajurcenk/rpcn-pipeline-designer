@@ -153,6 +153,8 @@ cause, then a `diff` against the file that holds the wrong processor, the
 pipeline (`+++ b/<pipeline>`) or its `.blobl`, so it outputs what the
 intent says. For a failed target, the fix makes the pipeline start. A
 dry-run or sample fix that already covers the cause is not repeated.
+A failed case whose value comes out `null` after a `branch`: check
+`failure-modes.md`.
 
 For cases in an existing file (after any section 2 fix), propose a
 pipeline fix when the request or design note agree with the case. When

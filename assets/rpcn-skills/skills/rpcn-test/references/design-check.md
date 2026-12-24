@@ -86,7 +86,12 @@ The Summary line is
 each result), or `Design check: not run` for any `Not run`.
 
 A `mismatch` makes the verdict `fail` and `checks.tests` `fail`. A
-`deviation-recorded` row affects neither.
+`deviation-recorded` row affects neither. For a `mismatch` the design
+should absorb, the reply's Next is: update the note with rpcn-design, then
+re-run rpcn-test.
+
+A finding that rests on a component behaviour nothing settles is an open
+question naming rpcn-explain, as `report-writing.md` says, never a claim.
 
 ## 4. A fix for each mismatch
 

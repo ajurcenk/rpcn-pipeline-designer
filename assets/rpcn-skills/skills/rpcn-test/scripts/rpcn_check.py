@@ -15,19 +15,24 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 SCHEMA_VERSION = 1
 PLUGIN_VERSION = "0.1.0"
-REFS_VERSION: str | None = "4.120.0"  # the newest pin, written by tools/gen_refs.py
+REFS_VERSION: str | None = "4.123.0"  # the newest pin, written by tools/gen_refs.py
 MIN_VERSION_STR = "4.100.0"
 VERSION_TIMEOUT_S = 10
 LINT_TIMEOUT_S = 60
@@ -1700,6 +1705,323 @@ def cmd_test(args: argparse.Namespace) -> int:
     return result(True, binary, [], EXIT_OK)
 
 
+# --- source --------------------------------------------------------------------
+
+# AD-4 `source`: one file of the RPCN source at the user's tag, from
+# raw.githubusercontent.com. tools/gen_refs.py imports the registration rules
+# below to build generated/source-index.json, so both read files the same way.
+SOURCE_BASE_URL = "https://raw.githubusercontent.com"
+SOURCE_BASE_ENV = ("RPCN_SOURCE_BASE_URL", "EVAL_RPCN_SOURCE_BASE_URL")  # test-only (AD-4, AD-13)
+SOURCE_ORG = "redpanda-data"
+SOURCE_REPOS = ("connect", "benthos")
+SOURCE_TIMEOUT_S = 20
+SOURCE_CAP_BYTES = 512 * 1024
+SOURCE_INDEX_SCHEMA = 1
+SOURCE_INDEX_NAME = "source-index.json"
+SOURCE_DATA_KEYS = ("repo", "tag", "benthos_version", "path", "url", "licence", "text", "index_pin")
+RELEASE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+# `service.(Must)?Register<Kind>("<name>", ...)` -> the `list` category.
+REGISTER_KINDS = {
+    "BatchInput": "inputs",
+    "Input": "inputs",
+    "BatchOutput": "outputs",
+    "Output": "outputs",
+    "BatchProcessor": "processors",
+    "Processor": "processors",
+    "Cache": "caches",
+    "RateLimit": "rate-limits",
+    "BatchBuffer": "buffers",
+    "BatchScannerCreator": "scanners",
+    "MetricsExporter": "metrics",
+    "OtelTracerProvider": "tracers",
+}
+# A `.tmpl.yaml` template's top-level `type:` -> the `list` category.
+TEMPLATE_TYPES = {
+    "input": "inputs",
+    "output": "outputs",
+    "processor": "processors",
+    "cache": "caches",
+    "rate_limit": "rate-limits",
+}
+_REGISTER_RE = re.compile(
+    r"\.(?:Must)?Register(?P<kind>" + "|".join(sorted(REGISTER_KINDS, key=len, reverse=True)) + r")"
+    r"\s*\(\s*(?:\"(?P<dq>[^\"\\\n]*)\"|`(?P<bq>[^`]*)`)"
+)
+_TEMPLATE_KEY_RE = re.compile(r"^(?P<key>name|type):[ \t]*[\"']?(?P<value>[A-Za-z0-9_-]+)", re.MULTILINE)
+_GO_MOD_BENTHOS_RE = re.compile(
+    r"^[ \t]*(?:require[ \t]+)?github\.com/redpanda-data/benthos/v4[ \t]+v(?P<v>\d+\.\d+\.\d+)[ \t]*(?://.*)?$",
+    re.MULTILINE,
+)
+_SOURCE_PATH_RE = re.compile(r"^[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*$")
+APACHE_HEADER = "Licensed under the Apache License, Version 2.0"
+RCL_HEADER = "Licensed as a Redpanda Enterprise file under the Redpanda Community"
+LICENCE_HEADER_CHARS = 4096  # the licence comment sits at the top of the file
+
+
+def go_registrations(text: str) -> set[tuple[str, str]]:
+    """The (category, name) pairs a Go file registers with a literal name."""
+    found = set()
+    for m in _REGISTER_RE.finditer(text):
+        name = m.group("dq") if m.group("dq") is not None else m.group("bq")
+        if name:
+            found.add((REGISTER_KINDS[m.group("kind")], name))
+    return found
+
+
+def template_registration(text: str) -> tuple[str, str] | None:
+    """(category, name) from a `.tmpl.yaml` template's top-level `type:` and `name:`."""
+    keys: dict[str, str] = {}
+    for m in _TEMPLATE_KEY_RE.finditer(text):
+        keys.setdefault(m.group("key"), m.group("value"))
+    category = TEMPLATE_TYPES.get(keys.get("type", ""))
+    if category is None or not keys.get("name"):
+        return None
+    return category, keys["name"]
+
+
+def file_registrations(path: str, text: str) -> set[tuple[str, str]]:
+    """What a source file registers: a template by its `.tmpl.yaml`, Go by its calls."""
+    if path.endswith(".tmpl.yaml"):
+        reg = template_registration(text)
+        return {reg} if reg else set()
+    if path.endswith(".go"):
+        return go_registrations(text)
+    return set()
+
+
+def benthos_version_from_go_mod(text: str) -> str | None:
+    """The benthos/v4 version connect's go.mod requires, without the `v`."""
+    m = _GO_MOD_BENTHOS_RE.search(text)
+    return m.group("v") if m else None
+
+
+def source_licence(repo: str, text: str) -> str:
+    """`Apache-2.0` or `RCL` from a connect file's header; benthos is `MIT` (its repo
+    licence). A connect file with neither header line is `unknown`, read as RCL."""
+    if repo == "benthos":
+        return "MIT"
+    head = text[:LICENCE_HEADER_CHARS]
+    if RCL_HEADER in head:
+        return "RCL"
+    if APACHE_HEADER in head:
+        return "Apache-2.0"
+    return "unknown"
+
+
+def valid_source_path(path: str) -> bool:
+    """A plain relative repo path: no `..`, no leading `/`, no empty or odd segments."""
+    return bool(_SOURCE_PATH_RE.match(path)) and not any(seg in (".", "..") for seg in path.split("/"))
+
+
+class SourceError(Exception):
+    """`source` could not get the file (exit 2)."""
+
+
+def _source_index_path() -> str:
+    # tools/shared/generated/ in the repo; <skill>/generated/ in an installed skill.
+    here = os.path.dirname(os.path.realpath(__file__))
+    return os.path.join(os.path.dirname(here), "generated", SOURCE_INDEX_NAME)
+
+
+def load_source_index() -> dict:
+    path = _source_index_path()
+    if not os.path.isfile(path):
+        raise SourceError(f"no source index in this skill (expected {path})")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            index = json.load(fh)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SourceError(f"unreadable source index {path}: {exc}") from exc
+    if (
+        not isinstance(index, dict)
+        or index.get("schema") != SOURCE_INDEX_SCHEMA
+        or not isinstance(index.get("pins"), dict)
+        or not index["pins"]
+    ):
+        raise SourceError(f"unreadable source index {path}: not a schema {SOURCE_INDEX_SCHEMA} index with pins")
+    for pin, entry in index["pins"].items():
+        if not RELEASE_VERSION_RE.match(pin):
+            raise SourceError(f"unreadable source index {path}: pin {pin!r} is not a version X.Y.Z")
+        components = entry.get("components") if isinstance(entry, dict) else None
+        if not isinstance(components, dict) or not all(isinstance(c, dict) for c in components.values()):
+            raise SourceError(f"unreadable source index {path}: pin {pin} has no components map")
+    return index
+
+
+def index_pin_for(version: str, pins: list[str]) -> str:
+    """The nearest pin at or below `version`; the lowest pin when all are above it."""
+    ordered = sorted(pins, key=_version_key)
+    at_or_below = [p for p in ordered if _version_key(p) <= _version_key(version)]
+    return at_or_below[-1] if at_or_below else ordered[0]
+
+
+def _source_base() -> tuple[str, bool]:
+    """(base URL, whether it is the real raw.githubusercontent.com)."""
+    for var in SOURCE_BASE_ENV:
+        value = os.environ.get(var, "").strip()
+        if value:
+            return value.rstrip("/"), False
+    return SOURCE_BASE_URL, True
+
+
+def source_url(base: str, repo: str, tag: str, path: str) -> str:
+    return f"{base}/{SOURCE_ORG}/{repo}/{urllib.parse.quote(tag)}/{urllib.parse.quote(path)}"
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to the host asked: urllib would carry GITHUB_TOKEN's
+    Authorization header to any other host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
+        asked = urllib.parse.urlsplit(req.full_url)
+        if (target.scheme, target.hostname) != (asked.scheme, asked.hostname):
+            raise SourceError(
+                f"{req.full_url} redirected to another host ({target.scheme}://{target.hostname}); "
+                "refused, so the token is never sent elsewhere"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
+def _open_url(request: urllib.request.Request, timeout: float):
+    return _OPENER.open(request, timeout=timeout)
+
+
+def fetch_source(url: str, official: bool) -> bytes | None:
+    """The bytes at `url`, or None when it does not exist (HTTP 404 or a missing
+    file:// fixture). At most SOURCE_CAP_BYTES; no on-disk cache. GITHUB_TOKEN is
+    sent only to the real raw.githubusercontent.com."""
+    headers = {"User-Agent": "rpcn-check-source"}
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token and official:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        request = urllib.request.Request(url, headers=headers)
+        with _open_url(request, SOURCE_TIMEOUT_S) as resp:
+            chunks, size = [], 0
+            while size <= SOURCE_CAP_BYTES:
+                chunk = resp.read(SOURCE_CAP_BYTES + 1 - size)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        remaining = exc.headers.get("X-RateLimit-Remaining") if exc.headers else None
+        if exc.code == 429 or (exc.code == 403 and remaining == "0"):
+            raise SourceError(
+                f"rate limited by {urllib.parse.urlsplit(url).netloc} (HTTP {exc.code}) fetching {url}; "
+                "wait and retry, or set GITHUB_TOKEN"
+            ) from exc
+        raise SourceError(f"{url} answered HTTP {exc.code} {exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, FileNotFoundError):
+            return None
+        raise SourceError(f"no network or a TLS failure fetching {url}: {exc.reason}") from exc
+    except (OSError, ssl.SSLError, http.client.HTTPException, ValueError) as exc:
+        # timeouts, resets, TLS errors outside URLError, broken replies, a base URL with no scheme
+        raise SourceError(f"no network or a TLS failure fetching {url}: {type(exc).__name__}: {exc}") from exc
+    body = b"".join(chunks)
+    if len(body) > SOURCE_CAP_BYTES:
+        raise SourceError(f"{url} is larger than the {SOURCE_CAP_BYTES // 1024} KiB cap; not fetched")
+    return body
+
+
+def _source_args(args: argparse.Namespace) -> tuple[str | None, str | None, str | None, str | None]:
+    """(category, component, repo, path) after the usage checks."""
+    if args.path is not None:
+        if args.category is not None:
+            raise UsageError("give either <category> <component> or --path <repo> <path>, not both")
+        repo, path = args.path
+        if repo not in SOURCE_REPOS:
+            raise UsageError(f"--path repo must be one of {', '.join(SOURCE_REPOS)}, not {repo!r}")
+        if not valid_source_path(path):
+            raise UsageError(f"--path {path!r} is not a plain relative path in the repo")
+        return None, None, repo, path
+    if args.category is None or args.component is None:
+        raise UsageError("give <category> <component>, or --path <repo> <path>")
+    return args.category, args.component, None, None
+
+
+def cmd_source(args: argparse.Namespace) -> int:
+    data: dict = dict.fromkeys(SOURCE_DATA_KEYS)
+
+    def result(ok: bool, binary: dict | None, message: str | None, code: int) -> int:
+        errors = [_error(message)] if message else []
+        return _emit(_envelope("source", ok, binary, errors, data), code)
+
+    try:
+        category, component, repo, path = _source_args(args)
+    except UsageError as exc:  # as for a parser error: `data` is {}
+        return _emit(_envelope("source", False, None, [_error(str(exc))], {}), EXIT_ENV)
+    found, code = _binary_or_error("source", data)
+    if found is None:
+        return code
+    binary = _public(found)
+    version = found["version"]
+    if not RELEASE_VERSION_RE.match(version):
+        return result(
+            False, binary,
+            f"Redpanda Connect {version} is not a release version (X.Y.Z), so it has no source tag to read",
+            EXIT_ENV,
+        )
+    tag = f"v{version}"
+    data["tag"] = tag
+    try:
+        if path is None:
+            index = load_source_index()
+            pin = index_pin_for(version, list(index["pins"]))
+            data["index_pin"] = pin
+            components = index["pins"][pin].get("components") or {}
+            entry = (components.get(category) or {}).get(component)
+            if not isinstance(entry, dict) or entry.get("repo") not in SOURCE_REPOS \
+                    or not valid_source_path(str(entry.get("path", ""))):
+                raise SourceError(
+                    f"component not indexed: {category}/{component} has no entry in the source index for pin {pin}"
+                )
+            repo, path = entry["repo"], entry["path"]
+        data["repo"], data["path"] = repo, path
+        base, official = _source_base()
+        go_mod_url = source_url(base, "connect", tag, "go.mod")
+        go_mod = fetch_source(go_mod_url, official)
+        if go_mod is None:
+            raise SourceError(f"tag not found: redpanda-data/connect has no {tag} ({go_mod_url} does not exist)")
+        benthos_version = benthos_version_from_go_mod(go_mod.decode("utf-8", errors="replace"))
+        if benthos_version is None:
+            raise SourceError(f"connect's go.mod at {tag} requires no github.com/redpanda-data/benthos/v4 version")
+        data["benthos_version"] = benthos_version
+        repo_tag = tag if repo == "connect" else f"v{benthos_version}"
+        data["tag"] = repo_tag
+        url = source_url(base, repo, repo_tag, path)
+        data["url"] = url
+        body = fetch_source(url, official)
+        if body is None and repo == "benthos" and path != "go.mod":
+            # Is it the file, or the whole tag that go.mod named?
+            benthos_go_mod = source_url(base, "benthos", repo_tag, "go.mod")
+            if fetch_source(benthos_go_mod, official) is None:
+                raise SourceError(
+                    f"tag not found: redpanda-data/benthos has no {repo_tag}, the version connect's go.mod "
+                    f"at {tag} requires ({benthos_go_mod} does not exist)"
+                )
+        if body is None:
+            raise SourceError(f"file not found: redpanda-data/{repo} has no {path} at {repo_tag} ({url})")
+        text = body.decode("utf-8", errors="replace")
+        if component is not None and (category, component) not in file_registrations(path, text):
+            raise SourceError(
+                f"{repo}/{path} at {repo_tag} doesn't register {category}/{component}; "
+                f"the file moved or changed since pin {data['index_pin']}"
+            )
+    except SourceError as exc:
+        return result(False, binary, str(exc), EXIT_ENV)
+    data["licence"] = source_licence(repo, text)
+    data["text"] = text
+    return result(True, binary, None, EXIT_OK)
+
+
 def build_parser() -> _Parser:
     parser = _Parser(
         prog="rpcn_check.py",
@@ -1776,6 +2098,17 @@ def build_parser() -> _Parser:
     )
     p_test.add_argument("--env-file", metavar="<file>", help="dotenv file for interpolations")
     p_test.set_defaults(func=cmd_test)
+
+    p_source = sub.add_parser(
+        "source", help="fetch a component's source file, or another repo file, at the binary's tag"
+    )
+    p_source.add_argument("category", nargs="?", metavar="<category>", help="for example caches, inputs")
+    p_source.add_argument("component", nargs="?", metavar="<component>", help="component name, for example redpanda")
+    p_source.add_argument(
+        "--path", nargs=2, metavar=("<repo>", "<path>"),
+        help="another file instead: repo connect or benthos, and its path, at the same tag",
+    )
+    p_source.set_defaults(func=cmd_source)
     return parser
 
 

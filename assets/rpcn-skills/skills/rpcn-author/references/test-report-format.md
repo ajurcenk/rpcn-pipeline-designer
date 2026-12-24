@@ -104,7 +104,7 @@ why (for example `Not run: no design note.`).
    path:**, a table with the Errors columns, after Outputs. The
    section holds `Not run: lint failed.` when lint has errors, and
    `Not run: needs <component>` when a processor or resource calls an
-   outside service (such as `http_client`, a `redis` cache or `sql`). A
+   outside service (such as `http_client`, a `redis` cache or a SQL database). A
    failed dry run makes the verdict `fail`; a dry run that did not run does
    not. The Summary line is `Dry run: passed` or
    `Dry run: failed (<n> errors)`, either followed by `, <r> routed` when

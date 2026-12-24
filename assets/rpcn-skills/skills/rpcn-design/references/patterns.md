@@ -13,15 +13,18 @@ Each entry gives:
 - **Components:** the rows it adds to Components. Pick and check each one
   with `list` and `fields` (Steps 3 and 4), as for any row.
 - **Basis:** the behaviour fact it rests on. "SOURCES: …" is a
-  `SOURCES.md` row proved by a test on both pins, 4.100.0 and 4.117.0;
+  `SOURCES.md` row proved by a test on both pins (the floor and the
+  newest);
   "fields: …" is what the binary reports at run time.
 
 Name a field (such as `max_retries`, `batching.count`, `max_in_flight`)
 only when Step 4's `fields` output for that component lists it; otherwise
 state the value as intent ("retried 3 times", "in batches of 100").
 Describe each failure target as intent: where the message goes. State no
-behaviour beyond an entry's Basis (such as how a sink's own retry field
-adds up with `retry`). Building the chain is rpcn-author's job.
+behaviour beyond an entry's Basis: one the design relies on that no Basis,
+`caches.md` entry or `fields` output settles is an open decision naming
+rpcn-explain (`questions.md`, "A component question nothing settles").
+Building the chain is rpcn-author's job.
 
 ## 1. DLQ for failed writes
 
@@ -76,12 +79,19 @@ adds up with `retry`). Building the chain is rpcn-author's job.
   that a write is not retried (a sink's own retry field keeps its default).
 - **Note (Error handling):** how many times the sink is retried before the
   message goes on to the DLQ (pattern 1). Name `max_retries: <N>` when
-  `fields outputs retry` lists it; otherwise write "retried <N> times".
+  `fields outputs retry` lists it; otherwise write "retried <N> times". When
+  `fields outputs <sink>` lists a retry field of the sink's own with a
+  default above 0 (`http_client`'s `retries`), also say that field is `0`,
+  so `max_retries` is the only count.
 - **Components:** `output | retry | Retry <sink> up to <N> times`, wrapping
-  the sink, inside the `fallback` when pattern 1 applies.
+  the sink, inside the `fallback` when pattern 1 applies; the sink's row
+  names its own retry field as `0` in the same case (such as
+  `output | http_client | Post each order, retries: 0`).
 - **Basis:** SOURCES: `retry` then `fallback`. A `retry` output tries its
   output again up to `max_retries` times (1 + `max_retries` attempts), then
-  fails, so a surrounding `fallback` takes the message.
+  fails, so a surrounding `fallback` takes the message. SOURCES: a sink's own
+  retries inside `retry`. A sink that retries on its own retries again on
+  each of the `retry`'s attempts.
 
 ## 4. Batching
 
@@ -124,11 +134,28 @@ adds up with `retry`). Building the chain is rpcn-author's job.
   `dedupe` recorded its key is dropped as a repeat when it is replayed.
 - **Components:** `processor | dedupe | Drop repeats of <key>`, and
   `cache | memory | Keys dedupe has seen, kept <window>`. When the
-  request names another cache (such as `redis`) and `list caches` lists
-  it, use it instead, and write the request's wish (any window too) as
-  intent only, with no claim about how that cache behaves.
+  request names another cache that `list caches` lists, its entry in
+  `caches.md` decides (with no entry, use it, writing the request's wish
+  as intent only, with no claim about how it behaves, and write
+  `[blocking] Does <the cache> let dedupe drop a repeat? (ask
+  rpcn-explain).`, so the note is `draft`; for any cache
+  but `memory`, the request's window is intent only):
+  - Under "Drops repeats", such as `redis` (`caches.md`,
+    `dedupe-redis-drops-repeats`): it replaces `memory`.
+  - Under "Drops repeats only with a caveat", such as `mongodb`
+    (`caches.md`, `dedupe-mongodb-needs-a-unique-key-field`): it replaces
+    `memory`, and Idempotency says its caveat.
+  - Under "Lets every repeat through", such as `redpanda` (`caches.md`,
+    `dedupe-redpanda-lets-repeats-through`): keep `memory` and write
+    `[non-blocking] Which cache holds the keys dedupe has seen? Picked:
+    memory — <the named cache> lets every repeat through.`
+  - When the entry's Proof is a source reading, Idempotency says the
+    fact is read from the source, not run, and claims no more than the
+    entry's Claim.
 - **Basis:** SOURCES: `dedupe`. A `dedupe` processor with a `memory` cache
-  drops a message whose key it has already seen. Only `memory` is proved.
+  drops a message whose key it has already seen (`caches.md`,
+  `dedupe-memory-drops-repeats`). Every other cache's behaviour is its
+  `caches.md` entry.
   The window's basis is fields: `default_ttl`, the default and description
   `fields caches memory` reports.
   SOURCES: `dedupe` before a failed write: a replayed nacked message is
@@ -148,7 +175,8 @@ deduplicates on `id`), say that, and add no `dedupe`.
   description Step 4 printed for that field as the reason. Say no more
   about order than that description: don't claim the field guarantees
   it. When `fields` lists no `max_in_flight`, write the order as intent
-  only.
+  only. When unordered processing on a `redpanda` input is weighed, see
+  `failure-modes.md` for its lag metric.
 - **Components:** no new row. The output's role may say "one at a time".
 - **Basis:** fields: `max_in_flight`. The recommendation's basis is the
   description Step 4 printed for that field on that output.

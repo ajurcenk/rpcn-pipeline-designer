@@ -130,6 +130,7 @@ suite('check-vsix.mjs (story 8.2)', () => {
 		'extension/assets/rpcn-skills/skills/rpcn-design/SKILL.md': '#',
 		'extension/assets/rpcn-skills/skills/rpcn-author/SKILL.md': '#',
 		'extension/assets/rpcn-skills/skills/rpcn-test/SKILL.md': '#',
+		'extension/assets/rpcn-skills/skills/rpcn-explain/SKILL.md': '#',
 		'extension/assets/agent-runtime.json': runtime(),
 	});
 	const entries = (files: Record<string, string>): Entry[] => Object.entries(files).map(([name, c]) => ({ name, read: () => Buffer.from(c) }));
@@ -168,10 +169,12 @@ suite('check-vsix.mjs (story 8.2)', () => {
 		assert.deepStrictEqual(problemsOf(entries(missing)), ['extension/dist/native.wasm is missing', 'extension/assets/agent-runtime.json is missing']);
 	});
 
-	test('the three bundled skills are required', () => {
-		const files = good();
-		delete files['extension/assets/rpcn-skills/skills/rpcn-test/SKILL.md'];
-		assert.deepStrictEqual(problemsOf(entries(files)), ['extension/assets/rpcn-skills/skills/rpcn-test/SKILL.md is missing']);
+	test('the four bundled skills are required (story 84: rpcn-explain too)', () => {
+		for (const skill of ['rpcn-test', 'rpcn-explain']) {
+			const files = good();
+			delete files[`extension/assets/rpcn-skills/skills/${skill}/SKILL.md`];
+			assert.deepStrictEqual(problemsOf(entries(files)), [`extension/assets/rpcn-skills/skills/${skill}/SKILL.md is missing`], skill);
+		}
 	});
 
 	test('the manifest must list the platform packages at the pin, each with a sha512', () => {

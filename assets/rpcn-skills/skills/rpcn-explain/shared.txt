@@ -1,0 +1,10 @@
+# Shared files this skill carries, copied from tools/shared/ (AD-2).
+# One mapping per line: <source relative to tools/shared/> <dest relative to this folder>
+# Never edit a copy by hand: change the source, then run `uv run tools/sync_shared.py`.
+
+rpcn_check/rpcn_check.py scripts/rpcn_check.py
+facts/caches.md references/caches.md
+failure-modes/author-test.md references/failure-modes.md
+failure-modes/design.md references/failure-modes-design.md
+facts/outside-services.md references/outside-services.md
+generated/source-index.json generated/source-index.json

@@ -40,8 +40,9 @@ the failure target): only an ask nothing settles is left open. In
 describe mode (`describe.md`), the config's settings also answer an ask,
 as that file's "The four asks, from the config" says.
 
-Ask nothing else. Every other choice (a retry count, a cache, a batch
-size, a file name) gets its default from `patterns.md` or
+Ask nothing else, but a component question nothing settles (below). Every
+other choice (a retry count, a cache, a batch size, a file name) gets its
+default from `patterns.md` or
 `note-writing.md`. Never ask what the binary (Steps 3 and 4) or the
 request already answers. A part of the flow that no listed component fits
 is not a question: it is a `[blocking]` item (Step 4). With nothing to
@@ -53,7 +54,8 @@ At most two short rounds, after Steps 1 to 4 and before Step 5 writes:
 
 - **Round 1** holds every open ask in one plain reply, one numbered item
   per ask, named by its label (failure target, delivery, ordering,
-  duplicates), each followed by `My pick: <the answer you would use>`:
+  duplicates, and component for a component question nothing settles,
+  below), each followed by `My pick: <the answer you would use>`:
 
   ```
   1. Failure target: where should a message go when the API fails to take it? My pick: the Redpanda topic `parcels.dlq`.
@@ -66,8 +68,9 @@ At most two short rounds, after Steps 1 to 4 and before Step 5 writes:
   status block.
 
   When the host offers a question tool (`AskUserQuestion`), ask round 1
-  with it instead, in one call: one question per open ask, its header the
-  label (`Failure`, `Delivery`, `Ordering`, `Duplicates`), 2 to 4 options
+  with it instead: at most 4 questions per call (more calls in the same
+  round if there are more), one question per open ask, its header the
+  label (`Failure`, `Delivery`, `Ordering`, `Duplicates`, `Component`), 2 to 4 options
   with your pick first and labelled `(My pick)`, each with a one-line
   description, single choice. Read each answer, a chosen option or free
   text (an "Other" choice), as you would a typed reply: "After the
@@ -117,6 +120,52 @@ config) settles the ask (by the inferences in "The four asks"):
   <the question>? Picked: <the pick>.` in this file's words (`Picked: no
   dedupe.`), use the pick in its section, and the note stays ready.
 
+## A component question nothing settles
+
+In both modes. A behaviour of a listed component that the design relies
+on (such as whether a cache honours the `ttl` the `cache` output gives it)
+is settled only by Steps 3 and 4 (what `list` and `fields` report), a
+`caches.md` entry or a `patterns.md` Basis. When none of them settles it,
+never state it from memory, and never call rpcn-explain yourself: it is
+an open decision naming rpcn-explain, holding the exact question:
+
+It is never a behaviour the request states as intent. "A message that
+fails is logged and dropped" is pattern 1's intent: write it as intent
+(no `fallback`, as `patterns.md` says), with no component chosen to
+carry it and no question about one. Only a behaviour the request relies
+on without stating it is a component question.
+
+- **The request relies on it** (the answer could change a component, or
+  whether the pipeline does what the request asks):
+  `[blocking] <the exact question>? (ask rpcn-explain).` The note is
+  `draft`, and its section says the behaviour is not settled yet.
+- **Else** (the design holds either way): `[non-blocking] <the exact
+  question>? (ask rpcn-explain) Picked: <the pick>.`, the pick written as
+  intent, with no claim about the behaviour. The note stays ready.
+
+**The design-time check (interactive).** A `[blocking]` one is an ask in
+round 1, after the four asks, labelled `Component`, its pick the check:
+
+```
+5. Component: does the `nats_kv` cache honour the `ttl` the `cache` output gives it? No fact or binary call settles it. My pick: Check with rpcn-explain first.
+```
+
+With a question tool, its header is `Component`, and its options are
+`Check with rpcn-explain first (My pick)` and `Leave it open`. On either,
+a "go ahead" or a skip: write the note as `draft` with the `[blocking]`
+decision above, and the reply's Next says, with the exact question: `Ask
+rpcn-explain "<the question>", then re-run the design with its answer
+("update <note>: rpcn-explain answered …").` An answer the user gives
+themselves (free text) settles it: write it in its section as intent,
+in their words ("you said …"). A request that already says to check with
+rpcn-explain first (for any component question you can't settle) is that
+pick: don't ask it, and write.
+
+**Headless:** no offer. Write the `[blocking]` decision naming
+rpcn-explain; the note is `draft`, and the run ends `blocked`
+(`status-block.md`). A re-run given rpcn-explain's labelled answer
+settles it (`rerun.md`, "An rpcn-explain answer").
+
 ## Headless
 
 Never ask: the rounds and "After the answers" don't apply. Settle each of
@@ -125,5 +174,7 @@ config), by the inferences in "The four
 asks", then apply "A choice left open" to each one nothing settles: an
 open failure target or delivery guarantee is `[blocking]` and the note is
 `draft`; ordering or the idempotency key gets its pick as
-`[non-blocking]`. Every other choice gets its default. Write the note,
-and end with the status block (a `draft` note still ends `complete`).
+`[non-blocking]`. A component question nothing settles is as above. Every
+other choice gets its default. Write the note, and end with the status
+block (a `draft` note still ends `complete`, but one with a `[blocking]`
+decision naming rpcn-explain ends `blocked`).

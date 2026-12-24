@@ -1,6 +1,6 @@
 # Change request: rpcn-test writes no unit tests for a pipeline with no processors
 
-> **Status (2026-12-23): open, not yet sent.** Seen in the rpcn-skills checkout at `122429a` (`skills/rpcn-test/references/unit-tests.md`). The extension's assistant shows the result as a failing report and a failing test file in the Testing view.
+> **Status (2026-12-24): not landed in rpcn-skills `ec6aa38`** (bundled since story 84). rpcn-skills filed it as its backlog bug 22 (`ec6aa38` itself adds only that backlog file); `skills/rpcn-test/references/unit-tests.md` is unchanged on it (first seen at `122429a`). The extension's assistant shows the result as a failing report and a failing test file in the Testing view.
 
 ## Context
 
