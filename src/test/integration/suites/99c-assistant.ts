@@ -310,6 +310,29 @@ suite('RPCN AI assistant (integration, story 8.1)', function () {
 		assert.deepStrictEqual(turn().approvals, []);
 	});
 
+	test('story 83: a card decided while the run goes on: the status is running again before the run settles', async () => {
+		const pending: ((decision: AssistantApprovalDecision) => void)[] = [];
+		h.approveWith = () => new Promise((resolve) => pending.push(resolve));
+		const hosts = new FakeAssistantHosts([
+			{ waitApproval: 'a1', summary: 'run `ls`', sessionKey: null },
+			{ delayMs: 1_500 },
+		]);
+		assistant().setHostFactory(hosts.factory);
+		await assistant().setAccessForTest({ key: KEY });
+		const { done } = await startRun();
+		let settled = false;
+		void done.finally(() => {
+			settled = true;
+		});
+		assert.ok(await waitFor(() => pending.length === 1, 10_000));
+		assert.strictEqual(state().status, 'approval');
+		pending[0]('once');
+		assert.ok(await waitFor(() => hosts.last!.approvals.has('a1'), 5_000));
+		assert.strictEqual(view().state().status, 'running');
+		assert.strictEqual(settled, false, 'the run still goes');
+		assert.strictEqual(await done, 'done');
+	});
+
 	test('story 8.5 SESSION (fake host): Allow for this session remembers the key: the next call with it has no card, its row says so; New conversation keeps it; nothing stores it', async () => {
 		const KEY_PIPE = 'rpk connect list | python3';
 		const script: FakeAssistantStep[] = [

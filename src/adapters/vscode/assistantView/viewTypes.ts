@@ -255,9 +255,9 @@ export type SkillsSource = 'bundled' | 'latest' | 'path';
 
 /**
  * Story 81: what the view's modules see of the view, built once in its constructor as arrow functions (no bare
- * method reference). Every accessor reads the view's own state as it is now (the same turns array and objects,
- * the test seams `ui`, `keptCopyBytes` and `pickFixItem` as last set), never a copy. Each module takes only the
- * members it needs (`Pick<ViewContext, …>`).
+ * method reference). Every accessor reads the view's own state as it is now (story 83: the turn store's turns array
+ * and objects, the runner's claim and host; the test seams `ui`, `keptCopyBytes` and `pickFixItem` as last set),
+ * never a copy. Each module takes only the members it needs (`Pick<ViewContext, …>`).
  */
 export interface ViewContext {
 	readonly options: AssistantViewOptions;
@@ -267,20 +267,20 @@ export interface ViewContext {
 	now(): number;
 	workspaceFolder(): string | undefined;
 	workspaceFolders(): string[];
-	/** The conversation, oldest first (the view's own array). */
+	/** The conversation, oldest first (the turn store's array as it is now; story 83). */
 	turns(): Turn[];
 	turn(id: string): Turn | undefined;
 	/** The turn of the run going now. */
 	current(): Turn | undefined;
 	/** The attached pipeline (absolute; `undefined`: none). */
 	attachment(): string | undefined;
-	/** A run is claimed (read-only here: only the view claims and releases it). */
+	/** A run is claimed (read-only here: only the runner claims and releases it). Story 83: the runner is built after the modules: never read while a module is constructed. */
 	claimed(): boolean;
 	/** The webview view is resolved. */
 	resolved(): boolean;
 	/** The webview view is resolved and visible. */
 	visible(): boolean;
-	/** The host of the run going now. */
+	/** The host of the run going now. Story 83: the runner's, built after the modules: never read while a module is constructed. */
 	host(): AssistantHost | undefined;
 	setStatus(status: AssistantStatus): void;
 	/** The state as posted (masked). */
