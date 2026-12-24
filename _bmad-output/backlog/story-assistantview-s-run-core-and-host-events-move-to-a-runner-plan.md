@@ -3,7 +3,7 @@ title: "AssistantView's run core and host events move to a runner"
 type: 'refactor'
 ticket: '83'
 created: '2026-12-23'
-status: 'built'
+status: done
 baseline_revision: 'a88e66e248d88a73c3ac3d956542121eca3c2565'
 route: 'full'
 route_source: 'auto'
