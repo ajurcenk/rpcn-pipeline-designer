@@ -34,7 +34,7 @@ When this story is done:
    **And** the bundled pin is a rpcn-skills commit with rpcn-explain and its `generated/source-index.json`, and a "Try the latest skills…" download keeps both
 2. **A component question runs rpcn-explain**
    **Given** no pipeline attached, or a pipeline attached
-   **When** the user asks a component question by the route the user chooses (see Notes)
+   **When** the user sends `/ask <question>`
    **Then** rpcn-explain runs, and the turn header names rpcn-explain, not today's Explain
    **And** today's Explain on an attached pipeline behaves as it does now
 3. **A design note's component question can be asked and answered**
@@ -52,7 +52,7 @@ When this story is done:
    **Given** an rpcn-explain run
    **When** the agent calls Write, Edit, MultiEdit or NotebookEdit; WebFetch or WebSearch; or a shell command that is not `uv run <the skills copy>/…/rpcn_check.py <subcommand> …`
    **Then** the call is denied with no card, with a refusal saying why
-   **And** `rpcn_check.py binary`, `list`, `fields` and `source` follow the rule the user chooses for this mode (see Notes); tests cover an allowed or asked `source` call and a refused write
+   **And** `rpcn_check.py binary`, `list`, `fields` and `source` run with no card; tests cover an allowed `source` call and a refused write
 6. **Offline still answers**
    **Given** no network
    **When** rpcn-explain answers a question that needs source
@@ -75,9 +75,9 @@ When this story is done:
 ## Notes
 
 - Decision (the user, 2026-12-24): filed from the rpcn-skills notes after stories 84 and 85.
-- Unknown: the route a component question takes: a new `/ask` slash command, model routing by the skill descriptions, or both. The notes suggest `/ask`, which also keeps the name apart from today's Explain. Settle this before the build starts.
-- Unknown: whether the design note's ask-rpcn-explain action runs on its own, or asks first; and whether the answer goes back to rpcn-design automatically or the user confirms it. Settle this before the build starts.
-- Unknown: `rpcn_check.py source` in this mode. The notes say the run is never blocked for it. Since story 84 it asks outside Explain and is denied in Explain. Choose: no card in this mode only, or the normal card. Settle this before the build starts.
+- Decision (the user, 2026-12-24): a component question reaches rpcn-explain through a new `/ask` slash command (`/ask <question>`), with or without a pipeline attached; no model routing. The name keeps it apart from today's Explain on an attached pipeline.
+- Decision (the user, 2026-12-24): the design note's ask-rpcn-explain action runs on its own: one click starts the rpcn-explain run with the decision's exact question, its answer shown as a turn in the chat. The answer goes back to rpcn-design only when the user confirms it: the turn offers "Use as the answer", which fills the composer with `/design <the question> — <the answer>` for the user to edit and send; nothing changes in the note until then.
+- Decision (the user, 2026-12-24): in an `/ask` (rpcn-explain) run, a `rpcn_check.py source` call in its plain form (a path inside the skills copy) runs with no card, so the run is never blocked for it; outside `/ask` it keeps story 84's rule (asks; denied in Explain).
 - Open question: whether a `GITHUB_TOKEN` setting is exposed for `source`'s rate limit. Today no token reaches the agent, on purpose (story 84's review).
 - Open question: whether `path` and `latest` skills copies must now include rpcn-explain (the notes' criterion 1). Requiring it stops an older local checkout without rpcn-explain from working. Story 84 chose not to.
 - The pin: story 84 pinned `ec6aa38`. Moving to `196e009` or later also brings rpcn-design's story 16 fix, which asks fewer component questions.
