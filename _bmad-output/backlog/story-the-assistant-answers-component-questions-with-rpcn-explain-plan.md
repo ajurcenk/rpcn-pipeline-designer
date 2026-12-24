@@ -3,7 +3,7 @@ title: 'The assistant answers component questions with rpcn-explain'
 type: 'feature'
 ticket: '86'
 created: '2026-12-24'
-status: 'built'
+status: done
 baseline_revision: '60b35e9dd145baba77c569b060da28b057ba0d1e'
 route: 'full'
 route_source: 'auto'
