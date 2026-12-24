@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
 	applyEdit, isExistingPipelineFile, NO_CHANGE_OVERWRITE_TEXT, NO_REPORT_EDIT_TEXT, NO_REPORT_SHELL_TEXT, NO_NOTE_REWRITE_TEXT, SKIPPED_EDIT_TEXT,
-	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
+	approvalDetail, approvalSummary, canUseToolDecision, decide, EXPLAIN_NO_RUN_TEXT, EXPLAIN_NO_SHELL_TEXT, EXPLAIN_NO_WEB_TEXT, EXPLAIN_NO_WRITE_TEXT, isInside, isRpcnCheckCall, NO_DESCRIBE_EDIT_TEXT, NO_OVERWRITE_TEXT, NO_PIPELINE_EDIT_TEXT, PANEL_SAMPLES_TEXT, preToolUseDecision, RUN_MAX_TIMEOUT_S, samplesFileKind, shellKey,
 } from '../../../adapters/assistant/rules';
 import { RUN_MAX_TIMEOUT_S as RPCN_TOOLS_RUN_MAX } from '../../../adapters/assistant/rpcnTools';
 
@@ -577,6 +577,33 @@ suite('assistant rules (story 8.1)', () => {
 		assert.deepStrictEqual(preToolUseDecision('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, explainer), { decision: 'deny', reason: EXPLAIN_NO_RUN_TEXT });
 		assert.strictEqual(decide('mcp__rpcn__rpcn_lint', { file: 'orders.yaml' }, explainer).kind, 'allow');
 		assert.strictEqual(decide('mcp__rpcn__rpcn_run', { file: 'orders.yaml', input: 'm' }, tester).kind, 'allow');
+	});
+
+	test('story 85: Explain never reaches the network: its WebSearch and WebFetch are denied with no card; every other mode asks with no session key', () => {
+		const withMode = (mode?: 'explain' | 'describe' | 'change') => ({ ...ctx(), pipeline: 'orders', pipelineFile: path.join(ws, 'orders.yaml'), ...(mode ? { mode } : {}) });
+		const calls: readonly [string, Record<string, unknown>][] = [
+			['WebSearch', { query: 'redpanda-data connect bloblang "count" function source github' }],
+			['WebSearch', {}],
+			['WebFetch', { url: 'https://raw.githubusercontent.com/redpanda-data/connect/main/README.md', prompt: 'read it' }],
+			['WebFetch', { url: 'https://example.com' }],
+		];
+		assert.ok(EXPLAIN_NO_WEB_TEXT.includes('workspace') && EXPLAIN_NO_WEB_TEXT.includes('rpcn tools'), EXPLAIN_NO_WEB_TEXT);
+		for (const [tool, input] of calls) {
+			assert.deepStrictEqual(decide(tool, input, withMode('explain')), { kind: 'deny', message: EXPLAIN_NO_WEB_TEXT }, `${tool} explain`);
+			assert.deepStrictEqual(canUseToolDecision(tool, input, withMode('explain')), { kind: 'deny', message: EXPLAIN_NO_WEB_TEXT }, `${tool} explain`);
+			assert.deepStrictEqual(preToolUseDecision(tool, input, withMode('explain')), { decision: 'deny', reason: EXPLAIN_NO_WEB_TEXT }, `${tool} explain`);
+			for (const mode of [undefined, 'describe', 'change'] as const) {
+				for (const skill of ['rpcn-design', 'rpcn-author', 'rpcn-test']) {
+					assert.deepStrictEqual(decide(tool, input, { ...withMode(mode), skill }), { kind: 'ask', sessionKey: null }, `${tool} ${mode} ${skill}`);
+				}
+			}
+		}
+		// Explain's other tools keep their decision: Task and an unknown tool still ask; its reads and rpcn tools need no card.
+		for (const tool of ['Task', 'SomethingNew']) {
+			assert.deepStrictEqual(decide(tool, {}, withMode('explain')), { kind: 'ask', sessionKey: null }, tool);
+		}
+		assert.strictEqual(decide('mcp__rpcn__rpcn_fields', {}, withMode('explain')).kind, 'allow');
+		assert.strictEqual(decide('Read', { file_path: path.join(ws, 'orders.yaml') }, withMode('explain')).kind, 'allow');
 	});
 
 	test('story 84: rpcn_check source (a download from GitHub) is denied in Explain and asks elsewhere, keyed rpcn_check source; the other subcommands keep their decision', () => {

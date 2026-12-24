@@ -43,7 +43,8 @@
 //     too (`NO_REPORT_SHELL_TEXT`), but for the skills' own rpcn_check call (Step 7's `hash --check`).
 //   - The extension's own in-process tools (`mcp__rpcn__*`) are allowed.
 //   - `AskUserQuestion` becomes a question card.
-//   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key.
+//   - Anything else (WebFetch, WebSearch, Task, unknown tools) asks, with no session key. Story 85: but an
+//     explain run's WebFetch and WebSearch are denied (`EXPLAIN_NO_WEB_TEXT`): Explain never reaches the network.
 // The hook says `ask` for every ask, so none is left to Claude Code's own allow rules.
 // The session memory (which keys the user allowed for this session) is the view's; the adapter asks it.
 // Bug 77: a write of an existing pipeline file (`isExistingPipelineFile`) asks with no session key in every
@@ -343,6 +344,10 @@ export const EXPLAIN_NO_SHELL_TEXT = 'Not run: Explain runs no shell command but
 
 /** Bug 76 (review loop 1): the deny of an explain run's `rpcn_run` tool call. */
 export const EXPLAIN_NO_RUN_TEXT = 'Explain runs no pipeline: answer from the files.';
+/** Story 85: the deny of an explain run's WebSearch or WebFetch call (Explain never reaches the network). */
+export const EXPLAIN_NO_WEB_TEXT = 'Not run: Explain never reaches the network (no web search or fetch); it reads only the workspace and the rpcn tools. Answer from the files (Read, Glob and Grep, no card) and the rpcn tools.';
+/** Story 85: the web tools an explain run is denied. */
+const WEB_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'WebFetch']);
 /** The extension's own dry-run tool, as the model calls it. */
 const RPCN_RUN_TOOL = `${OWN_TOOL_PREFIX}rpcn_run`;
 
@@ -692,6 +697,10 @@ export function decide(tool: string, input: Record<string, unknown>, ctx: Bounda
 	// Bug 76 (review loop 1): an explain run runs no pipeline, not even the tools' bounded `rpcn_run`.
 	if (tool === RPCN_RUN_TOOL && ctx.mode === 'explain') {
 		return { kind: 'deny', message: EXPLAIN_NO_RUN_TEXT };
+	}
+	// Story 85: an explain run never reaches the network: its WebSearch and WebFetch are denied (the other modes ask, below).
+	if (WEB_TOOLS.has(tool) && ctx.mode === 'explain') {
+		return { kind: 'deny', message: EXPLAIN_NO_WEB_TEXT };
 	}
 	if (tool.startsWith(OWN_TOOL_PREFIX)) {
 		return { kind: 'allow', reason: 'the extension\'s own tools' };
